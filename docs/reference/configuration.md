@@ -15,7 +15,7 @@ before it reads anything, which is what you'd hope for.
 |---|---|---|
 | `target_scopes.account_id` | Yes | One 12-digit AWS account per claim |
 | `allowed_regions` | Yes | Non-empty region allowlist |
-| `allowed_services` | Yes | Non-empty list, drawn from the 20 supported names |
+| `allowed_services` | Yes | Non-empty list, drawn from the 26 supported names |
 | `target_scopes.assume_role` | No | Cross-account mode: `mode: central_assume_role`, `role_arn`, `external_id` |
 | `source.sourceURI` | No | Label for emitted facts. Defaults to `aws://<account>`. Must carry no credentials |
 | `source.redactionKeyEnv` | With `ecs` | Must be exactly `ESHU_AWS_REDACTION_KEY`. It names the env var, never the key value |
@@ -64,9 +64,12 @@ Before reading anything, the collector checks with STS that the
 credentials it ended up with really belong to the target account.
 Wrong account, no reads.
 
-This repo doesn't publish an IAM policy. The reads it makes are the
-list, describe, and get calls behind the services you allow, and
-denials surface as failures or warnings (the
+See the [IAM read-only policy](iam-readonly-policy.md) for the complete
+list of least-privilege read actions across all 26 supported services,
+including the attack-surface additions (`autoscaling`, `cloudtrail`,
+`guardduty`, `opensearch`, `vpc`, `wafv2`, EC2 launch templates, ELBv2 access
+logs and target health, and Route 53 private zone VPC associations). Denials
+surface as failures or structured `aws_warning` facts (the
 [how it works](../concepts/contracts.md) doc explains which). Grant only what
 your chosen services need, and no write actions. The collector has
 no use for them and will never call them.

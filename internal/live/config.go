@@ -17,7 +17,9 @@ import (
 // configured AWS service names. The ops-qa host currently allows a subset.
 var SupportedServices = []string{
 	"apigateway",
+	"autoscaling",
 	"cloudfront",
+	"cloudtrail",
 	"cloudwatchlogs",
 	"dynamodb",
 	"ec2",
@@ -26,9 +28,11 @@ var SupportedServices = []string{
 	"eks",
 	"elbv2",
 	"eventbridge",
+	"guardduty",
 	"iam",
-	"lambda",
 	"kms",
+	"lambda",
+	"opensearch",
 	"rds",
 	"route53",
 	"s3",
@@ -36,6 +40,8 @@ var SupportedServices = []string{
 	"sns",
 	"sqs",
 	"ssm",
+	"vpc",
+	"wafv2",
 }
 
 var (

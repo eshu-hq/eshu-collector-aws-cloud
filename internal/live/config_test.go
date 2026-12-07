@@ -17,7 +17,9 @@ func hostConfig() map[string]any {
 			"iam", "ecr", "ec2", "eks", "elbv2", "route53", "sqs",
 			"sns", "eventbridge", "s3", "rds", "dynamodb",
 			"cloudwatchlogs", "cloudfront", "apigateway",
-			"secretsmanager", "ssm", "ecs", "lambda",
+			"secretsmanager", "ssm", "ecs", "lambda", "kms",
+			"autoscaling", "wafv2", "opensearch", "vpc",
+			"cloudtrail", "guardduty",
 		},
 		"limits": map[string]any{
 			"maxRecordsPerClaim":  5000.0,
