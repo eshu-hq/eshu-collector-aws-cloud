@@ -10,8 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 	"github.com/eshu-hq/eshu-collector-aws-cloud/catalog"
+	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/relguard"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
 	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
 )
@@ -104,24 +106,68 @@ func TestVPCAttackSurfaceAllSixResourcesAndRelationships(t *testing.T) {
 		t.Fatalf("flow log decoded = %+v", decodedFL)
 	}
 
+	epFact := findResourceFactsByType(res.Facts, awsv1.ResourceTypeVPCEndpoint)[0]
+	epRes := decodeFactResource(t, epFact)
+	epNested := nestedAttributesFromFact(t, epFact)
+	if aws.ToString(epRes.State) != "available" || epNested["vpc_id"] != "vpc-111" || epNested["service_name"] != "com.amazonaws.us-east-1.s3" || epNested["vpc_endpoint_type"] != "Gateway" {
+		t.Fatalf("vpc endpoint state=%q nested=%+v", aws.ToString(epRes.State), epNested)
+	}
+
+	pcxFact := findResourceFactsByType(res.Facts, awsv1.ResourceTypeVPCPeeringConnection)[0]
+	pcxRes := decodeFactResource(t, pcxFact)
+	pcxNested := nestedAttributesFromFact(t, pcxFact)
+	if aws.ToString(pcxRes.State) != "active" || pcxNested["requester_vpc_id"] != "vpc-111" || pcxNested["accepter_vpc_id"] != "vpc-222" || pcxNested["requester_owner_id"] != "123456789012" || pcxNested["accepter_owner_id"] != "999988887777" {
+		t.Fatalf("vpc peering state=%q nested=%+v", aws.ToString(pcxRes.State), pcxNested)
+	}
+
+	tgwFact := findResourceFactsByType(res.Facts, awsv1.ResourceTypeEC2TransitGateway)[0]
+	tgwRes := decodeFactResource(t, tgwFact)
+	tgwNested := nestedAttributesFromFact(t, tgwFact)
+	if aws.ToString(tgwRes.State) != "available" || tgwNested["owner_id"] != "123456789012" || tgwNested["description"] != "core-tgw" {
+		t.Fatalf("transit gateway state=%q nested=%+v", aws.ToString(tgwRes.State), tgwNested)
+	}
+
+	attFact := findResourceFactsByType(res.Facts, awsv1.ResourceTypeEC2TransitGatewayAttachment)[0]
+	attRes := decodeFactResource(t, attFact)
+	attNested := nestedAttributesFromFact(t, attFact)
+	if aws.ToString(attRes.State) != "available" || attNested["transit_gateway_id"] != "tgw-001" || attNested["resource_type"] != "vpc" || attNested["resource_id"] != "vpc-111" {
+		t.Fatalf("transit gateway attachment state=%q nested=%+v", aws.ToString(attRes.State), attNested)
+	}
+
 	rtFacts := findResourceFactsByType(res.Facts, awsv1.ResourceTypeVPCRouteTable)
 	rtNested := nestedAttributesFromFact(t, rtFacts[0])
-	if rtNested["has_default_route"] != true || rtNested["has_igw_route"] != true || rtNested["has_peering_route"] != true || rtNested["is_main"] != true {
+	if rtNested["vpc_id"] != "vpc-111" || rtNested["owner_id"] != "123456789012" || rtNested["has_default_route"] != true || rtNested["has_igw_route"] != true || rtNested["has_peering_route"] != true || rtNested["is_main"] != true {
 		t.Fatalf("route table nested = %+v", rtNested)
 	}
 
-	if got := len(findRelationshipFactsByType(res.Facts, catalog.RelationshipVPCEndpointInVPC)); got != 1 {
-		t.Errorf("vpc_endpoint_in_vpc count = %d, want 1", got)
+	epRels := findRelationshipFactsByType(res.Facts, catalog.RelationshipVPCEndpointInVPC)
+	if len(epRels) != 1 {
+		t.Errorf("vpc_endpoint_in_vpc count = %d, want 1", len(epRels))
 	}
-	if got := len(findRelationshipFactsByType(res.Facts, catalog.RelationshipVPCPeeringConnectsVPC)); got != 2 {
-		t.Errorf("vpc_peering_connects_vpc count = %d, want 2", got)
+	pcxRels := findRelationshipFactsByType(res.Facts, catalog.RelationshipVPCPeeringConnectsVPC)
+	if len(pcxRels) != 2 {
+		t.Errorf("vpc_peering_connects_vpc count = %d, want 2", len(pcxRels))
 	}
-	if got := len(findRelationshipFactsByType(res.Facts, catalog.RelationshipTransitGatewayAttachmentToVPC)); got != 1 {
-		t.Errorf("transit_gateway_attachment_to_vpc count = %d, want 1", got)
+	tgwVPCRels := findRelationshipFactsByType(res.Facts, catalog.RelationshipTransitGatewayAttachmentToVPC)
+	if len(tgwVPCRels) != 1 {
+		t.Errorf("transit_gateway_attachment_to_vpc count = %d, want 1", len(tgwVPCRels))
 	}
-	if got := len(findRelationshipFactsByType(res.Facts, catalog.RelationshipTransitGatewayAttachmentToTransitGateway)); got != 1 {
-		t.Errorf("transit_gateway_attachment_to_transit_gateway count = %d, want 1", got)
+	tgwRels := findRelationshipFactsByType(res.Facts, catalog.RelationshipTransitGatewayAttachmentToTransitGateway)
+	if len(tgwRels) != 1 {
+		t.Errorf("transit_gateway_attachment_to_transit_gateway count = %d, want 1", len(tgwRels))
 	}
+
+	var relObs []collector.RelationshipObservation
+	for _, fact := range append(append(append(epRels, pcxRels...), tgwVPCRels...), tgwRels...) {
+		rel := decodeFactRelationship(t, fact)
+		relObs = append(relObs, collector.RelationshipObservation{
+			RelationshipType: rel.RelationshipType,
+			TargetType:       aws.ToString(rel.TargetType),
+			TargetResourceID: rel.TargetResourceID,
+			TargetARN:        aws.ToString(rel.TargetARN),
+		})
+	}
+	relguard.AssertObservations(t, relObs...)
 }
 
 func TestVPCPartialDenialsDegradeCleanlyPerOperation(t *testing.T) {

@@ -233,6 +233,12 @@ func TestOpenSearchDomainStableKeyMatchesAcrossDeniedAndEnrichedPaths(t *testing
 	if aws.ToString(deniedResource.ARN) != expectedARN {
 		t.Fatalf("denied ARN = %q, want %q", aws.ToString(deniedResource.ARN), expectedARN)
 	}
+	if aws.ToString(enrichedResource.ARN) != expectedARN {
+		t.Fatalf("enriched ARN = %q, want %q", aws.ToString(enrichedResource.ARN), expectedARN)
+	}
+	if aws.ToString(deniedResource.ARN) != aws.ToString(enrichedResource.ARN) {
+		t.Fatalf("ARN mismatch: denied=%q enriched=%q", aws.ToString(deniedResource.ARN), aws.ToString(enrichedResource.ARN))
+	}
 	if deniedResource.ResourceID != enrichedResource.ResourceID {
 		t.Fatalf("ResourceID mismatch: denied=%q enriched=%q", deniedResource.ResourceID, enrichedResource.ResourceID)
 	}
