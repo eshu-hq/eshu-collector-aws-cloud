@@ -73,6 +73,10 @@ func TestWAFv2RegionalAndCloudFrontScopesLoggingAndProtectedResources(t *testing
 				serveJSON(t, `{"ResourceArns":["`+albARN+`"]}`)(w, r)
 				return
 			}
+			if req.ResourceType == "AMPLIFY" {
+				serveJSONError(t, w, http.StatusBadRequest, "WAFInvalidParameterException")
+				return
+			}
 			serveJSON(t, `{"ResourceArns":[]}`)(w, r)
 		default:
 			t.Errorf("unexpected wafv2 target %q", target)
@@ -198,8 +202,10 @@ func TestWAFv2CloudFrontAccessDeniedAndNestedStatements(t *testing.T) {
 			}
 			mustDecodeJSON(t, r, &req)
 			switch req.ResourceType {
+			case "APPLICATION_LOAD_BALANCER":
+				serveJSON(t, `{"ResourceArns":["arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/alb1/9999"]}`)(w, r)
 			case "API_GATEWAY":
-				serveJSON(t, `{"ResourceArns":["arn:aws:apigateway:us-east-1::/apis/a1"]}`)(w, r)
+				serveJSON(t, `{"ResourceArns":["arn:aws:apigateway:us-east-1::/apis/a1","arn:aws:apigateway:us-east-1::/restapis/r1/stages/prod"]}`)(w, r)
 			case "APPSYNC":
 				serveJSON(t, `{"ResourceArns":["arn:aws:appsync:us-east-1:123456789012:apis/g1"]}`)(w, r)
 			case "COGNITO_USER_POOL":
@@ -207,7 +213,7 @@ func TestWAFv2CloudFrontAccessDeniedAndNestedStatements(t *testing.T) {
 			case "APP_RUNNER_SERVICE":
 				serveJSON(t, `{"ResourceArns":["arn:aws:apprunner:us-east-1:123456789012:service/s1/id"]}`)(w, r)
 			case "VERIFIED_ACCESS_INSTANCE":
-				serveJSONError(t, w, http.StatusBadRequest, "WAFInvalidParameterException")
+				serveJSON(t, `{"ResourceArns":["arn:aws:ec2:us-east-1:123456789012:verified-access-instance/vai-0123456789abcdef0"]}`)(w, r)
 			case "AMPLIFY":
 				serveJSON(t, `{"ResourceArns":["arn:aws:amplify:us-east-1:123456789012:apps/app1"]}`)(w, r)
 			default:
@@ -219,6 +225,9 @@ func TestWAFv2CloudFrontAccessDeniedAndNestedStatements(t *testing.T) {
 	}))
 
 	_, res := collectSingleServiceOutcome(t, "wafv2", "us-east-1", cfg, withoutIdentity(listWAFv2))
+	if _, err := sdk.NewValidator(collector.Contract()).ValidateResult(res); err != nil {
+		t.Fatalf("ValidateResult = %v", err)
+	}
 	facts := findResourceFactsByType(res.Facts, awsv1.ResourceTypeWAFv2WebACL)
 	if len(facts) != 1 {
 		t.Fatalf("got %d regional ACLs, want 1", len(facts))
@@ -230,12 +239,85 @@ func TestWAFv2CloudFrontAccessDeniedAndNestedStatements(t *testing.T) {
 	if !aws.ToBool(decoded.HasL7ManagedRules) || aws.ToInt64(decoded.IPSetRuleCount) != 1 {
 		t.Fatalf("nested rule metadata = %+v", decoded)
 	}
-	if got := len(findRelationshipFactsByType(res.Facts, catalog.RelationshipWAFv2WebACLProtectsResource)); got != 5 {
-		t.Fatalf("got %d protected resources, want 5", got)
+	protEdges := findRelationshipFactsByType(res.Facts, catalog.RelationshipWAFv2WebACLProtectsResource)
+	wantTargets := map[string]string{
+		"arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/alb1/9999":    catalog.ResourceTypeELBv2LoadBalancer,
+		"arn:aws:apigateway:us-east-1::/apis/a1":                                            catalog.ResourceTypeAPIGatewayV2API,
+		"arn:aws:apigateway:us-east-1::/restapis/r1/stages/prod":                            catalog.ResourceTypeAPIGatewayRESTAPI,
+		"arn:aws:appsync:us-east-1:123456789012:apis/g1":                                    catalog.ResourceTypeAppSyncGraphQLAPI,
+		"arn:aws:cognito-idp:us-east-1:123456789012:userpool/up1":                           catalog.ResourceTypeCognitoUserPool,
+		"arn:aws:apprunner:us-east-1:123456789012:service/s1/id":                            catalog.ResourceTypeAppRunnerService,
+		"arn:aws:ec2:us-east-1:123456789012:verified-access-instance/vai-0123456789abcdef0": catalog.ResourceTypeVerifiedAccessInstance,
+		"arn:aws:amplify:us-east-1:123456789012:apps/app1":                                  catalog.ResourceTypeAmplifyApp,
+	}
+	if len(protEdges) != len(wantTargets) {
+		t.Fatalf("got %d protected resources, want %d", len(protEdges), len(wantTargets))
+	}
+	for _, edgeFact := range protEdges {
+		rel := decodeFactRelationship(t, edgeFact)
+		wantType, ok := wantTargets[rel.TargetResourceID]
+		if !ok {
+			t.Fatalf("unexpected protected target %q", rel.TargetResourceID)
+		}
+		if aws.ToString(rel.TargetType) != wantType {
+			t.Errorf("target %s TargetType = %q, want %q", rel.TargetResourceID, aws.ToString(rel.TargetType), wantType)
+		}
 	}
 	warnings := findWarningFacts(res.Facts)
 	if len(warnings) != 1 || nestedAttributesFromFact(t, warnings[0])["resource"] != "scope:CLOUDFRONT" {
 		t.Fatalf("expected 1 CLOUDFRONT scope warning, got %+v", warnings)
+	}
+}
+
+func TestWAFv2DuplicateMarkerWarningAndBlankARNSkipsLogging(t *testing.T) {
+	t.Parallel()
+
+	listCalls := 0
+	loggingCalled := false
+	cfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch target := r.Header.Get("X-Amz-Target"); {
+		case strings.HasSuffix(target, "ListWebACLs"):
+			listCalls++
+			if listCalls == 1 {
+				serveJSON(t, `{"NextMarker":"dup-m","WebACLs":[{"ARN":"","Id":"no-arn","Name":"bare-acl"}]}`)(w, r)
+				return
+			}
+			serveJSON(t, `{"NextMarker":"dup-m","WebACLs":[]}`)(w, r)
+		case strings.HasSuffix(target, "GetWebACL"):
+			serveJSON(t, `{"WebACL":{"Id":"no-arn","Name":"bare-acl","DefaultAction":{"Allow":{}},"VisibilityConfig":{"SampledRequestsEnabled":false,"CloudWatchMetricsEnabled":false,"MetricName":"b"},"Rules":[]}}`)(w, r)
+		case strings.HasSuffix(target, "GetLoggingConfiguration"):
+			loggingCalled = true
+			t.Error("GetLoggingConfiguration must not be called when summary ARN is empty")
+			serveJSONError(t, w, http.StatusBadRequest, "WAFInvalidParameterException")
+		default:
+			t.Errorf("unexpected wafv2 target %q", target)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+
+	_, res := collectSingleServiceOutcome(t, "wafv2", "us-west-2", cfg, withoutIdentity(listWAFv2))
+	if _, err := sdk.NewValidator(collector.Contract()).ValidateResult(res); err != nil {
+		t.Fatalf("ValidateResult = %v", err)
+	}
+	if loggingCalled {
+		t.Fatal("expected GetLoggingConfiguration to be skipped for empty ARN")
+	}
+	if listCalls != 2 {
+		t.Fatalf("ListWebACLs calls = %d, want 2", listCalls)
+	}
+	if res.State != sdk.ResultPartial {
+		t.Fatalf("res.State = %q, want %q", res.State, sdk.ResultPartial)
+	}
+	warnings := findWarningFacts(res.Facts)
+	if len(warnings) != 1 {
+		t.Fatalf("got %d warnings, want 1", len(warnings))
+	}
+	if warnings[0].Payload["warning_kind"] != awsv1.WarningKindLoaderFailed || warnings[0].Payload["error_class"] != awsv1.ErrorClassLoaderError {
+		t.Fatalf("warning taxonomy = %+v", warnings[0].Payload)
+	}
+	nested := nestedAttributesFromFact(t, warnings[0])
+	if nested["operation"] != "ListWebACLs" || nested["effect"] != "pagination-token-cycle" {
+		t.Fatalf("nested warning = %+v", nested)
 	}
 }
 

@@ -37,6 +37,7 @@ func listOpenSearch(ctx context.Context, cfg aws.Config) ([]collector.Record, er
 
 	var records []collector.Record
 	var denials []optionalDenial
+	describeDenied := false
 	for start := 0; start < len(names); start += maxOpenSearchDescribeBatch {
 		end := start + maxOpenSearchDescribeBatch
 		if end > len(names) {
@@ -48,7 +49,10 @@ func listOpenSearch(ctx context.Context, cfg aws.Config) ([]collector.Record, er
 		})
 		if err != nil {
 			if code, denied := apiAccessDeniedCode(err); denied {
-				denials = append(denials, newPermissionDenial("DescribeDomains", "region:"+region, "opensearch-domain-details-unavailable", code))
+				if !describeDenied {
+					denials = append(denials, newPermissionDenial("DescribeDomains", "region:"+region, "opensearch-domain-details-unavailable", code))
+					describeDenied = true
+				}
 				for _, name := range batch {
 					records = append(records, bareOpenSearchDomainRecord(name, region))
 				}

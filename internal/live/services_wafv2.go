@@ -86,6 +86,7 @@ func listWAFv2WebACLsForScope(ctx context.Context, client *awswafv2.Client, regi
 			break
 		}
 		if _, dup := seenMarkers[marker]; dup {
+			denials = append(denials, newPaginationTokenCycleDenial("ListWebACLs", "region:"+region+":scope:"+string(scope)))
 			break
 		}
 		seenMarkers[marker] = struct{}{}
@@ -120,23 +121,25 @@ func buildWAFv2WebACLRecord(ctx context.Context, client *awswafv2.Client, region
 		applyWAFv2ACLAttributes(attrs, gotACL.WebACL)
 	}
 
-	logOut, err := client.GetLoggingConfiguration(ctx, &awswafv2.GetLoggingConfigurationInput{
-		ResourceArn: aws.String(arn),
-	})
-	if err != nil {
-		switch {
-		case isWAFv2NonexistentItemError(err):
-			attrs["logging_enabled"] = false
-		case hasPermissionDenial(err):
-			code, _ := apiAccessDeniedCode(err)
-			denials = append(denials, newPermissionDenial("GetLoggingConfiguration", resourceID, "wafv2-logging-config-unavailable", code))
-		default:
-			return collector.Record{}, nil, fmt.Errorf("wafv2 get logging configuration %s: %w", resourceID, err)
-		}
-	} else if logOut.LoggingConfiguration != nil {
-		attrs["logging_enabled"] = true
-		if dests := compactNonEmptyStrings(logOut.LoggingConfiguration.LogDestinationConfigs...); len(dests) > 0 {
-			attrs["log_destination_arns"] = dests
+	if arn != "" {
+		logOut, err := client.GetLoggingConfiguration(ctx, &awswafv2.GetLoggingConfigurationInput{
+			ResourceArn: aws.String(arn),
+		})
+		if err != nil {
+			switch {
+			case isWAFv2NonexistentItemError(err):
+				attrs["logging_enabled"] = false
+			case hasPermissionDenial(err):
+				code, _ := apiAccessDeniedCode(err)
+				denials = append(denials, newPermissionDenial("GetLoggingConfiguration", resourceID, "wafv2-logging-config-unavailable", code))
+			default:
+				return collector.Record{}, nil, fmt.Errorf("wafv2 get logging configuration %s: %w", resourceID, err)
+			}
+		} else if logOut.LoggingConfiguration != nil {
+			attrs["logging_enabled"] = true
+			if dests := compactNonEmptyStrings(logOut.LoggingConfiguration.LogDestinationConfigs...); len(dests) > 0 {
+				attrs["log_destination_arns"] = dests
+			}
 		}
 	}
 
@@ -327,22 +330,22 @@ func listWAFv2ProtectedResources(ctx context.Context, client *awswafv2.Client, r
 func inferWAFv2ProtectedTargetType(rt wafv2types.ResourceType, resARN string) string {
 	switch rt {
 	case wafv2types.ResourceTypeApplicationLoadBalancer:
-		return awsv1.ResourceTypeELBv2LoadBalancer
+		return catalog.ResourceTypeELBv2LoadBalancer
 	case wafv2types.ResourceTypeApiGateway:
-		if strings.Contains(resARN, ":apis/") {
-			return "aws_apigatewayv2_api"
+		if strings.Contains(resARN, ":/apis/") || strings.Contains(resARN, ":apis/") {
+			return catalog.ResourceTypeAPIGatewayV2API
 		}
-		return "aws_apigateway_rest_api"
+		return catalog.ResourceTypeAPIGatewayRESTAPI
 	case wafv2types.ResourceTypeAppsync:
-		return "aws_appsync_graphql_api"
+		return catalog.ResourceTypeAppSyncGraphQLAPI
 	case wafv2types.ResourceTypeCognitioUserPool:
-		return "aws_cognito_user_pool"
+		return catalog.ResourceTypeCognitoUserPool
 	case wafv2types.ResourceTypeAppRunnerService:
-		return "aws_apprunner_service"
+		return catalog.ResourceTypeAppRunnerService
 	case wafv2types.ResourceTypeVerifiedAccessInstance:
-		return "aws_ec2_verified_access_instance"
+		return catalog.ResourceTypeVerifiedAccessInstance
 	case wafv2types.ResourceTypeAmplify:
-		return "aws_amplify_app"
+		return catalog.ResourceTypeAmplifyApp
 	default:
 		return "unknown"
 	}

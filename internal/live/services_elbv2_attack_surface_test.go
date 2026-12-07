@@ -5,13 +5,16 @@ package live
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 	"github.com/eshu-hq/eshu-collector-aws-cloud/catalog"
+	sdk "github.com/eshu-hq/eshu-sdk/collector"
 	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
 )
 
@@ -64,6 +67,9 @@ func TestELBv2LoadBalancerAccessLogsAndTargetHealth(t *testing.T) {
 	}))
 
 	_, res := collectSingleServiceOutcome(t, "elbv2", "us-east-1", cfg, withoutIdentity(listELBV2))
+	if _, err := sdk.NewValidator(collector.Contract()).ValidateResult(res); err != nil {
+		t.Fatalf("ValidateResult = %v", err)
+	}
 
 	lbFacts := findResourceFactsByType(res.Facts, awsv1.ResourceTypeELBv2LoadBalancer)
 	if len(lbFacts) != 1 {
@@ -135,6 +141,9 @@ func TestELBv2OptionalDenialsDegradeCleanly(t *testing.T) {
 	}))
 
 	_, res := collectSingleServiceOutcome(t, "elbv2", "us-east-1", cfg, withoutIdentity(listELBV2))
+	if _, err := sdk.NewValidator(collector.Contract()).ValidateResult(res); err != nil {
+		t.Fatalf("ValidateResult = %v", err)
+	}
 	if len(findResourceFactsByType(res.Facts, awsv1.ResourceTypeELBv2LoadBalancer)) != 1 {
 		t.Fatal("load balancer fact dropped on optional denial")
 	}
@@ -197,6 +206,9 @@ func TestELBv2TargetHealthCapTruncatesDeterministically(t *testing.T) {
 	}))
 
 	_, res := collectSingleServiceOutcome(t, "elbv2", "us-east-1", cfg, withoutIdentity(listELBV2))
+	if _, err := sdk.NewValidator(collector.Contract()).ValidateResult(res); err != nil {
+		t.Fatalf("ValidateResult = %v", err)
+	}
 	edges := findRelationshipFactsByType(res.Facts, catalog.RelationshipELBv2TargetGroupTargetsInstance)
 	if len(edges) != maxELBv2TargetHealthPerGroup {
 		t.Fatalf("got %d target health edges, want cap %d", len(edges), maxELBv2TargetHealthPerGroup)
@@ -204,5 +216,129 @@ func TestELBv2TargetHealthCapTruncatesDeterministically(t *testing.T) {
 	warnings := findWarningFacts(res.Facts)
 	if len(warnings) != 1 || nestedAttributesFromFact(t, warnings[0])["effect"] != "target-health-cap-truncated" {
 		t.Fatalf("warnings = %+v", warnings)
+	}
+}
+
+func TestELBv2FatalErrorsOnAttributesAndTargetHealth(t *testing.T) {
+	t.Parallel()
+
+	const lbARN = "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/api/1111"
+	const tgARN = "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/api-tg/2222"
+
+	attrFatalCfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Error(err)
+			return
+		}
+		switch r.Form.Get("Action") {
+		case "DescribeLoadBalancers":
+			writeTestXML(t, w, queryResultEnvelope("DescribeLoadBalancers", `<LoadBalancers><member><LoadBalancerArn>`+lbARN+`</LoadBalancerArn><LoadBalancerName>api</LoadBalancerName><Type>application</Type></member></LoadBalancers>`))
+		case "DescribeLoadBalancerAttributes":
+			serveQueryError(t, w, http.StatusInternalServerError, "InternalFailure")
+		default:
+			t.Errorf("unexpected ELBv2 action %q", r.Form.Get("Action"))
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	_, err := listELBV2(context.Background(), attrFatalCfg)
+	if err == nil {
+		t.Fatal("expected fatal DescribeLoadBalancerAttributes 5xx error")
+	}
+	var denied *optionalReadDenied
+	if errors.As(err, &denied) {
+		t.Fatalf("DescribeLoadBalancerAttributes 5xx must not downgrade to optionalReadDenied: %v", err)
+	}
+
+	healthFatalCfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Error(err)
+			return
+		}
+		switch r.Form.Get("Action") {
+		case "DescribeLoadBalancers":
+			writeTestXML(t, w, queryResultEnvelope("DescribeLoadBalancers", `<LoadBalancers></LoadBalancers>`))
+		case "DescribeTargetGroups":
+			writeTestXML(t, w, queryResultEnvelope("DescribeTargetGroups", `<TargetGroups><member><TargetGroupArn>`+tgARN+`</TargetGroupArn><TargetGroupName>api-tg</TargetGroupName></member></TargetGroups>`))
+		case "DescribeTargetHealth":
+			serveQueryError(t, w, http.StatusInternalServerError, "InternalFailure")
+		default:
+			t.Errorf("unexpected ELBv2 action %q", r.Form.Get("Action"))
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	_, err = listELBV2(context.Background(), healthFatalCfg)
+	if err == nil {
+		t.Fatal("expected fatal DescribeTargetHealth 5xx error")
+	}
+	if errors.As(err, &denied) {
+		t.Fatalf("DescribeTargetHealth 5xx must not downgrade to optionalReadDenied: %v", err)
+	}
+}
+
+func TestELBv2PaginationCapsEmitWarningsAcrossAllFourPaginators(t *testing.T) {
+	t.Parallel()
+
+	const lbARN = "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/api/1111"
+	const listenerARN = "arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/api/1111/aaaa"
+
+	counts := map[string]int{}
+	cfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Error(err)
+			return
+		}
+		action := r.Form.Get("Action")
+		counts[action]++
+		if counts[action] > maxLivePaginationPages+2 {
+			t.Errorf("unbounded ELBv2 pagination on %s (%d calls)", action, counts[action])
+			serveQueryError(t, w, http.StatusInternalServerError, "InternalFailure")
+			return
+		}
+		next := fmt.Sprintf("<NextMarker>m-%d</NextMarker>", counts[action])
+		switch action {
+		case "DescribeLoadBalancers":
+			if counts[action] == 1 {
+				writeTestXML(t, w, queryResultEnvelope(action, `<LoadBalancers><member><LoadBalancerArn>`+lbARN+`</LoadBalancerArn><LoadBalancerName>api</LoadBalancerName><Type>application</Type></member></LoadBalancers>`+next))
+				return
+			}
+			writeTestXML(t, w, queryResultEnvelope(action, `<LoadBalancers></LoadBalancers>`+next))
+		case "DescribeLoadBalancerAttributes":
+			writeTestXML(t, w, queryResultEnvelope(action, `<Attributes></Attributes>`))
+		case "DescribeListeners":
+			if counts[action] == 1 {
+				writeTestXML(t, w, queryResultEnvelope(action, `<Listeners><member><ListenerArn>`+listenerARN+`</ListenerArn><LoadBalancerArn>`+lbARN+`</LoadBalancerArn><Port>443</Port><Protocol>HTTPS</Protocol></member></Listeners>`+next))
+				return
+			}
+			writeTestXML(t, w, queryResultEnvelope(action, `<Listeners></Listeners>`+next))
+		case "DescribeRules":
+			writeTestXML(t, w, queryResultEnvelope(action, `<Rules></Rules>`+next))
+		case "DescribeTargetGroups":
+			writeTestXML(t, w, queryResultEnvelope(action, `<TargetGroups></TargetGroups>`+next))
+		default:
+			t.Errorf("unexpected ELBv2 action %q", action)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+
+	_, res := collectSingleServiceOutcome(t, "elbv2", "us-east-1", cfg, withoutIdentity(listELBV2))
+	if _, err := sdk.NewValidator(collector.Contract()).ValidateResult(res); err != nil {
+		t.Fatalf("ValidateResult = %v", err)
+	}
+	if res.State != sdk.ResultPartial {
+		t.Fatalf("res.State = %q, want %q", res.State, sdk.ResultPartial)
+	}
+	warnings := findWarningFacts(res.Facts)
+	gotOps := make(map[string]string, len(warnings))
+	for _, wf := range warnings {
+		if wf.Payload["warning_kind"] != awsv1.WarningKindLoaderFailed || wf.Payload["error_class"] != awsv1.ErrorClassLoaderError {
+			t.Fatalf("unexpected warning taxonomy: %+v", wf.Payload)
+		}
+		attrs := nestedAttributesFromFact(t, wf)
+		gotOps[fmt.Sprint(attrs["operation"])] = fmt.Sprint(attrs["effect"])
+	}
+	for _, op := range []string{"DescribeLoadBalancers", "DescribeListeners", "DescribeRules", "DescribeTargetGroups"} {
+		if gotOps[op] != "pagination-cap-truncated" {
+			t.Errorf("operation %s effect = %q, want pagination-cap-truncated (all=%v)", op, gotOps[op], gotOps)
+		}
 	}
 }

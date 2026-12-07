@@ -196,20 +196,57 @@ func TestVPCRouteTargetsAndAllOptionalDenials(t *testing.T) {
 	}
 }
 
-func TestVPCValidationPaginationCapAndFatalErrors(t *testing.T) {
+func TestVPCPaginationCapEmitsWarning(t *testing.T) {
 	t.Parallel()
 
+	epCalls := 0
 	cfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := r.ParseForm(); err != nil {
 			t.Error(err)
 			return
 		}
-		switch r.Form.Get("Action") {
+		action := r.Form.Get("Action")
+		switch action {
 		case "DescribeVpcEndpoints":
+			epCalls++
+			if epCalls == 1 {
+				writeTestXML(t, w, `<DescribeVpcEndpointsResponse><requestId>loop</requestId><nextToken>loop</nextToken><vpcEndpointSet><item><vpcEndpointId>vpce-cap</vpcEndpointId><vpcId>vpc-1</vpcId></item></vpcEndpointSet></DescribeVpcEndpointsResponse>`)
+				return
+			}
 			writeTestXML(t, w, `<DescribeVpcEndpointsResponse><requestId>loop</requestId><nextToken>loop</nextToken><vpcEndpointSet></vpcEndpointSet></DescribeVpcEndpointsResponse>`)
 		default:
-			serveEC2QueryError(t, w, http.StatusInternalServerError, "InternalError")
+			writeTestXML(t, w, `<`+action+`Response><requestId>ok</requestId></`+action+`Response>`)
 		}
+	}))
+
+	_, res := collectSingleServiceOutcome(t, "vpc", "us-east-1", cfg, listVPC)
+	if _, err := sdk.NewValidator(collector.Contract()).ValidateResult(res); err != nil {
+		t.Fatalf("ValidateResult = %v", err)
+	}
+	if res.State != sdk.ResultPartial {
+		t.Fatalf("res.State = %q, want %q", res.State, sdk.ResultPartial)
+	}
+	if epCalls != maxLivePaginationPages {
+		t.Fatalf("DescribeVpcEndpoints calls = %d, want %d", epCalls, maxLivePaginationPages)
+	}
+	warnings := findWarningFacts(res.Facts)
+	if len(warnings) != 1 {
+		t.Fatalf("got %d warnings, want 1", len(warnings))
+	}
+	if warnings[0].Payload["warning_kind"] != awsv1.WarningKindLoaderFailed || warnings[0].Payload["error_class"] != awsv1.ErrorClassLoaderError {
+		t.Fatalf("warning taxonomy = %+v", warnings[0].Payload)
+	}
+	nested := nestedAttributesFromFact(t, warnings[0])
+	if nested["operation"] != "DescribeVpcEndpoints" || nested["effect"] != "pagination-cap-truncated" {
+		t.Fatalf("nested warning = %+v", nested)
+	}
+}
+
+func TestVPCValidationAndFatalErrors(t *testing.T) {
+	t.Parallel()
+
+	cfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveEC2QueryError(t, w, http.StatusInternalServerError, "InternalError")
 	}))
 	if _, err := listVPC(context.Background(), cfg, VerifiedIdentity{AccountID: "bad", Partition: "aws"}); err == nil {
 		t.Fatal("expected invalid account identity error")

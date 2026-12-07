@@ -4,6 +4,7 @@
 package live
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -117,6 +118,109 @@ func TestRoute53PrivateZoneGetHostedZoneDenialDegradesCleanly(t *testing.T) {
 	}
 	nested := nestedAttributesFromFact(t, warnings[0])
 	if nested["operation"] != "GetHostedZone" || nested["error_code"] != "AccessDenied" {
+		t.Fatalf("nested warning = %+v", nested)
+	}
+}
+
+func TestRoute53PaginationCapOnHostedZonesAndRecordSets(t *testing.T) {
+	t.Parallel()
+
+	zoneCalls := 0
+	rrCalls := 0
+	cfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/2013-04-01/hostedzone":
+			zoneCalls++
+			if zoneCalls > maxLivePaginationPages+2 {
+				t.Errorf("unbounded Route53 ListHostedZones pagination (%d calls)", zoneCalls)
+				serveQueryError(t, w, http.StatusInternalServerError, "InternalFailure")
+				return
+			}
+			marker := fmt.Sprintf("z-%d", zoneCalls)
+			if zoneCalls == 1 {
+				serveXML(t, `<ListHostedZonesResponse><HostedZones><HostedZone><Id>/hostedzone/ZCAP1</Id><Name>cap.corp.</Name><Config><PrivateZone>false</PrivateZone></Config></HostedZone></HostedZones><IsTruncated>true</IsTruncated><NextMarker>`+marker+`</NextMarker></ListHostedZonesResponse>`)(w, r)
+				return
+			}
+			serveXML(t, `<ListHostedZonesResponse><HostedZones></HostedZones><IsTruncated>true</IsTruncated><NextMarker>`+marker+`</NextMarker></ListHostedZonesResponse>`)(w, r)
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/rrset"):
+			rrCalls++
+			if rrCalls > maxLivePaginationPages+2 {
+				t.Errorf("unbounded Route53 ListResourceRecordSets pagination (%d calls)", rrCalls)
+				serveQueryError(t, w, http.StatusInternalServerError, "InternalFailure")
+				return
+			}
+			nextName := fmt.Sprintf("r-%d.cap.corp.", rrCalls)
+			serveXML(t, `<ListResourceRecordSetsResponse><ResourceRecordSets></ResourceRecordSets><IsTruncated>true</IsTruncated><NextRecordName>`+nextName+`</NextRecordName><NextRecordType>A</NextRecordType></ListResourceRecordSetsResponse>`)(w, r)
+		default:
+			t.Errorf("unexpected route53 request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+
+	_, res := collectSingleServiceOutcome(t, "route53", "us-east-1", cfg, withoutIdentity(listRoute53))
+	if _, err := sdk.NewValidator(collector.Contract()).ValidateResult(res); err != nil {
+		t.Fatalf("ValidateResult = %v", err)
+	}
+	if res.State != sdk.ResultPartial {
+		t.Fatalf("res.State = %q, want %q", res.State, sdk.ResultPartial)
+	}
+	warnings := findWarningFacts(res.Facts)
+	gotOps := make(map[string]string, len(warnings))
+	for _, wf := range warnings {
+		if wf.Payload["warning_kind"] != awsv1.WarningKindLoaderFailed || wf.Payload["error_class"] != awsv1.ErrorClassLoaderError {
+			t.Fatalf("unexpected warning taxonomy: %+v", wf.Payload)
+		}
+		attrs := nestedAttributesFromFact(t, wf)
+		gotOps[fmt.Sprint(attrs["operation"])] = fmt.Sprint(attrs["effect"])
+	}
+	for _, op := range []string{"ListHostedZones", "ListResourceRecordSets"} {
+		if gotOps[op] != "pagination-cap-truncated" {
+			t.Errorf("operation %s effect = %q, want pagination-cap-truncated (all=%v)", op, gotOps[op], gotOps)
+		}
+	}
+}
+
+func TestRoute53DuplicateRecordSetCursorEmitsWarningAndBreaks(t *testing.T) {
+	t.Parallel()
+
+	rrCalls := 0
+	cfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/2013-04-01/hostedzone":
+			serveXML(t, `<ListHostedZonesResponse><HostedZones><HostedZone><Id>/hostedzone/ZDUP1</Id><Name>dup.corp.</Name><Config><PrivateZone>false</PrivateZone></Config></HostedZone></HostedZones><IsTruncated>false</IsTruncated></ListHostedZonesResponse>`)(w, r)
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/rrset"):
+			rrCalls++
+			if rrCalls > 5 {
+				t.Errorf("duplicate Route53 cursor looped %d times", rrCalls)
+				serveQueryError(t, w, http.StatusInternalServerError, "InternalFailure")
+				return
+			}
+			serveXML(t, `<ListResourceRecordSetsResponse><ResourceRecordSets></ResourceRecordSets><IsTruncated>true</IsTruncated><NextRecordName>same.dup.corp.</NextRecordName><NextRecordType>A</NextRecordType><NextRecordIdentifier>id-1</NextRecordIdentifier></ListResourceRecordSetsResponse>`)(w, r)
+		default:
+			t.Errorf("unexpected route53 request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+
+	_, res := collectSingleServiceOutcome(t, "route53", "us-east-1", cfg, withoutIdentity(listRoute53))
+	if _, err := sdk.NewValidator(collector.Contract()).ValidateResult(res); err != nil {
+		t.Fatalf("ValidateResult = %v", err)
+	}
+	if res.State != sdk.ResultPartial {
+		t.Fatalf("res.State = %q, want %q", res.State, sdk.ResultPartial)
+	}
+	if rrCalls != 2 {
+		t.Fatalf("ListResourceRecordSets calls = %d, want 2 (first + repeated cursor)", rrCalls)
+	}
+	warnings := findWarningFacts(res.Facts)
+	if len(warnings) != 1 {
+		t.Fatalf("got %d warnings, want 1", len(warnings))
+	}
+	if warnings[0].Payload["warning_kind"] != awsv1.WarningKindLoaderFailed || warnings[0].Payload["error_class"] != awsv1.ErrorClassLoaderError {
+		t.Fatalf("warning taxonomy = %+v", warnings[0].Payload)
+	}
+	nested := nestedAttributesFromFact(t, warnings[0])
+	if nested["operation"] != "ListResourceRecordSets" || nested["effect"] != "pagination-token-cycle" {
 		t.Fatalf("nested warning = %+v", nested)
 	}
 }

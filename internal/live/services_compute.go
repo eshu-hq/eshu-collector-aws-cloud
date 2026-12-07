@@ -317,8 +317,6 @@ func listEKS(ctx context.Context, cfg aws.Config, identity VerifiedIdentity) ([]
 	return records, nil
 }
 
-// listELBV2 mirrors the in-tree elbv2 scanner: load balancers, target
-// groups, listeners, and rules as metadata-only records.
 // listLambda mirrors the in-tree lambda scanner: functions, GetFunction
 // metadata, aliases, and event-source mappings. Function code and raw
 // environment values stay unread.

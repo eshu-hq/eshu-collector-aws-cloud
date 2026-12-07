@@ -40,6 +40,7 @@ func listGuardDuty(ctx context.Context, cfg aws.Config, identity VerifiedIdentit
 			break
 		}
 		if _, dup := seenTokens[token]; dup {
+			denials = append(denials, newPaginationTokenCycleDenial("ListDetectors", "region:"+region))
 			break
 		}
 		seenTokens[token] = struct{}{}
@@ -151,6 +152,7 @@ func guardDutyPublishingDestinations(ctx context.Context, client *awsguardduty.C
 			break
 		}
 		if _, dup := seenTokens[token]; dup {
+			denials = append(denials, newPaginationTokenCycleDenial("ListPublishingDestinations", detectorID))
 			break
 		}
 		seenTokens[token] = struct{}{}

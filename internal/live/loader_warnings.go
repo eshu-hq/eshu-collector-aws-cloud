@@ -105,6 +105,17 @@ func newPaginationTruncatedDenial(operation, resource string, pages int) optiona
 	}
 }
 
+func newPaginationTokenCycleDenial(operation, resource string) optionalDenial {
+	return optionalDenial{
+		operation:   operation,
+		resource:    resource,
+		effect:      "pagination-token-cycle",
+		message:     fmt.Sprintf("%s returned a repeated pagination cursor for %s; remaining items omitted", operation, resource),
+		warningKind: awsv1.WarningKindLoaderFailed,
+		errorClass:  awsv1.ErrorClassLoaderError,
+	}
+}
+
 // isAccessDeniedCode recognizes the reviewed authorization-failure codes.
 func isAccessDeniedCode(code string) bool {
 	switch code {

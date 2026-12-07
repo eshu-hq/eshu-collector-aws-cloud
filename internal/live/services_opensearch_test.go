@@ -6,6 +6,7 @@ package live
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -114,16 +115,27 @@ func TestOpenSearchDescribeDomainsDenialDegradesCleanly(t *testing.T) {
 	cfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/2021-01-01/domain":
-			serveJSON(t, `{"DomainNames":[{"DomainName":"denied-dom"}]}`)(w, r)
+			serveJSON(t, `{"DomainNames":[
+				{"DomainName":"d1"},{"DomainName":"d2"},{"DomainName":"d3"},
+				{"DomainName":"d4"},{"DomainName":"d5"},{"DomainName":"d6"}
+			]}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/2021-01-01/opensearch/domain-info":
 			serveJSONError(t, w, http.StatusForbidden, "AccessDeniedException")
 		default:
 			w.WriteHeader(http.StatusBadRequest)
 		}
 	}))
+	rows, err := listOpenSearch(context.Background(), cfg)
+	if len(rows) != 6 {
+		t.Fatalf("got %d bare rows across 2 denied batches, want 6", len(rows))
+	}
+	var denied *optionalReadDenied
+	if !errors.As(err, &denied) || len(denied.denials) != 1 {
+		t.Fatalf("expected exactly 1 deduplicated optionalDenial across 2 batches, got err=%v denials=%+v", err, denied)
+	}
 	_, res := collectSingleServiceOutcome(t, "opensearch", "us-east-1", cfg, withoutIdentity(listOpenSearch))
-	if len(findResourceFactsByType(res.Facts, awsv1.ResourceTypeOpenSearchDomain)) != 1 {
-		t.Fatal("expected bare opensearch domain fact on DescribeDomains denial")
+	if len(findResourceFactsByType(res.Facts, awsv1.ResourceTypeOpenSearchDomain)) != 6 {
+		t.Fatal("expected 6 bare opensearch domain facts on DescribeDomains denial")
 	}
 	warnings := findWarningFacts(res.Facts)
 	if len(warnings) != 1 || warnings[0].Payload["warning_kind"] != awsv1.WarningKindPermissionDenied {

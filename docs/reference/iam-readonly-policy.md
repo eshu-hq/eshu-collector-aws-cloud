@@ -114,18 +114,18 @@ attack-surface collectors, add these actions:
         "rds:DescribeDBClusters",
         "rds:DescribeDBInstances",
         "rds:DescribeDBSubnetGroups",
-        "s3:GetBucketEncryption",
-        "s3:GetBucketLocation",
         "s3:GetBucketLogging",
         "s3:GetBucketOwnershipControls",
         "s3:GetBucketPolicy",
         "s3:GetBucketPolicyStatus",
         "s3:GetBucketPublicAccessBlock",
-        "s3:GetBucketReplication",
         "s3:GetBucketTagging",
         "s3:GetBucketVersioning",
         "s3:GetBucketWebsite",
+        "s3:GetEncryptionConfiguration",
+        "s3:GetReplicationConfiguration",
         "s3:ListAllMyBuckets",
+        "s3:ListBucket",
         "secretsmanager:ListSecrets",
         "sns:GetTopicAttributes",
         "sns:ListSubscriptionsByTopic",
@@ -161,7 +161,6 @@ attack-surface collectors, add these actions:
         "iam:ListUserPolicies",
         "iam:ListUsers",
         "kms:DescribeKey",
-        "kms:GetKeyPolicy",
         "kms:GetKeyRotationStatus",
         "kms:ListAliases",
         "kms:ListGrants",
@@ -198,12 +197,12 @@ attack-surface collectors, add these actions:
 | `eventbridge` | `events:ListEventBuses`, `events:ListRules` | Bus and rule metadata only. |
 | `guardduty` | `guardduty:ListDetectors`, `guardduty:GetDetector`, `guardduty:ListPublishingDestinations`, `guardduty:DescribePublishingDestination` | **New.** Configuration and publishing destinations only; GuardDuty finding bodies are never read. |
 | `iam` | `iam:ListRoles`, `iam:GetRole`, `iam:ListAttachedRolePolicies`, `iam:ListRolePolicies`, `iam:GetRolePolicy`, `iam:ListUsers`, `iam:GetUser`, `iam:ListAttachedUserPolicies`, `iam:ListUserPolicies`, `iam:GetUserPolicy`, `iam:ListPolicies`, `iam:ListInstanceProfiles`, `iam:ListOpenIDConnectProviders`, `iam:GetOpenIDConnectProvider`, `iam:GetPolicy`, `iam:GetPolicyVersion` | Global service (read once per claim). Reads normalized statements only. |
-| `kms` | `kms:ListKeys`, `kms:DescribeKey`, `kms:ListAliases`, `kms:ListGrants`, `kms:ListResourceTags`, `kms:ListKeyPolicies`, `kms:GetKeyPolicy`, `kms:GetKeyRotationStatus` | Key metadata, rotation status, grants, and policy statements; never calls `Decrypt` or `GenerateDataKey`. |
+| `kms` | `kms:ListKeys`, `kms:DescribeKey`, `kms:ListAliases`, `kms:ListGrants`, `kms:ListResourceTags`, `kms:ListKeyPolicies`, `kms:GetKeyRotationStatus` | Key metadata, rotation status, grants, tags, and policy names; never calls `GetKeyPolicy`, `Decrypt`, or `GenerateDataKey`. |
 | `lambda` | `lambda:ListFunctions`, `lambda:GetFunction`, `lambda:ListAliases`, `lambda:ListEventSourceMappings` | Configuration only; deployment packages stay unread. |
 | `opensearch` | `es:ListDomainNames`, `es:DescribeDomains` | **New.** AWS uses the `es:` IAM namespace for OpenSearch Service domains. Access policies and master user options are never emitted. |
 | `rds` | `rds:DescribeDBInstances`, `rds:DescribeDBClusters`, `rds:DescribeDBSubnetGroups` | Instance, cluster, and subnet group posture metadata. |
 | `route53` | `route53:ListHostedZones`, `route53:GetHostedZone`, `route53:ListResourceRecordSets` | **Updated.** Global service; `GetHostedZone` is called for private zones and degrades cleanly on denial. |
-| `s3` | `s3:ListAllMyBuckets`, `s3:GetBucketLocation`, `s3:GetBucketPolicy`, `s3:GetBucketPolicyStatus`, `s3:GetBucketOwnershipControls`, `s3:GetBucketPublicAccessBlock`, `s3:GetBucketEncryption`, `s3:GetBucketVersioning`, `s3:GetBucketLogging`, `s3:GetBucketReplication`, `s3:GetBucketWebsite`, `s3:GetBucketTagging` | Bucket posture metadata only; never calls `s3:GetObject` or `s3:ListObjects*`. Note `HeadBucket` maps to `s3:ListBucket` / `s3:ListAllMyBuckets` metadata depending on bucket ACLs. |
+| `s3` | `s3:ListAllMyBuckets`, `s3:ListBucket`, `s3:GetBucketPolicy`, `s3:GetBucketPolicyStatus`, `s3:GetBucketOwnershipControls`, `s3:GetBucketPublicAccessBlock`, `s3:GetEncryptionConfiguration`, `s3:GetBucketVersioning`, `s3:GetBucketLogging`, `s3:GetReplicationConfiguration`, `s3:GetBucketWebsite`, `s3:GetBucketTagging` | Bucket posture metadata only; `s3:ListBucket` is required by `HeadBucket` (`s3:GetObject` and `s3:ListObjects*` are never called). |
 | `secretsmanager` | `secretsmanager:ListSecrets` | Secret metadata only; never calls `secretsmanager:GetSecretValue`. |
 | `sns` | `sns:ListTopics`, `sns:GetTopicAttributes`, `sns:ListSubscriptionsByTopic` | Topic attributes and subscription targets. |
 | `sqs` | `sqs:ListQueues` | Queue URLs and metadata. |
