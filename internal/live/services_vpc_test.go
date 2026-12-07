@@ -5,6 +5,7 @@ package live
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -253,5 +254,84 @@ func TestVPCValidationAndFatalErrors(t *testing.T) {
 	}
 	if _, err := listVPC(context.Background(), cfg, VerifiedIdentity{AccountID: "123456789012", Partition: "aws"}); err == nil {
 		t.Fatal("expected fatal non-denial VPC error to propagate")
+	}
+}
+
+func TestVPCRouteTableRoutesTruncatedUnderPayloadBudget(t *testing.T) {
+	t.Parallel()
+
+	const totalRoutes = 1000
+	var routeItems strings.Builder
+	for i := range totalRoutes - 1 {
+		fmt.Fprintf(&routeItems, `<item><destinationCidrBlock>10.%d.%d.0/24</destinationCidrBlock><transitGatewayId>tgw-0123456789abcdef0</transitGatewayId><state>active</state></item>`, i/256, i%256)
+	}
+	routeItems.WriteString(`<item><destinationCidrBlock>0.0.0.0/0</destinationCidrBlock><gatewayId>igw-0123456789abcdef0</gatewayId><state>active</state></item>`)
+
+	cfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Error(err)
+			return
+		}
+		action := r.Form.Get("Action")
+		switch action {
+		case "DescribeRouteTables":
+			writeTestXML(t, w, `<DescribeRouteTablesResponse><requestId>r-large</requestId><routeTableSet><item>`+
+				`<routeTableId>rtb-large</routeTableId><vpcId>vpc-large</vpcId><ownerId>123456789012</ownerId>`+
+				`<routeSet>`+routeItems.String()+`</routeSet>`+
+				`</item></routeTableSet></DescribeRouteTablesResponse>`)
+		default:
+			writeTestXML(t, w, `<`+action+`Response><requestId>ok</requestId></`+action+`Response>`)
+		}
+	}))
+
+	_, res := collectSingleServiceOutcome(t, "vpc", "us-east-1", cfg, listVPC)
+	if _, err := sdk.NewValidator(collector.Contract()).ValidateResult(res); err != nil {
+		t.Fatalf("ValidateResult = %v", err)
+	}
+	if res.State != sdk.ResultPartial {
+		t.Fatalf("res.State = %q, want %q (statuses=%+v)", res.State, sdk.ResultPartial, res.Statuses)
+	}
+
+	rtFacts := findResourceFactsByType(res.Facts, awsv1.ResourceTypeVPCRouteTable)
+	if len(rtFacts) != 1 {
+		t.Fatalf("got %d route table facts, want 1", len(rtFacts))
+	}
+	payloadBytes := len(mustMarshalJSON(t, rtFacts[0].Payload))
+	if payloadBytes >= collector.DefaultResourceUse().MaxPayloadBytes {
+		t.Fatalf("route table payload size = %d bytes, want < %d", payloadBytes, collector.DefaultResourceUse().MaxPayloadBytes)
+	}
+
+	rtNested := nestedAttributesFromFact(t, rtFacts[0])
+	routes, ok := rtNested["routes"].([]any)
+	if !ok {
+		t.Fatalf("routes attribute missing or wrong type: %T", rtNested["routes"])
+	}
+	if len(routes) != maxVPCRouteTableRoutes {
+		t.Fatalf("len(routes) = %d, want %d", len(routes), maxVPCRouteTableRoutes)
+	}
+	if rtNested["route_count"] != float64(totalRoutes) {
+		t.Fatalf("route_count = %v, want %d", rtNested["route_count"], totalRoutes)
+	}
+	if rtNested["routes_truncated"] != true {
+		t.Fatalf("routes_truncated = %v, want true", rtNested["routes_truncated"])
+	}
+	if rtNested["has_default_route"] != true || rtNested["has_igw_route"] != true || rtNested["has_tgw_route"] != true {
+		t.Fatalf("route posture flags must reflect all routes before truncation: %+v", rtNested)
+	}
+
+	warnings := findWarningFacts(res.Facts)
+	if len(warnings) != 1 {
+		t.Fatalf("got %d warning facts, want 1", len(warnings))
+	}
+	if warnings[0].Payload["warning_kind"] != awsv1.WarningKindLoaderFailed || warnings[0].Payload["error_class"] != awsv1.ErrorClassLoaderError {
+		t.Fatalf("warning taxonomy = %+v", warnings[0].Payload)
+	}
+	warnNested := nestedAttributesFromFact(t, warnings[0])
+	if warnNested["operation"] != "DescribeRouteTables" ||
+		warnNested["resource"] != "rtb-large" ||
+		warnNested["effect"] != "route-table-routes-truncated" ||
+		warnNested["route_limit"] != float64(maxVPCRouteTableRoutes) ||
+		warnNested["route_count"] != float64(totalRoutes) {
+		t.Fatalf("warning attributes = %+v", warnNested)
 	}
 }

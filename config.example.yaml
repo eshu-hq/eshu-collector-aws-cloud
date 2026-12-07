@@ -25,7 +25,7 @@ config:
     maxPageBytes: 4128768
 # Live mode: the host activation config carries no source.input. The
 # collector then lists live AWS resources for the target account across the
-# allowed regions and services (the 19 names in internal/live), using the
+# allowed regions and services (the 26 names in internal/live), using the
 # ambient credential chain only (IRSA, container or instance role), unless
 # the scope carries an assume_role block opting in to STS AssumeRole of a
 # role in the scope account. A present-but-empty source.input behaves as

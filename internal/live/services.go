@@ -44,7 +44,7 @@ var loaders = map[string]Loader{
 	"iam":            listIAM,
 	"kms":            listKMS,
 	"lambda":         withoutIdentity(listLambda),
-	"opensearch":     withoutIdentity(listOpenSearch),
+	"opensearch":     listOpenSearch,
 	"rds":            withoutIdentity(listRDS),
 	"route53":        withoutIdentity(listRoute53),
 	"s3":             listS3,

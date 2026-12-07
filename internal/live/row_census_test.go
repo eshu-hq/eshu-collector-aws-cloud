@@ -13,7 +13,7 @@ import (
 // func below), a legacy parity citation, or a pinned waiver. PR-D (deletion
 // of the transitional snapshot/record kinds) is gated on this census having
 // zero unwaived gaps. This file is a manually-maintained pinned inventory
-// (verified 52/52 at this head): lister diffs must extend it by process.
+// (verified 64/64 at this head): lister diffs must extend it by process.
 // The gate pins the inventory against silent shrinkage or drift; it does
 // not enumerate call sites.
 

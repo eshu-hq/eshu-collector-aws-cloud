@@ -17,7 +17,7 @@ import (
 
 const maxOpenSearchDescribeBatch = 5
 
-func listOpenSearch(ctx context.Context, cfg aws.Config) ([]collector.Record, error) {
+func listOpenSearch(ctx context.Context, cfg aws.Config, identity VerifiedIdentity) ([]collector.Record, error) {
 	client := awsopensearch.NewFromConfig(cfg)
 	region := cfg.Region
 
@@ -54,7 +54,7 @@ func listOpenSearch(ctx context.Context, cfg aws.Config) ([]collector.Record, er
 					describeDenied = true
 				}
 				for _, name := range batch {
-					records = append(records, bareOpenSearchDomainRecord(name, region))
+					records = append(records, bareOpenSearchDomainRecord(name, region, identity))
 				}
 				continue
 			}
@@ -67,17 +67,31 @@ func listOpenSearch(ctx context.Context, cfg aws.Config) ([]collector.Record, er
 	return records, optionalReadDeniedFromSlice(denials)
 }
 
-func bareOpenSearchDomainRecord(name, region string) collector.Record {
-	row := record(name, "opensearch", region, name, "domain")
+func openSearchDomainARN(identity VerifiedIdentity, region, name string) string {
+	accountID := strings.TrimSpace(identity.AccountID)
+	region = strings.TrimSpace(region)
+	name = strings.TrimSpace(name)
+	if accountID == "" || region == "" || name == "" {
+		return ""
+	}
+	partition := firstNonBlankString(identity.Partition, partitionForRegion(region))
+	return "arn:" + partition + ":es:" + region + ":" + accountID + ":domain/" + name
+}
+
+func bareOpenSearchDomainRecord(name, region string, identity VerifiedIdentity) collector.Record {
+	arn := openSearchDomainARN(identity, region, name)
+	resourceID := firstNonBlankString(arn, name)
+	row := record(resourceID, "opensearch", region, name, "domain")
 	row.Resource = &collector.LiveResource{
 		Region:             region,
 		ServiceKind:        "opensearch",
 		ResourceType:       awsv1.ResourceTypeOpenSearchDomain,
-		ResourceID:         name,
+		ResourceID:         resourceID,
 		Name:               name,
+		ARN:                arn,
 		Attributes:         map[string]any{},
-		CorrelationAnchors: []string{name},
-		SourceRecordID:     name,
+		CorrelationAnchors: compactNonEmptyStrings(resourceID, arn, name),
+		SourceRecordID:     resourceID,
 	}
 	row.TypedOnly = true
 	return row

@@ -231,9 +231,9 @@ func TestHomeTransitGatewayAttachment(t *testing.T) {
 func TestHomeVPCRouteTable(t *testing.T) {
 	t.Parallel()
 	id := VerifiedIdentity{AccountID: "123456789012", Partition: "aws"}
-	row := vpcRouteTableRecord(ec2types.RouteTable{RouteTableId: aws.String("rtb-1")}, "us-east-1", id)
-	if row.Resource == nil || row.Resource.ResourceType != awsv1.ResourceTypeVPCRouteTable || !row.TypedOnly {
-		t.Fatalf("row = %+v", row)
+	row, trunc := vpcRouteTableRecord(ec2types.RouteTable{RouteTableId: aws.String("rtb-1")}, "us-east-1", id)
+	if row.Resource == nil || row.Resource.ResourceType != awsv1.ResourceTypeVPCRouteTable || !row.TypedOnly || trunc != nil {
+		t.Fatalf("row = %+v, trunc = %+v", row, trunc)
 	}
 }
 

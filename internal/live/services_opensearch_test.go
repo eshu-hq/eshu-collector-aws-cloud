@@ -68,7 +68,7 @@ func TestOpenSearchDomainsChunkedSecurityPostureAndSecretExclusion(t *testing.T)
 		}
 	}))
 
-	_, res := collectSingleServiceOutcome(t, "opensearch", "us-east-1", cfg, withoutIdentity(listOpenSearch))
+	_, res := collectSingleServiceOutcome(t, "opensearch", "us-east-1", cfg, listOpenSearch)
 	if _, err := sdk.NewValidator(collector.Contract()).ValidateResult(res); err != nil {
 		t.Fatalf("ValidateResult = %v", err)
 	}
@@ -125,7 +125,8 @@ func TestOpenSearchDescribeDomainsDenialDegradesCleanly(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 		}
 	}))
-	rows, err := listOpenSearch(context.Background(), cfg)
+	identity := VerifiedIdentity{AccountID: "123456789012", Partition: "aws"}
+	rows, err := listOpenSearch(context.Background(), cfg, identity)
 	if len(rows) != 6 {
 		t.Fatalf("got %d bare rows across 2 denied batches, want 6", len(rows))
 	}
@@ -133,7 +134,7 @@ func TestOpenSearchDescribeDomainsDenialDegradesCleanly(t *testing.T) {
 	if !errors.As(err, &denied) || len(denied.denials) != 1 {
 		t.Fatalf("expected exactly 1 deduplicated optionalDenial across 2 batches, got err=%v denials=%+v", err, denied)
 	}
-	_, res := collectSingleServiceOutcome(t, "opensearch", "us-east-1", cfg, withoutIdentity(listOpenSearch))
+	_, res := collectSingleServiceOutcome(t, "opensearch", "us-east-1", cfg, listOpenSearch)
 	if len(findResourceFactsByType(res.Facts, awsv1.ResourceTypeOpenSearchDomain)) != 6 {
 		t.Fatal("expected 6 bare opensearch domain facts on DescribeDomains denial")
 	}
@@ -146,10 +147,11 @@ func TestOpenSearchDescribeDomainsDenialDegradesCleanly(t *testing.T) {
 func TestOpenSearchEmptyStatesAndFatalErrors(t *testing.T) {
 	t.Parallel()
 
+	identity := VerifiedIdentity{AccountID: "123456789012", Partition: "aws"}
 	emptyCfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		serveJSON(t, `{"DomainNames":[]}`)(w, r)
 	}))
-	rows, err := listOpenSearch(context.Background(), emptyCfg)
+	rows, err := listOpenSearch(context.Background(), emptyCfg, identity)
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("empty ListDomainNames = (%v, %v)", rows, err)
 	}
@@ -157,7 +159,7 @@ func TestOpenSearchEmptyStatesAndFatalErrors(t *testing.T) {
 	fatalListCfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		serveJSONError(t, w, http.StatusInternalServerError, "InternalException")
 	}))
-	if _, err := listOpenSearch(context.Background(), fatalListCfg); err == nil {
+	if _, err := listOpenSearch(context.Background(), fatalListCfg, identity); err == nil {
 		t.Fatal("expected fatal ListDomainNames error")
 	}
 
@@ -171,8 +173,77 @@ func TestOpenSearchEmptyStatesAndFatalErrors(t *testing.T) {
 			{"DomainName":"proc","ARN":"arn:aws:es:us-east-1:123456789012:domain/proc","Processing":true}
 		]}`)(w, r)
 	}))
-	stateRows, err := listOpenSearch(context.Background(), statesCfg)
+	stateRows, err := listOpenSearch(context.Background(), statesCfg, identity)
 	if err != nil || len(stateRows) != 2 || stateRows[0].Resource.State != "deleted" || stateRows[1].Resource.State != "processing" {
 		t.Fatalf("state rows = %+v, err=%v", stateRows, err)
+	}
+}
+
+func TestOpenSearchDomainStableKeyMatchesAcrossDeniedAndEnrichedPaths(t *testing.T) {
+	t.Parallel()
+
+	const (
+		domainName  = "orders-search"
+		expectedARN = "arn:aws:es:us-east-1:123456789012:domain/orders-search"
+	)
+
+	enrichedCfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/2021-01-01/domain":
+			serveJSON(t, `{"DomainNames":[{"DomainName":"`+domainName+`"}]}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/2021-01-01/opensearch/domain-info":
+			serveJSON(t, `{"DomainStatusList":[{"DomainId":"123456789012/`+domainName+`","DomainName":"`+domainName+`","ARN":"`+expectedARN+`","EngineVersion":"OpenSearch_2.11"}]}`)(w, r)
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	deniedCfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/2021-01-01/domain":
+			serveJSON(t, `{"DomainNames":[{"DomainName":"`+domainName+`"}]}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/2021-01-01/opensearch/domain-info":
+			serveJSONError(t, w, http.StatusForbidden, "AccessDeniedException")
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+
+	_, enrichedRes := collectSingleServiceOutcome(t, "opensearch", "us-east-1", enrichedCfg, listOpenSearch)
+	_, deniedRes := collectSingleServiceOutcome(t, "opensearch", "us-east-1", deniedCfg, listOpenSearch)
+
+	if _, err := sdk.NewValidator(collector.Contract()).ValidateResult(enrichedRes); err != nil {
+		t.Fatalf("ValidateResult(enriched) = %v", err)
+	}
+	if _, err := sdk.NewValidator(collector.Contract()).ValidateResult(deniedRes); err != nil {
+		t.Fatalf("ValidateResult(denied) = %v", err)
+	}
+
+	enrichedFacts := findResourceFactsByType(enrichedRes.Facts, awsv1.ResourceTypeOpenSearchDomain)
+	deniedFacts := findResourceFactsByType(deniedRes.Facts, awsv1.ResourceTypeOpenSearchDomain)
+	if len(enrichedFacts) != 1 || len(deniedFacts) != 1 {
+		t.Fatalf("got enriched=%d denied=%d opensearch facts, want 1 each", len(enrichedFacts), len(deniedFacts))
+	}
+
+	enrichedResource := decodeFactResource(t, enrichedFacts[0])
+	deniedResource := decodeFactResource(t, deniedFacts[0])
+
+	if deniedResource.ResourceID != expectedARN {
+		t.Fatalf("denied ResourceID = %q, want %q", deniedResource.ResourceID, expectedARN)
+	}
+	if aws.ToString(deniedResource.ARN) != expectedARN {
+		t.Fatalf("denied ARN = %q, want %q", aws.ToString(deniedResource.ARN), expectedARN)
+	}
+	if deniedResource.ResourceID != enrichedResource.ResourceID {
+		t.Fatalf("ResourceID mismatch: denied=%q enriched=%q", deniedResource.ResourceID, enrichedResource.ResourceID)
+	}
+	if deniedFacts[0].StableKey != enrichedFacts[0].StableKey {
+		t.Fatalf("StableKey mismatch: denied=%q enriched=%q", deniedFacts[0].StableKey, enrichedFacts[0].StableKey)
+	}
+
+	if got := openSearchDomainARN(VerifiedIdentity{AccountID: "123456789012"}, "us-gov-west-1", domainName); got != "arn:aws-us-gov:es:us-gov-west-1:123456789012:domain/orders-search" {
+		t.Fatalf("govcloud synthesized ARN = %q", got)
+	}
+	if got := bareOpenSearchDomainRecord(domainName, "us-east-1", VerifiedIdentity{}).Resource.ResourceID; got != domainName {
+		t.Fatalf("empty identity fallback ResourceID = %q, want %q", got, domainName)
 	}
 }

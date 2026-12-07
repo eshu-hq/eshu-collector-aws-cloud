@@ -103,7 +103,11 @@ func listVPC(ctx context.Context, cfg aws.Config, identity VerifiedIdentity) ([]
 		func(page *awsec2.DescribeRouteTablesOutput) []collector.Record {
 			out := make([]collector.Record, 0, len(page.RouteTables))
 			for _, rt := range page.RouteTables {
-				out = append(out, vpcRouteTableRecord(rt, region, identity))
+				row, trunc := vpcRouteTableRecord(rt, region, identity)
+				out = append(out, row)
+				if trunc != nil {
+					denials = append(denials, *trunc)
+				}
 			}
 			return out
 		},

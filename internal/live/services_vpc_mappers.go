@@ -4,6 +4,7 @@
 package live
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -12,6 +13,8 @@ import (
 	"github.com/eshu-hq/eshu-collector-aws-cloud/catalog"
 	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
 )
+
+const maxVPCRouteTableRoutes = 100
 
 func vpcEndpointRecord(ep ec2types.VpcEndpoint, region string, identity VerifiedIdentity) collector.Record {
 	id := strings.TrimSpace(aws.ToString(ep.VpcEndpointId))
@@ -212,7 +215,7 @@ func transitGatewayAttachmentRecord(att ec2types.TransitGatewayAttachment, regio
 	return row
 }
 
-func vpcRouteTableRecord(rt ec2types.RouteTable, region string, identity VerifiedIdentity) collector.Record {
+func vpcRouteTableRecord(rt ec2types.RouteTable, region string, identity VerifiedIdentity) (collector.Record, *optionalDenial) {
 	id := strings.TrimSpace(aws.ToString(rt.RouteTableId))
 	name := ec2Name(rt.Tags, id)
 	arn := ec2RegionalARN(identity, region, "route-table", id)
@@ -228,7 +231,8 @@ func vpcRouteTableRecord(rt ec2types.RouteTable, region string, identity Verifie
 		}
 	}
 
-	routes, flags := vpcRouteSummaries(rt.Routes)
+	totalRoutes := len(rt.Routes)
+	routes, flags := vpcRouteSummaries(rt.Routes, maxVPCRouteTableRoutes)
 	attrs := map[string]any{
 		"vpc_id":            strings.TrimSpace(aws.ToString(rt.VpcId)),
 		"owner_id":          strings.TrimSpace(aws.ToString(rt.OwnerId)),
@@ -241,6 +245,22 @@ func vpcRouteTableRecord(rt ec2types.RouteTable, region string, identity Verifie
 	}
 	if subnets := compactNonEmptyStrings(subnetIDs...); len(subnets) > 0 {
 		attrs["subnet_ids"] = subnets
+	}
+	var truncDenial *optionalDenial
+	if totalRoutes > maxVPCRouteTableRoutes {
+		attrs["route_count"] = totalRoutes
+		attrs["routes_truncated"] = true
+		resourceRef := firstNonBlankString(id, "region:"+region)
+		d := optionalDenial{
+			operation:   "DescribeRouteTables",
+			resource:    resourceRef,
+			effect:      "route-table-routes-truncated",
+			message:     fmt.Sprintf("DescribeRouteTables capped at %d route(s) for %s (%d total); remaining routes omitted", maxVPCRouteTableRoutes, resourceRef, totalRoutes),
+			attributes:  map[string]any{"route_limit": maxVPCRouteTableRoutes, "route_count": totalRoutes},
+			warningKind: awsv1.WarningKindLoaderFailed,
+			errorClass:  awsv1.ErrorClassLoaderError,
+		}
+		truncDenial = &d
 	}
 	if len(routes) > 0 {
 		attrs["routes"] = routes
@@ -260,18 +280,22 @@ func vpcRouteTableRecord(rt ec2types.RouteTable, region string, identity Verifie
 		SourceRecordID:     id,
 	}
 	row.TypedOnly = true
-	return row
+	return row, truncDenial
 }
 
 type vpcRouteFlags struct {
 	hasDefault, hasIGW, hasNAT, hasTGW, hasPeering bool
 }
 
-func vpcRouteSummaries(input []ec2types.Route) ([]map[string]any, vpcRouteFlags) {
+func vpcRouteSummaries(input []ec2types.Route, limit int) ([]map[string]any, vpcRouteFlags) {
 	if len(input) == 0 {
 		return nil, vpcRouteFlags{}
 	}
-	out := make([]map[string]any, 0, len(input))
+	capHint := len(input)
+	if limit > 0 && capHint > limit {
+		capHint = limit
+	}
+	out := make([]map[string]any, 0, capHint)
 	var flags vpcRouteFlags
 	for _, route := range input {
 		dest := firstNonBlankString(aws.ToString(route.DestinationCidrBlock), aws.ToString(route.DestinationIpv6CidrBlock), aws.ToString(route.DestinationPrefixListId))
@@ -289,12 +313,14 @@ func vpcRouteSummaries(input []ec2types.Route) ([]map[string]any, vpcRouteFlags)
 		case "vpc_peering_connection":
 			flags.hasPeering = true
 		}
-		out = append(out, map[string]any{
-			"destination_cidr": dest,
-			"target_type":      targetType,
-			"target_id":        targetID,
-			"state":            strings.TrimSpace(string(route.State)),
-		})
+		if limit <= 0 || len(out) < limit {
+			out = append(out, map[string]any{
+				"destination_cidr": dest,
+				"target_type":      targetType,
+				"target_id":        targetID,
+				"state":            strings.TrimSpace(string(route.State)),
+			})
+		}
 	}
 	return out, flags
 }

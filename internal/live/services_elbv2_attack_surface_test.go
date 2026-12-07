@@ -163,23 +163,39 @@ func TestELBv2OptionalDenialsDegradeCleanly(t *testing.T) {
 
 func TestHomeELBv2TargetHealthNonInstanceTargetSkipped(t *testing.T) {
 	t.Parallel()
-	_, err := listELBV2(context.Background(), stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	cfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := r.ParseForm(); err != nil {
 			t.Error(err)
 			return
 		}
-		w.Header().Set("Content-Type", "text/xml")
 		switch r.Form.Get("Action") {
 		case "DescribeLoadBalancers":
 			writeTestXML(t, w, queryResultEnvelope("DescribeLoadBalancers", `<LoadBalancers></LoadBalancers>`))
 		case "DescribeTargetGroups":
 			writeTestXML(t, w, queryResultEnvelope("DescribeTargetGroups", `<TargetGroups><member><TargetGroupArn>arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/ip-tg/3333</TargetGroupArn><TargetGroupName>ip-tg</TargetGroupName></member></TargetGroups>`))
 		case "DescribeTargetHealth":
-			writeTestXML(t, w, queryResultEnvelope("DescribeTargetHealth", `<TargetHealthDescriptions><member><Target><Id>10.1.2.3</Id><Port>80</Port></Target></member></TargetHealthDescriptions>`))
+			writeTestXML(t, w, queryResultEnvelope("DescribeTargetHealth", `<TargetHealthDescriptions>
+<member><Target><Id>10.1.2.3</Id><Port>80</Port></Target><TargetHealth><State>healthy</State></TargetHealth></member>
+<member><Target><Id>arn:aws:lambda:us-east-1:123456789012:function:orders</Id></Target><TargetHealth><State>healthy</State></TargetHealth></member>
+</TargetHealthDescriptions>`))
+		default:
+			t.Errorf("unexpected ELBv2 action %q", r.Form.Get("Action"))
+			w.WriteHeader(http.StatusBadRequest)
 		}
-	})))
-	if err != nil {
-		t.Fatal(err)
+	}))
+
+	_, res := collectSingleServiceOutcome(t, "elbv2", "us-east-1", cfg, withoutIdentity(listELBV2))
+	if _, err := sdk.NewValidator(collector.Contract()).ValidateResult(res); err != nil {
+		t.Fatalf("ValidateResult = %v", err)
+	}
+	if got := len(findResourceFactsByType(res.Facts, awsv1.ResourceTypeELBv2TargetGroup)); got != 1 {
+		t.Fatalf("got %d target group facts, want 1", got)
+	}
+	if edges := findRelationshipFactsByType(res.Facts, catalog.RelationshipELBv2TargetGroupTargetsInstance); len(edges) != 0 {
+		t.Fatalf("got %d elbv2_target_group_targets_instance edges for IP/Lambda targets, want 0 (%+v)", len(edges), edges)
+	}
+	if warnings := findWarningFacts(res.Facts); len(warnings) != 0 {
+		t.Fatalf("got %d warnings, want 0", len(warnings))
 	}
 }
 
