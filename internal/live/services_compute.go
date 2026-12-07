@@ -15,7 +15,6 @@ import (
 	awsecr "github.com/aws/aws-sdk-go-v2/service/ecr"
 	ecrtypes "github.com/aws/aws-sdk-go-v2/service/ecr/types"
 	awseks "github.com/aws/aws-sdk-go-v2/service/eks"
-	awselbv2 "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
 	awslambda "github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/aws/smithy-go"
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
@@ -148,7 +147,12 @@ func listEC2(ctx context.Context, cfg aws.Config, identity VerifiedIdentity) ([]
 			}
 		}
 	}
-	return records, combineOptionalDenials(ruleDenial, amiDenial)
+	ltRecords, ltDenial, err := listEC2LaunchTemplates(ctx, client, region, identity)
+	if err != nil {
+		return nil, err
+	}
+	records = append(records, ltRecords...)
+	return records, combineOptionalDenials(ruleDenial, amiDenial, ltDenial)
 }
 
 // isOptionalEC2RuleDenial recognizes the two EC2 authorization errors for the
@@ -315,57 +319,6 @@ func listEKS(ctx context.Context, cfg aws.Config, identity VerifiedIdentity) ([]
 
 // listELBV2 mirrors the in-tree elbv2 scanner: load balancers, target
 // groups, listeners, and rules as metadata-only records.
-func listELBV2(ctx context.Context, cfg aws.Config) ([]collector.Record, error) {
-	client := awselbv2.NewFromConfig(cfg)
-	region := cfg.Region
-	records := []collector.Record{}
-	balancers := awselbv2.NewDescribeLoadBalancersPaginator(client, &awselbv2.DescribeLoadBalancersInput{})
-	for balancers.HasMorePages() {
-		page, err := balancers.NextPage(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("elbv2 describe load balancers: %w", err)
-		}
-		for _, balancer := range page.LoadBalancers {
-			records = append(records, elbv2LoadBalancerRecord(balancer, region))
-			listeners := awselbv2.NewDescribeListenersPaginator(client, &awselbv2.DescribeListenersInput{
-				LoadBalancerArn: balancer.LoadBalancerArn,
-			})
-			for listeners.HasMorePages() {
-				listenerPage, err := listeners.NextPage(ctx)
-				if err != nil {
-					return nil, fmt.Errorf("elbv2 describe listeners: %w", err)
-				}
-				for _, listener := range listenerPage.Listeners {
-					records = append(records, elbv2ListenerRecord(listener, region))
-					rules := awselbv2.NewDescribeRulesPaginator(client, &awselbv2.DescribeRulesInput{
-						ListenerArn: listener.ListenerArn,
-					})
-					for rules.HasMorePages() {
-						rulePage, err := rules.NextPage(ctx)
-						if err != nil {
-							return nil, fmt.Errorf("elbv2 describe rules: %w", err)
-						}
-						for _, rule := range rulePage.Rules {
-							records = append(records, elbv2RuleRecord(aws.ToString(listener.ListenerArn), rule, region))
-						}
-					}
-				}
-			}
-		}
-	}
-	targets := awselbv2.NewDescribeTargetGroupsPaginator(client, &awselbv2.DescribeTargetGroupsInput{})
-	for targets.HasMorePages() {
-		page, err := targets.NextPage(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("elbv2 describe target groups: %w", err)
-		}
-		for _, group := range page.TargetGroups {
-			records = append(records, elbv2TargetGroupRecord(group, region))
-		}
-	}
-	return records, nil
-}
-
 // listLambda mirrors the in-tree lambda scanner: functions, GetFunction
 // metadata, aliases, and event-source mappings. Function code and raw
 // environment values stay unread.

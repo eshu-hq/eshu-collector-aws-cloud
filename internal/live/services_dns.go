@@ -4,10 +4,12 @@
 package live
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awsroute53 "github.com/aws/aws-sdk-go-v2/service/route53"
 	route53types "github.com/aws/aws-sdk-go-v2/service/route53/types"
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 )
@@ -171,4 +173,33 @@ func dnsCIDRLocationName(input *route53types.CidrRoutingConfig) string {
 		return ""
 	}
 	return aws.ToString(input.LocationName)
+}
+
+func populateRoute53PrivateZoneAssociations(ctx context.Context, client *awsroute53.Client, row *collector.Record, zoneID string) (*optionalDenial, error) {
+	if row == nil || row.Resource == nil || strings.TrimSpace(zoneID) == "" {
+		return nil, nil
+	}
+	out, err := client.GetHostedZone(ctx, &awsroute53.GetHostedZoneInput{Id: aws.String(zoneID)})
+	if err != nil {
+		if code, denied := apiAccessDeniedCode(err); denied {
+			denial := newPermissionDenial("GetHostedZone", zoneID, "hosted-zone-vpc-associations-unavailable", code)
+			return &denial, nil
+		}
+		return nil, fmt.Errorf("route53 get hosted zone: %w", err)
+	}
+	var assocs []map[string]any
+	for _, vpc := range out.VPCs {
+		vpcID := strings.TrimSpace(aws.ToString(vpc.VPCId))
+		if vpcID == "" {
+			continue
+		}
+		assocs = append(assocs, map[string]any{
+			"vpc_id":     vpcID,
+			"vpc_region": strings.TrimSpace(string(vpc.VPCRegion)),
+		})
+	}
+	if len(assocs) > 0 {
+		row.Resource.Attributes["vpc_associations"] = assocs
+	}
+	return nil, nil
 }

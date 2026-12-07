@@ -1,0 +1,216 @@
+# IAM Read-Only Policy Reference
+
+The AWS Cloud collector uses read-only AWS APIs across the 26 supported services
+listed in `internal/live/config.go` (`SupportedServices`), plus STS caller
+verification (`sts:GetCallerIdentity`) and optional cross-account `sts:AssumeRole`.
+It never calls write, mutation, or data-plane secret retrieval APIs.
+
+## Newly Added Attack-Surface Read Actions
+
+If you are upgrading an existing cross-account read-only role to cover the
+attack-surface collectors, add these actions:
+
+- **EC2 Launch Templates**: `ec2:DescribeLaunchTemplates`, `ec2:DescribeLaunchTemplateVersions`
+- **ELBv2 Access Logs & Target Health**: `elasticloadbalancing:DescribeLoadBalancerAttributes`, `elasticloadbalancing:DescribeTargetHealth`
+- **Route 53 Private Zone VPC Associations**: `route53:GetHostedZone`
+- **Auto Scaling (`autoscaling`)**: `autoscaling:DescribeAutoScalingGroups`
+- **WAFv2 (`wafv2`)**: `wafv2:ListWebACLs`, `wafv2:GetWebACL`, `wafv2:ListResourcesForWebACL`, `wafv2:GetLoggingConfiguration`
+- **OpenSearch (`opensearch`)**: `es:ListDomainNames`, `es:DescribeDomains`
+- **VPC Topology & Flow Logs (`vpc`)**: `ec2:DescribeVpcEndpoints`, `ec2:DescribeVpcPeeringConnections`, `ec2:DescribeTransitGateways`, `ec2:DescribeTransitGatewayAttachments`, `ec2:DescribeRouteTables`, `ec2:DescribeFlowLogs`
+- **CloudTrail (`cloudtrail`)**: `cloudtrail:DescribeTrails`, `cloudtrail:GetTrailStatus`
+- **GuardDuty (`guardduty`)**: `guardduty:ListDetectors`, `guardduty:GetDetector`, `guardduty:ListPublishingDestinations`, `guardduty:DescribePublishingDestination`
+
+## Least-Privilege Read-Only JSON Policy (All 26 Services)
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "EshuCollectorIdentity",
+      "Effect": "Allow",
+      "Action": [
+        "sts:GetCallerIdentity"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "EshuCollectorComputeAndLoadBalancing",
+      "Effect": "Allow",
+      "Action": [
+        "autoscaling:DescribeAutoScalingGroups",
+        "ec2:DescribeImages",
+        "ec2:DescribeInstances",
+        "ec2:DescribeLaunchTemplates",
+        "ec2:DescribeLaunchTemplateVersions",
+        "ec2:DescribeNetworkInterfaces",
+        "ec2:DescribeSecurityGroupRules",
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeSubnets",
+        "ec2:DescribeVolumes",
+        "ec2:DescribeVpcs",
+        "ecr:DescribeImages",
+        "ecr:DescribeRepositories",
+        "ecr:GetLifecyclePolicy",
+        "ecr:ListTagsForResource",
+        "ecs:DescribeClusters",
+        "ecs:DescribeServices",
+        "ecs:DescribeTaskDefinition",
+        "ecs:DescribeTasks",
+        "ecs:ListClusters",
+        "ecs:ListServices",
+        "ecs:ListTasks",
+        "eks:DescribeAddon",
+        "eks:DescribeCluster",
+        "eks:DescribeNodegroup",
+        "eks:ListAddons",
+        "eks:ListClusters",
+        "eks:ListNodegroups",
+        "elasticloadbalancing:DescribeListeners",
+        "elasticloadbalancing:DescribeLoadBalancerAttributes",
+        "elasticloadbalancing:DescribeLoadBalancers",
+        "elasticloadbalancing:DescribeRules",
+        "elasticloadbalancing:DescribeTargetGroups",
+        "elasticloadbalancing:DescribeTargetHealth",
+        "lambda:GetFunction",
+        "lambda:ListAliases",
+        "lambda:ListEventSourceMappings",
+        "lambda:ListFunctions"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "EshuCollectorNetworkingAndEdge",
+      "Effect": "Allow",
+      "Action": [
+        "apigateway:GET",
+        "cloudfront:ListDistributions",
+        "ec2:DescribeFlowLogs",
+        "ec2:DescribeRouteTables",
+        "ec2:DescribeTransitGatewayAttachments",
+        "ec2:DescribeTransitGateways",
+        "ec2:DescribeVpcEndpoints",
+        "ec2:DescribeVpcPeeringConnections",
+        "route53:GetHostedZone",
+        "route53:ListHostedZones",
+        "route53:ListResourceRecordSets",
+        "wafv2:GetLoggingConfiguration",
+        "wafv2:GetWebACL",
+        "wafv2:ListResourcesForWebACL",
+        "wafv2:ListWebACLs"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "EshuCollectorStorageDataAndMessaging",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:DescribeTable",
+        "dynamodb:ListTables",
+        "es:DescribeDomains",
+        "es:ListDomainNames",
+        "events:ListEventBuses",
+        "events:ListRules",
+        "rds:DescribeDBClusters",
+        "rds:DescribeDBInstances",
+        "rds:DescribeDBSubnetGroups",
+        "s3:GetBucketEncryption",
+        "s3:GetBucketLocation",
+        "s3:GetBucketLogging",
+        "s3:GetBucketOwnershipControls",
+        "s3:GetBucketPolicy",
+        "s3:GetBucketPolicyStatus",
+        "s3:GetBucketPublicAccessBlock",
+        "s3:GetBucketReplication",
+        "s3:GetBucketTagging",
+        "s3:GetBucketVersioning",
+        "s3:GetBucketWebsite",
+        "s3:ListAllMyBuckets",
+        "secretsmanager:ListSecrets",
+        "sns:GetTopicAttributes",
+        "sns:ListSubscriptionsByTopic",
+        "sns:ListTopics",
+        "sqs:ListQueues"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "EshuCollectorSecurityGovernanceAndOperations",
+      "Effect": "Allow",
+      "Action": [
+        "cloudtrail:DescribeTrails",
+        "cloudtrail:GetTrailStatus",
+        "guardduty:DescribePublishingDestination",
+        "guardduty:GetDetector",
+        "guardduty:ListDetectors",
+        "guardduty:ListPublishingDestinations",
+        "iam:GetOpenIDConnectProvider",
+        "iam:GetPolicy",
+        "iam:GetPolicyVersion",
+        "iam:GetRole",
+        "iam:GetRolePolicy",
+        "iam:GetUser",
+        "iam:GetUserPolicy",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListAttachedUserPolicies",
+        "iam:ListInstanceProfiles",
+        "iam:ListOpenIDConnectProviders",
+        "iam:ListPolicies",
+        "iam:ListRolePolicies",
+        "iam:ListRoles",
+        "iam:ListUserPolicies",
+        "iam:ListUsers",
+        "kms:DescribeKey",
+        "kms:GetKeyPolicy",
+        "kms:GetKeyRotationStatus",
+        "kms:ListAliases",
+        "kms:ListGrants",
+        "kms:ListKeyPolicies",
+        "kms:ListKeys",
+        "kms:ListResourceTags",
+        "logs:DescribeLogGroups",
+        "ssm:DescribeInstanceInformation",
+        "ssm:DescribeParameters",
+        "ssm:ListInventoryEntries",
+        "tag:GetResources"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+## Service-by-Service Breakdown
+
+| Service (`allowed_services`) | AWS IAM Actions | Notes |
+|---|---|---|
+| `apigateway` | `apigateway:GET` | Covers REST API v1 and HTTP/WebSocket API v2 GET endpoints (`GetRestApis`, `GetDomainNames`, `GetApis`, `GetDomainNames`). |
+| `autoscaling` | `autoscaling:DescribeAutoScalingGroups` | **New.** Group capacity, subnets, launch template ref, target groups, and instance membership. |
+| `cloudfront` | `cloudfront:ListDistributions` | Global service (read once per claim). |
+| `cloudtrail` | `cloudtrail:DescribeTrails`, `cloudtrail:GetTrailStatus` | **New.** `GetTrailStatus` degrades via `aws_warning` on denial. Audit event logs are never read. |
+| `cloudwatchlogs` | `logs:DescribeLogGroups` | Metadata only; log streams and events stay unread. |
+| `dynamodb` | `dynamodb:ListTables`, `dynamodb:DescribeTable` | Metadata and encryption config only; item data stays unread. |
+| `ec2` | `ec2:DescribeVpcs`, `ec2:DescribeSubnets`, `ec2:DescribeSecurityGroups`, `ec2:DescribeSecurityGroupRules`, `ec2:DescribeNetworkInterfaces`, `ec2:DescribeInstances`, `ec2:DescribeImages`, `ec2:DescribeVolumes`, `ec2:DescribeLaunchTemplates`, `ec2:DescribeLaunchTemplateVersions` | **Updated.** `DescribeSecurityGroupRules`, `DescribeImages`, `DescribeLaunchTemplates`, and `DescribeLaunchTemplateVersions` degrade gracefully on denial. `UserData` is never emitted. |
+| `ecr` | `ecr:DescribeRepositories`, `ecr:ListTagsForResource`, `ecr:DescribeImages`, `ecr:GetLifecyclePolicy` | Repository, image digest/tag, and policy metadata. |
+| `ecs` | `ecs:ListClusters`, `ecs:DescribeClusters`, `ecs:ListServices`, `ecs:DescribeServices`, `ecs:ListTasks`, `ecs:DescribeTasks`, `ecs:DescribeTaskDefinition` | Requires `source.redactionKeyEnv: ESHU_AWS_REDACTION_KEY` for container env redaction. |
+| `eks` | `eks:ListClusters`, `eks:DescribeCluster`, `eks:ListNodegroups`, `eks:DescribeNodegroup`, `eks:ListAddons`, `eks:DescribeAddon`, plus `iam:ListOpenIDConnectProviders`, `iam:GetOpenIDConnectProvider` | Optional OIDC calls degrade cleanly on denial. |
+| `elbv2` | `elasticloadbalancing:DescribeLoadBalancers`, `elasticloadbalancing:DescribeLoadBalancerAttributes`, `elasticloadbalancing:DescribeListeners`, `elasticloadbalancing:DescribeRules`, `elasticloadbalancing:DescribeTargetGroups`, `elasticloadbalancing:DescribeTargetHealth` | **Updated.** `DescribeLoadBalancerAttributes` and `DescribeTargetHealth` degrade cleanly on denial. |
+| `eventbridge` | `events:ListEventBuses`, `events:ListRules` | Bus and rule metadata only. |
+| `guardduty` | `guardduty:ListDetectors`, `guardduty:GetDetector`, `guardduty:ListPublishingDestinations`, `guardduty:DescribePublishingDestination` | **New.** Configuration and publishing destinations only; GuardDuty finding bodies are never read. |
+| `iam` | `iam:ListRoles`, `iam:GetRole`, `iam:ListAttachedRolePolicies`, `iam:ListRolePolicies`, `iam:GetRolePolicy`, `iam:ListUsers`, `iam:GetUser`, `iam:ListAttachedUserPolicies`, `iam:ListUserPolicies`, `iam:GetUserPolicy`, `iam:ListPolicies`, `iam:ListInstanceProfiles`, `iam:ListOpenIDConnectProviders`, `iam:GetOpenIDConnectProvider`, `iam:GetPolicy`, `iam:GetPolicyVersion` | Global service (read once per claim). Reads normalized statements only. |
+| `kms` | `kms:ListKeys`, `kms:DescribeKey`, `kms:ListAliases`, `kms:ListGrants`, `kms:ListResourceTags`, `kms:ListKeyPolicies`, `kms:GetKeyPolicy`, `kms:GetKeyRotationStatus` | Key metadata, rotation status, grants, and policy statements; never calls `Decrypt` or `GenerateDataKey`. |
+| `lambda` | `lambda:ListFunctions`, `lambda:GetFunction`, `lambda:ListAliases`, `lambda:ListEventSourceMappings` | Configuration only; deployment packages stay unread. |
+| `opensearch` | `es:ListDomainNames`, `es:DescribeDomains` | **New.** AWS uses the `es:` IAM namespace for OpenSearch Service domains. Access policies and master user options are never emitted. |
+| `rds` | `rds:DescribeDBInstances`, `rds:DescribeDBClusters`, `rds:DescribeDBSubnetGroups` | Instance, cluster, and subnet group posture metadata. |
+| `route53` | `route53:ListHostedZones`, `route53:GetHostedZone`, `route53:ListResourceRecordSets` | **Updated.** Global service; `GetHostedZone` is called for private zones and degrades cleanly on denial. |
+| `s3` | `s3:ListAllMyBuckets`, `s3:GetBucketLocation`, `s3:GetBucketPolicy`, `s3:GetBucketPolicyStatus`, `s3:GetBucketOwnershipControls`, `s3:GetBucketPublicAccessBlock`, `s3:GetBucketEncryption`, `s3:GetBucketVersioning`, `s3:GetBucketLogging`, `s3:GetBucketReplication`, `s3:GetBucketWebsite`, `s3:GetBucketTagging` | Bucket posture metadata only; never calls `s3:GetObject` or `s3:ListObjects*`. Note `HeadBucket` maps to `s3:ListBucket` / `s3:ListAllMyBuckets` metadata depending on bucket ACLs. |
+| `secretsmanager` | `secretsmanager:ListSecrets` | Secret metadata only; never calls `secretsmanager:GetSecretValue`. |
+| `sns` | `sns:ListTopics`, `sns:GetTopicAttributes`, `sns:ListSubscriptionsByTopic` | Topic attributes and subscription targets. |
+| `sqs` | `sqs:ListQueues` | Queue URLs and metadata. |
+| `ssm` | `ssm:DescribeParameters`, `tag:GetResources`, `ssm:DescribeInstanceInformation`, `ssm:ListInventoryEntries` | Parameter metadata and host inventory; never calls `ssm:GetParameter*` for values. |
+| `vpc` | `ec2:DescribeVpcEndpoints`, `ec2:DescribeVpcPeeringConnections`, `ec2:DescribeTransitGateways`, `ec2:DescribeTransitGatewayAttachments`, `ec2:DescribeRouteTables`, `ec2:DescribeFlowLogs` | **New.** Each `Describe*` call degrades individually on denial via `aws_warning`. Flow log payloads are never read. |
+| `wafv2` | `wafv2:ListWebACLs`, `wafv2:GetWebACL`, `wafv2:ListResourcesForWebACL`, `wafv2:GetLoggingConfiguration` | **New.** Scans `REGIONAL` per region and `CLOUDFRONT` in `us-east-1`. Rule summaries only; raw expressions/IP sets stay excluded. |
+
+For cross-account collection (`target_scopes.assume_role`), the collector's
+execution role additionally needs `sts:AssumeRole` targeting the cross-account
+role ARN in the destination account.

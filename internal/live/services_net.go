@@ -263,6 +263,7 @@ func listRoute53(ctx context.Context, cfg aws.Config) ([]collector.Record, error
 	client := awsroute53.NewFromConfig(cfg)
 	region := cfg.Region
 	records := []collector.Record{}
+	var denials []optionalDenial
 	zones := awsroute53.NewListHostedZonesPaginator(client, &awsroute53.ListHostedZonesInput{})
 	for zones.HasMorePages() {
 		page, err := zones.NextPage(ctx)
@@ -275,6 +276,13 @@ func listRoute53(ctx context.Context, cfg aws.Config) ([]collector.Record, error
 			zoneResource := hostedZoneObservation(zone, region)
 			zoneRow.Resource = &zoneResource
 			zoneRow.TypedOnly = true
+			if zone.Config != nil && zone.Config.PrivateZone {
+				if denial, err := populateRoute53PrivateZoneAssociations(ctx, client, &zoneRow, zoneID); err != nil {
+					return nil, err
+				} else if denial != nil {
+					denials = append(denials, *denial)
+				}
+			}
 			records = append(records, zoneRow)
 			var startName, startID *string
 			var startType route53types.RRType
@@ -309,7 +317,7 @@ func listRoute53(ctx context.Context, cfg aws.Config) ([]collector.Record, error
 			}
 		}
 	}
-	return records, nil
+	return records, optionalReadDeniedFromSlice(denials)
 }
 
 // listSNS mirrors the in-tree sns scanner: topics as typed homes and their

@@ -25,7 +25,9 @@ func withoutIdentity(load func(context.Context, aws.Config) ([]collector.Record,
 // this table.
 var loaders = map[string]Loader{
 	"apigateway":     withoutIdentity(listAPIGateway),
+	"autoscaling":    withoutIdentity(listAutoScaling),
 	"cloudfront":     withoutIdentity(listCloudFront),
+	"cloudtrail":     listCloudTrail,
 	"cloudwatchlogs": withoutIdentity(listCloudWatchLogs),
 	"dynamodb":       withoutIdentity(listDynamoDB),
 	"ec2":            listEC2,
@@ -38,9 +40,11 @@ var loaders = map[string]Loader{
 	"eks":            listEKS,
 	"elbv2":          withoutIdentity(listELBV2),
 	"eventbridge":    withoutIdentity(listEventBridge),
+	"guardduty":      listGuardDuty,
 	"iam":            listIAM,
-	"lambda":         withoutIdentity(listLambda),
 	"kms":            listKMS,
+	"lambda":         withoutIdentity(listLambda),
+	"opensearch":     withoutIdentity(listOpenSearch),
 	"rds":            withoutIdentity(listRDS),
 	"route53":        withoutIdentity(listRoute53),
 	"s3":             listS3,
@@ -48,6 +52,8 @@ var loaders = map[string]Loader{
 	"sns":            withoutIdentity(listSNS),
 	"sqs":            withoutIdentity(listSQS),
 	"ssm":            withoutIdentity(listSSM),
+	"vpc":            listVPC,
+	"wafv2":          withoutIdentity(listWAFv2),
 }
 
 // globalServices are account-global APIs: listing them once (in the first

@@ -49,6 +49,18 @@ var censusProved = []struct {
 	{"sns", "subscription", func(t *testing.T) { TestHomeSNSSubscription(t) }},
 	{"secretsmanager", "secret", func(t *testing.T) { TestHomeSecretsManagerSecret(t) }},
 	{"route53", "hosted-zone", func(t *testing.T) { TestHostedZoneObservationMapsSDKZone(t) }},
+	{"ec2", "launch-template", func(t *testing.T) { TestHomeEC2LaunchTemplate(t) }},
+	{"autoscaling", "group", func(t *testing.T) { TestHomeAutoScalingGroup(t) }},
+	{"wafv2", "web-acl", func(t *testing.T) { TestHomeWAFv2WebACL(t) }},
+	{"opensearch", "domain", func(t *testing.T) { TestHomeOpenSearchDomain(t) }},
+	{"vpc", "endpoint", func(t *testing.T) { TestHomeVPCEndpoint(t) }},
+	{"vpc", "peering-connection", func(t *testing.T) { TestHomeVPCPeeringConnection(t) }},
+	{"vpc", "transit-gateway", func(t *testing.T) { TestHomeTransitGateway(t) }},
+	{"vpc", "transit-gateway-attachment", func(t *testing.T) { TestHomeTransitGatewayAttachment(t) }},
+	{"vpc", "route-table", func(t *testing.T) { TestHomeVPCRouteTable(t) }},
+	{"vpc", "flow-log", func(t *testing.T) { TestHomeVPCFlowLog(t) }},
+	{"cloudtrail", "trail", func(t *testing.T) { TestHomeCloudTrailTrail(t) }},
+	{"guardduty", "detector", func(t *testing.T) { TestHomeGuardDutyDetector(t) }},
 }
 
 // censusWaived pins listed rows with intentionally no satellite typed home.
@@ -103,7 +115,7 @@ var censusLegacy = []struct {
 // censusTotalPairs is the distinct (service, kind) inventory from the
 // record() call-site census (drive 8852). Extend one of the three lists
 // when a lister adds a row; the count pins the inventory.
-const censusTotalPairs = 52
+const censusTotalPairs = 64
 
 func TestRowCensusHomes(t *testing.T) {
 	for _, row := range censusProved {

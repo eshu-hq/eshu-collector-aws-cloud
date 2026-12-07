@@ -36,6 +36,7 @@ func TestNetworkConstantsMatchAWSCloudValues(t *testing.T) {
 		{name: "RelationshipELBv2ListenerRoutesToTargetGroup", got: RelationshipELBv2ListenerRoutesToTargetGroup, want: "elbv2_listener_routes_to_target_group"},
 		{name: "RelationshipELBv2LoadBalancerHasListener", got: RelationshipELBv2LoadBalancerHasListener, want: "elbv2_load_balancer_has_listener"},
 		{name: "RelationshipELBv2TargetGroupAttachedToLoadBalancer", got: RelationshipELBv2TargetGroupAttachedToLoadBalancer, want: "elbv2_target_group_attached_to_load_balancer"},
+		{name: "RelationshipELBv2TargetGroupTargetsInstance", got: RelationshipELBv2TargetGroupTargetsInstance, want: "elbv2_target_group_targets_instance"},
 		{name: "RelationshipGlobalAcceleratorAcceleratorHasListener", got: RelationshipGlobalAcceleratorAcceleratorHasListener, want: "globalaccelerator_accelerator_has_listener"},
 		{name: "RelationshipGlobalAcceleratorEndpointGroupHasEndpoint", got: RelationshipGlobalAcceleratorEndpointGroupHasEndpoint, want: "globalaccelerator_endpoint_group_has_endpoint"},
 		{name: "RelationshipGlobalAcceleratorEndpointTargetsResource", got: RelationshipGlobalAcceleratorEndpointTargetsResource, want: "globalaccelerator_endpoint_targets_resource"},

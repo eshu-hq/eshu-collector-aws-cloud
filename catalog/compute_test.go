@@ -18,6 +18,7 @@ func TestComputeConstantsMatchAWSCloudValues(t *testing.T) {
 		want string
 	}{
 		{name: "RelationshipAutoScalingGroupAttachedToTargetGroup", got: RelationshipAutoScalingGroupAttachedToTargetGroup, want: "autoscaling_group_attached_to_target_group"},
+		{name: "RelationshipAutoScalingGroupContainsInstance", got: RelationshipAutoScalingGroupContainsInstance, want: "autoscaling_group_contains_instance"},
 		{name: "RelationshipAutoScalingGroupUsesIAMRole", got: RelationshipAutoScalingGroupUsesIAMRole, want: "autoscaling_group_uses_iam_role"},
 		{name: "RelationshipAutoScalingGroupUsesLaunchConfiguration", got: RelationshipAutoScalingGroupUsesLaunchConfiguration, want: "autoscaling_group_uses_launch_configuration"},
 		{name: "RelationshipAutoScalingGroupUsesLaunchTemplate", got: RelationshipAutoScalingGroupUsesLaunchTemplate, want: "autoscaling_group_uses_launch_template"},
