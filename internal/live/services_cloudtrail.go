@@ -86,17 +86,15 @@ func cloudTrailRecord(trail cloudtrailtypes.Trail, isLogging *bool, region, part
 	row.TypedOnly = true
 
 	if s3Bucket != "" {
-		bucketARN := ""
-		if strings.TrimSpace(partition) != "" {
-			bucketARN = "arn:" + partition + ":s3:::" + s3Bucket
-		}
+		bucketPartition := firstNonBlankString(partition, partitionForRegion(region))
+		bucketARN := "arn:" + bucketPartition + ":s3:::" + s3Bucket
 		row.Relationships = append(row.Relationships, collector.LiveRelationship{
 			Region:           region,
 			ServiceKind:      catalog.ServiceCloudTrail,
 			RelationshipType: catalog.RelationshipCloudTrailTrailLogsToS3Bucket,
 			SourceResourceID: resourceID,
 			SourceARN:        arn,
-			TargetResourceID: s3Bucket,
+			TargetResourceID: bucketARN,
 			TargetARN:        bucketARN,
 			TargetType:       awsv1.ResourceTypeS3Bucket,
 			SourceRecordID:   resourceID + "#s3#" + s3Bucket,

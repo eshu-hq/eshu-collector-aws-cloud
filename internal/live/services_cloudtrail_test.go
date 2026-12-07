@@ -13,6 +13,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 	"github.com/eshu-hq/eshu-collector-aws-cloud/catalog"
+	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/relguard"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
 	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
 )
@@ -77,10 +78,29 @@ func TestCloudTrailTrailsStatusAndDestinations(t *testing.T) {
 	if len(s3Edges) != 1 || len(cwEdges) != 1 {
 		t.Fatalf("edges s3=%d cw=%d, want 1/1", len(s3Edges), len(cwEdges))
 	}
+	s3Rel := decodeFactRelationship(t, s3Edges[0])
+	if s3Rel.TargetResourceID != "arn:aws:s3:::audit-logs-bucket" {
+		t.Fatalf("s3 edge TargetResourceID = %q, want arn:aws:s3:::audit-logs-bucket", s3Rel.TargetResourceID)
+	}
+	if s3Rel.TargetARN == nil || *s3Rel.TargetARN != "arn:aws:s3:::audit-logs-bucket" {
+		t.Fatalf("s3 edge TargetARN = %v, want arn:aws:s3:::audit-logs-bucket", s3Rel.TargetARN)
+	}
 	cwRel := decodeFactRelationship(t, cwEdges[0])
 	if strings.HasSuffix(cwRel.TargetResourceID, ":*") {
 		t.Fatalf("expected normalized CW log group target without :*, got %q", cwRel.TargetResourceID)
 	}
+
+	// Verify emitted relationships satisfy the runtime graph-join contract (relguard).
+	var relObs []collector.RelationshipObservation
+	for _, rel := range []awsv1.Relationship{s3Rel, cwRel} {
+		relObs = append(relObs, collector.RelationshipObservation{
+			RelationshipType: rel.RelationshipType,
+			TargetType:       aws.ToString(rel.TargetType),
+			TargetResourceID: rel.TargetResourceID,
+			TargetARN:        aws.ToString(rel.TargetARN),
+		})
+	}
+	relguard.AssertObservations(t, relObs...)
 }
 
 func TestCloudTrailGetTrailStatusDenialDegradesCleanly(t *testing.T) {
