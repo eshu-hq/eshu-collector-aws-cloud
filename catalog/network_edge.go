@@ -228,6 +228,9 @@ const (
 	// RelationshipELBv2TargetGroupAttachedToLoadBalancer records target group
 	// attachment to a load balancer.
 	RelationshipELBv2TargetGroupAttachedToLoadBalancer = "elbv2_target_group_attached_to_load_balancer"
+	// RelationshipELBv2TargetGroupTargetsInstance records an EC2 instance
+	// registered with an ELBv2 target group.
+	RelationshipELBv2TargetGroupTargetsInstance = "elbv2_target_group_targets_instance"
 )
 
 // Network-edge-category constants consolidated from constants_globalaccelerator.go (#6696).

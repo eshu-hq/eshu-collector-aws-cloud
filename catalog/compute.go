@@ -129,6 +129,9 @@ const (
 	// group an Auto Scaling group registers instances with. The edge keys on the
 	// target group ARN, matching the ELBv2-owned target-group resource_id form.
 	RelationshipAutoScalingGroupAttachedToTargetGroup = "autoscaling_group_attached_to_target_group"
+	// RelationshipAutoScalingGroupContainsInstance records an EC2 instance that
+	// is currently a member of an Auto Scaling group.
+	RelationshipAutoScalingGroupContainsInstance = "autoscaling_group_contains_instance"
 	// RelationshipAutoScalingGroupUsesIAMRole records the service-linked IAM
 	// role an Auto Scaling group assumes to call other AWS services. The edge
 	// keys on the role ARN.

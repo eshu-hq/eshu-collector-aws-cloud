@@ -311,7 +311,7 @@ func optionalDenialWarningKind(entry optionalDenial) string {
 	if kind := strings.TrimSpace(entry.warningKind); kind != "" {
 		return kind
 	}
-	return "permission_denied"
+	return awsv1.WarningKindPermissionDenied
 }
 
 // optionalDenialErrorClass mirrors optionalDenialWarningKind for the error
@@ -320,7 +320,7 @@ func optionalDenialErrorClass(entry optionalDenial) string {
 	if class := strings.TrimSpace(entry.errorClass); class != "" {
 		return class
 	}
-	return "permission_denied"
+	return awsv1.ErrorClassPermissionDenied
 }
 
 // optionalDenialMessage renders the warning message, keeping the exact

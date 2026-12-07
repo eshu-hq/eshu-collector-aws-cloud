@@ -76,6 +76,10 @@ func TestListELBV2ListsBalancersListenersRulesTargetGroups(t *testing.T) {
 			serve(envelope("DescribeRules", `<Rules><member><RuleArn>arn:aws:elasticloadbalancing:us-east-1:123456789012:listener-rule/app/orders/abc/def/ghi</RuleArn><Priority>1</Priority></member></Rules>`))
 		case "DescribeTargetGroups":
 			serve(envelope("DescribeTargetGroups", `<TargetGroups><member><TargetGroupArn>arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/orders-tg/jkl</TargetGroupArn><TargetGroupName>orders-tg</TargetGroupName></member></TargetGroups>`))
+		case "DescribeLoadBalancerAttributes":
+			serve(envelope("DescribeLoadBalancerAttributes", `<Attributes><member><Key>access_logs.s3.enabled</Key><Value>false</Value></member></Attributes>`))
+		case "DescribeTargetHealth":
+			serve(envelope("DescribeTargetHealth", `<TargetHealthDescriptions></TargetHealthDescriptions>`))
 		default:
 			t.Errorf("unexpected ELBv2 action %q", r.Form.Get("Action"))
 			w.WriteHeader(http.StatusBadRequest)

@@ -36,11 +36,12 @@ and local runs. A present-but-empty value counts as absent.
 
 ## What it can read
 
-The collector can read 20 services, per `SupportedServices`
-in `internal/live/config.go`: `apigateway`, `cloudfront`,
-`cloudwatchlogs`, `dynamodb`, `ec2`, `ecr`, `ecs`, `eks`,
-`elbv2`, `eventbridge`, `iam`, `lambda`, `kms`, `rds`,
-`route53`, `s3`, `secretsmanager`, `sns`, `sqs`, and `ssm`.
+The collector can read 26 services, per `SupportedServices`
+in `internal/live/config.go`: `apigateway`, `autoscaling`, `cloudfront`,
+`cloudtrail`, `cloudwatchlogs`, `dynamodb`, `ec2`, `ecr`, `ecs`, `eks`,
+`elbv2`, `eventbridge`, `guardduty`, `iam`, `kms`, `lambda`, `opensearch`,
+`rds`, `route53`, `s3`, `secretsmanager`, `sns`, `sqs`, `ssm`, `vpc`, and
+`wafv2`.
 Other names are rejected. Reader depth varies by service,
 so read that list as "what the code can read," not "every
 setting gets reported."
@@ -51,14 +52,22 @@ mirrors `manifest.yaml`.
 ## When AWS says no
 
 Permission denials get handled two ways. A denial on a core
-listing call fails that service's read. A denial on a small
-set of reviewed optional calls degrades instead: the result
-becomes partial, an `aws_warning` names the denied call, and
-the unread setting stays unknown rather than being reported
-as "off." Today that optional set is EC2
-`DescribeSecurityGroupRules` and `DescribeImages`, EKS's
-`iam:ListOpenIDConnectProviders`, Lambda
-`ListEventSourceMappings`, and S3 `GetBucketEncryption`.
+listing call fails that service's read (emitting a structured `aws_warning`
+with `warning_kind: "loader_failed"` and `error_class: "access_denied"` when
+other services keep the claim alive). A denial on a reviewed optional or
+per-subresource call degrades instead: the result becomes partial, an
+`aws_warning` (`warning_kind: "permission_denied"`, `error_class: "access_denied"`
+or `"permission_denied"`) names the denied operation and resource, and the unread
+setting stays unknown rather than being reported as "off." Today that
+optional set covers EC2 `DescribeSecurityGroupRules`, `DescribeImages`,
+`DescribeLaunchTemplates`, and `DescribeLaunchTemplateVersions`; ELBv2
+`DescribeLoadBalancerAttributes` and `DescribeTargetHealth`; Route 53
+`GetHostedZone` (for private zones); EKS `iam:ListOpenIDConnectProviders`;
+Lambda `ListEventSourceMappings`; S3 bucket posture/policy getters; KMS detail
+reads; IAM inline/attached policy reads; WAFv2 `GetWebACL`,
+`GetLoggingConfiguration`, `ListResourcesForWebACL`, and `CLOUDFRONT` scope;
+OpenSearch `DescribeDomains`; per-subresource VPC `Describe*` calls;
+CloudTrail `GetTrailStatus`; and GuardDuty detector/destination reads.
 
 Hold onto this rule: a warning proves a thing was unread. It
 never proves the thing is absent.

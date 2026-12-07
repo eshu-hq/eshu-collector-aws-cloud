@@ -257,28 +257,52 @@ func listIAMOIDCProviderRecords(ctx context.Context, client *awsiam.Client, regi
 	return records, &optionalReadDenied{denials: denials}, nil
 }
 
+type route53RecordSetCursor struct {
+	name       string
+	recordType route53types.RRType
+	identifier string
+}
+
 // listRoute53 mirrors the in-tree route53 scanner: hosted zones and their
 // resource record sets. Record values are names and types only.
 func listRoute53(ctx context.Context, cfg aws.Config) ([]collector.Record, error) {
 	client := awsroute53.NewFromConfig(cfg)
 	region := cfg.Region
 	records := []collector.Record{}
+	var denials []optionalDenial
 	zones := awsroute53.NewListHostedZonesPaginator(client, &awsroute53.ListHostedZonesInput{})
-	for zones.HasMorePages() {
+	for zonePages := 0; zones.HasMorePages(); zonePages++ {
+		if zonePages >= maxLivePaginationPages {
+			denials = append(denials, newPaginationTruncatedDenial("ListHostedZones", "region:"+region, maxLivePaginationPages))
+			break
+		}
 		page, err := zones.NextPage(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("route53 list hosted zones: %w", err)
 		}
 		for _, zone := range page.HostedZones {
 			zoneID := aws.ToString(zone.Id)
+			zoneResourceRef := firstNonBlankString(zoneID, "region:"+region)
 			zoneRow := record(zoneID, "route53", region, strings.TrimSuffix(aws.ToString(zone.Name), "."), "hosted-zone")
 			zoneResource := hostedZoneObservation(zone, region)
 			zoneRow.Resource = &zoneResource
 			zoneRow.TypedOnly = true
+			if zone.Config != nil && zone.Config.PrivateZone {
+				if denial, err := populateRoute53PrivateZoneAssociations(ctx, client, &zoneRow, zoneID); err != nil {
+					return nil, err
+				} else if denial != nil {
+					denials = append(denials, *denial)
+				}
+			}
 			records = append(records, zoneRow)
 			var startName, startID *string
 			var startType route53types.RRType
-			for {
+			seenCursors := make(map[route53RecordSetCursor]struct{})
+			for rrPages := 0; ; rrPages++ {
+				if rrPages >= maxLivePaginationPages {
+					denials = append(denials, newPaginationTruncatedDenial("ListResourceRecordSets", zoneResourceRef, maxLivePaginationPages))
+					break
+				}
 				sets, err := client.ListResourceRecordSets(ctx, &awsroute53.ListResourceRecordSetsInput{
 					HostedZoneId:          zone.Id,
 					StartRecordName:       startName,
@@ -302,6 +326,20 @@ func listRoute53(ctx context.Context, cfg aws.Config) ([]collector.Record, error
 				if !sets.IsTruncated {
 					break
 				}
+				cursor := route53RecordSetCursor{
+					name:       aws.ToString(sets.NextRecordName),
+					recordType: route53types.RRType(sets.NextRecordType),
+					identifier: aws.ToString(sets.NextRecordIdentifier),
+				}
+				if cursor == (route53RecordSetCursor{}) {
+					denials = append(denials, newPaginationTokenCycleDenial("ListResourceRecordSets", zoneResourceRef))
+					break
+				}
+				if _, dup := seenCursors[cursor]; dup {
+					denials = append(denials, newPaginationTokenCycleDenial("ListResourceRecordSets", zoneResourceRef))
+					break
+				}
+				seenCursors[cursor] = struct{}{}
 				startName, startID = sets.NextRecordName, sets.NextRecordIdentifier
 				if sets.NextRecordType != "" {
 					startType = route53types.RRType(sets.NextRecordType)
@@ -309,7 +347,7 @@ func listRoute53(ctx context.Context, cfg aws.Config) ([]collector.Record, error
 			}
 		}
 	}
-	return records, nil
+	return records, optionalReadDeniedFromSlice(denials)
 }
 
 // listSNS mirrors the in-tree sns scanner: topics as typed homes and their
