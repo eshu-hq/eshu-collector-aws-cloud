@@ -13,7 +13,7 @@ import (
 // func below), a legacy parity citation, or a pinned waiver. PR-D (deletion
 // of the transitional snapshot/record kinds) is gated on this census having
 // zero unwaived gaps. This file is a manually-maintained pinned inventory
-// (verified 64/64 at this head): lister diffs must extend it by process.
+// (verified 66/66 at this head): lister diffs must extend it by process.
 // The gate pins the inventory against silent shrinkage or drift; it does
 // not enumerate call sites.
 
@@ -62,6 +62,7 @@ var censusProved = []struct {
 	{"cloudtrail", "trail", func(t *testing.T) { TestHomeCloudTrailTrail(t) }},
 	{"guardduty", "detector", func(t *testing.T) { TestHomeGuardDutyDetector(t) }},
 	{"securityhub", "hub", func(t *testing.T) { TestHomeSecurityHubHub(t) }},
+	{"inspector2", "account", func(t *testing.T) { TestHomeInspector2Account(t) }},
 }
 
 // censusWaived pins listed rows with intentionally no satellite typed home.
@@ -116,7 +117,7 @@ var censusLegacy = []struct {
 // censusTotalPairs is the distinct (service, kind) inventory from the
 // record() call-site census (drive 8852). Extend one of the three lists
 // when a lister adds a row; the count pins the inventory.
-const censusTotalPairs = 65
+const censusTotalPairs = 66
 
 func TestRowCensusHomes(t *testing.T) {
 	for _, row := range censusProved {

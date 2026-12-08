@@ -39,31 +39,9 @@ func parseGuardDutyFindingsConfig(config map[string]any) (GuardDutyFindingsConfi
 		return parsed, nil
 	}
 
-	var gdMap map[string]any
-	if raw, ok := config["guardduty"]; ok && raw != nil {
-		m, ok := raw.(map[string]any)
-		if !ok {
-			return GuardDutyFindingsConfig{}, fmt.Errorf("config guardduty must be an object")
-		}
-		gdMap = m
-	}
-
-	var findingsMap map[string]any
-	if gdMap != nil {
-		if raw, ok := gdMap["findings"]; ok && raw != nil {
-			m, ok := raw.(map[string]any)
-			if !ok {
-				return GuardDutyFindingsConfig{}, fmt.Errorf("config guardduty.findings must be an object")
-			}
-			findingsMap = m
-		}
-	}
-
-	var sourceMap map[string]any
-	if raw, ok := config["source"]; ok && raw != nil {
-		if m, ok := raw.(map[string]any); ok {
-			sourceMap = m
-		}
+	gdMap, findingsMap, sourceMap, err := parseServiceFindingsMaps(config, "guardduty")
+	if err != nil {
+		return GuardDutyFindingsConfig{}, err
 	}
 
 	maxFindings, maxSet, err := resolveFindingIntBound(
@@ -127,6 +105,31 @@ func parseGuardDutyFindingsConfig(config map[string]any) (GuardDutyFindingsConfi
 	return parsed, nil
 }
 
+func parseServiceFindingsMaps(config map[string]any, service string) (svcMap, findingsMap, sourceMap map[string]any, err error) {
+	if raw, ok := config[service]; ok && raw != nil {
+		m, ok := raw.(map[string]any)
+		if !ok {
+			return nil, nil, nil, fmt.Errorf("config %s must be an object", service)
+		}
+		svcMap = m
+	}
+	if svcMap != nil {
+		if raw, ok := svcMap["findings"]; ok && raw != nil {
+			m, ok := raw.(map[string]any)
+			if !ok {
+				return nil, nil, nil, fmt.Errorf("config %s.findings must be an object", service)
+			}
+			findingsMap = m
+		}
+	}
+	if raw, ok := config["source"]; ok && raw != nil {
+		if m, ok := raw.(map[string]any); ok {
+			sourceMap = m
+		}
+	}
+	return svcMap, findingsMap, sourceMap, nil
+}
+
 type findingIntLookup struct {
 	m     map[string]any
 	key   string
@@ -172,6 +175,24 @@ func resolveGuardDutySeverity(lookups []findingIntLookup) (float64, bool, error)
 		return n, true, nil
 	}
 	return 0, false, nil
+}
+
+func resolveFindingBool(lookups []findingIntLookup) (*bool, error) {
+	for _, entry := range lookups {
+		if entry.m == nil {
+			continue
+		}
+		raw, ok := entry.m[entry.key]
+		if !ok || raw == nil {
+			continue
+		}
+		b, ok := raw.(bool)
+		if !ok {
+			return nil, fmt.Errorf("config %s must be a boolean", entry.label)
+		}
+		return &b, nil
+	}
+	return nil, nil
 }
 
 func asJSONFloat(raw any) (float64, bool) {

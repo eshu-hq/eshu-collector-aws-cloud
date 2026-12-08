@@ -36,10 +36,10 @@ and local runs. A present-but-empty value counts as absent.
 
 ## What it can read
 
-The collector can read 27 services, per `SupportedServices`
+The collector can read 28 services, per `SupportedServices`
 in `internal/live/config.go`: `apigateway`, `autoscaling`, `cloudfront`,
 `cloudtrail`, `cloudwatchlogs`, `dynamodb`, `ec2`, `ecr`, `ecs`, `eks`,
-`elbv2`, `eventbridge`, `guardduty`, `iam`, `kms`, `lambda`, `opensearch`,
+`elbv2`, `eventbridge`, `guardduty`, `iam`, `inspector2`, `kms`, `lambda`, `opensearch`,
 `rds`, `route53`, `s3`, `secretsmanager`, `securityhub`, `sns`, `sqs`, `ssm`,
 `vpc`, and `wafv2`.
 Other names are rejected. Reader depth varies by service,
@@ -74,7 +74,12 @@ plus bounded active finding collection (`ListFindings` and batched
 reads (unsubscribed accounts returning `InvalidAccessException` degrade to a
 `service_skipped` `aws_warning`, and `AccessDenied` on `GetEnabledStandards`,
 `ListEnabledProductsForImport`, or `GetFindings` degrades to a
-`permission_denied` `aws_warning` while preserving `aws_securityhub_hub`).
+`permission_denied` `aws_warning` while preserving `aws_securityhub_hub`); and
+Inspector v2 reads (`DISABLED`/`DISABLING` accounts emit `aws_inspector2_account`
+with `state: "DISABLED"` and skip `ListFindings`; unsubscribed errors degrade
+to a `service_skipped` `aws_warning`; `AccessDenied` on `BatchGetAccountStatus`,
+`ListFindingAggregations`, or `ListFindings` degrades to a `permission_denied`
+`aws_warning` while preserving any emitted `aws_inspector2_account`).
 
 Hold onto this rule: a warning proves a thing was unread. It
 never proves the thing is absent.

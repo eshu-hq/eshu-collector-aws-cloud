@@ -1,6 +1,6 @@
 # IAM Read-Only Policy Reference
 
-The AWS Cloud collector uses read-only AWS APIs across the 27 supported services
+The AWS Cloud collector uses read-only AWS APIs across the 28 supported services
 listed in `internal/live/config.go` (`SupportedServices`), plus STS caller
 verification (`sts:GetCallerIdentity`) and optional cross-account `sts:AssumeRole`.
 It never calls write, mutation, or data-plane secret retrieval APIs.
@@ -20,8 +20,9 @@ attack-surface collectors, add these actions:
 - **CloudTrail (`cloudtrail`)**: `cloudtrail:DescribeTrails`, `cloudtrail:GetTrailStatus`
 - **GuardDuty (`guardduty`)**: `guardduty:ListDetectors`, `guardduty:GetDetector`, `guardduty:ListPublishingDestinations`, `guardduty:DescribePublishingDestination`, `guardduty:ListFindings`, `guardduty:GetFindings` (if findings permissions are denied, detector resources still emit alongside a `permission_denied` `aws_warning`)
 - **Security Hub (`securityhub`)**: `securityhub:DescribeHub`, `securityhub:GetEnabledStandards`, `securityhub:ListEnabledProductsForImport`, `securityhub:GetFindings` (if Security Hub is not subscribed in a region, `InvalidAccessException` degrades cleanly to a `service_skipped` `aws_warning`; if standards, products, or findings permissions are denied, `aws_securityhub_hub` still emits alongside a `permission_denied` `aws_warning`)
+- **Inspector v2 (`inspector2`)**: `inspector2:BatchGetAccountStatus`, `inspector2:ListFindingAggregations`, `inspector2:ListFindings` (disabled accounts emit `aws_inspector2_account` with `state: "DISABLED"` and skip `ListFindings`; unsubscribed errors degrade cleanly to `service_skipped` `aws_warning`; `AccessDenied` on status, aggregations, or findings degrades cleanly to `permission_denied` `aws_warning` while preserving any emitted `aws_inspector2_account`)
 
-## Least-Privilege Read-Only JSON Policy (All 27 Services)
+## Least-Privilege Read-Only JSON Policy (All 28 Services)
 
 ```json
 {
@@ -163,6 +164,9 @@ attack-surface collectors, add these actions:
         "iam:ListRoles",
         "iam:ListUserPolicies",
         "iam:ListUsers",
+        "inspector2:BatchGetAccountStatus",
+        "inspector2:ListFindingAggregations",
+        "inspector2:ListFindings",
         "kms:DescribeKey",
         "kms:GetKeyRotationStatus",
         "kms:ListAliases",
@@ -204,6 +208,7 @@ attack-surface collectors, add these actions:
 | `eventbridge` | `events:ListEventBuses`, `events:ListRules` | Bus and rule metadata only. |
 | `guardduty` | `guardduty:ListDetectors`, `guardduty:GetDetector`, `guardduty:ListPublishingDestinations`, `guardduty:DescribePublishingDestination`, `guardduty:ListFindings`, `guardduty:GetFindings` | Collects detector configuration, publishing destinations, and bounded active findings as sanitized `cloud_security_finding` summaries (never raw finding descriptions, request parameters, credentials, filter criteria, threat intel sets, or IP sets). If `ListFindings` or `GetFindings` returns `AccessDenied`, `aws_guardduty_detector` is still emitted with a `permission_denied` `aws_warning`. |
 | `iam` | `iam:ListRoles`, `iam:GetRole`, `iam:ListAttachedRolePolicies`, `iam:ListRolePolicies`, `iam:GetRolePolicy`, `iam:ListUsers`, `iam:GetUser`, `iam:ListAttachedUserPolicies`, `iam:ListUserPolicies`, `iam:GetUserPolicy`, `iam:ListPolicies`, `iam:ListInstanceProfiles`, `iam:ListOpenIDConnectProviders`, `iam:GetOpenIDConnectProvider`, `iam:GetPolicy`, `iam:GetPolicyVersion` | Global service (read once per claim). Reads normalized statements only. |
+| `inspector2` | `inspector2:BatchGetAccountStatus`, `inspector2:ListFindingAggregations`, `inspector2:ListFindings` | **New.** Collects account scan feature status, fleet finding severity counts via `ListFindingAggregations` (`ACCOUNT`), and bounded `HIGH`+`CRITICAL` active findings sorted by `INSPECTOR_SCORE` descending as sanitized `cloud_security_finding` summaries (with Security Hub `dedup_key` parity; never persists raw `Description`, `Remediation`, `VulnerablePackages`, exploit prose, or code snippets). Disabled accounts skip `ListFindings`; unsubscribed accounts emit `service_skipped`; `AccessDenied` degrades via `permission_denied` `aws_warning`. |
 | `kms` | `kms:ListKeys`, `kms:DescribeKey`, `kms:ListAliases`, `kms:ListGrants`, `kms:ListResourceTags`, `kms:ListKeyPolicies`, `kms:GetKeyRotationStatus` | Key metadata, rotation status, grants, tags, and policy names; never calls `GetKeyPolicy`, `Decrypt`, or `GenerateDataKey`. |
 | `lambda` | `lambda:ListFunctions`, `lambda:GetFunction`, `lambda:ListAliases`, `lambda:ListEventSourceMappings` | Configuration only; deployment packages stay unread. |
 | `opensearch` | `es:ListDomainNames`, `es:DescribeDomains` | **New.** AWS uses the `es:` IAM namespace for OpenSearch Service domains. Access policies and master user options are never emitted. |

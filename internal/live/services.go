@@ -42,6 +42,7 @@ var loaders = map[string]Loader{
 	"eventbridge":    withoutIdentity(listEventBridge),
 	"guardduty":      listGuardDuty,
 	"iam":            listIAM,
+	"inspector2":     listInspector2,
 	"kms":            listKMS,
 	"lambda":         withoutIdentity(listLambda),
 	"opensearch":     listOpenSearch,

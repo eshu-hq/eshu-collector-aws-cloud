@@ -68,31 +68,9 @@ func parseSecurityHubFindingsConfig(config map[string]any) (SecurityHubFindingsC
 		return parsed, nil
 	}
 
-	var shMap map[string]any
-	if raw, ok := config["securityhub"]; ok && raw != nil {
-		m, ok := raw.(map[string]any)
-		if !ok {
-			return SecurityHubFindingsConfig{}, fmt.Errorf("config securityhub must be an object")
-		}
-		shMap = m
-	}
-
-	var findingsMap map[string]any
-	if shMap != nil {
-		if raw, ok := shMap["findings"]; ok && raw != nil {
-			m, ok := raw.(map[string]any)
-			if !ok {
-				return SecurityHubFindingsConfig{}, fmt.Errorf("config securityhub.findings must be an object")
-			}
-			findingsMap = m
-		}
-	}
-
-	var sourceMap map[string]any
-	if raw, ok := config["source"]; ok && raw != nil {
-		if m, ok := raw.(map[string]any); ok {
-			sourceMap = m
-		}
+	shMap, findingsMap, sourceMap, err := parseServiceFindingsMaps(config, "securityhub")
+	if err != nil {
+		return SecurityHubFindingsConfig{}, err
 	}
 
 	maxFindings, maxSet, err := resolveFindingIntBound(
