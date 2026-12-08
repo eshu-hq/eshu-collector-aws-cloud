@@ -25,5 +25,8 @@
 // contract. GuardDuty may emit sanitized cloud_security_finding summaries,
 // while raw finding descriptions, request parameters, credentials or session
 // tokens, filter criteria, threat intel set list contents, and IP set list
-// contents stay outside the contract.
+// contents stay outside the contract. Security Hub may emit sanitized
+// cloud_security_finding summaries, while raw descriptions, remediation text,
+// notes, user-defined fields, product-field dumps, and network/process
+// payloads stay outside the contract.
 package collector

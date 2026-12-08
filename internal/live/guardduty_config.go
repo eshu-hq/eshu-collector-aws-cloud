@@ -66,8 +66,8 @@ func parseGuardDutyFindingsConfig(config map[string]any) (GuardDutyFindingsConfi
 		}
 	}
 
-	maxFindings, maxSet, err := resolveGuardDutyIntBound(
-		[]guardDutyIntLookup{
+	maxFindings, maxSet, err := resolveFindingIntBound(
+		[]findingIntLookup{
 			{findingsMap, "max_findings", "guardduty.findings.max_findings"},
 			{findingsMap, "maxFindings", "guardduty.findings.maxFindings"},
 			{gdMap, "max_findings", "guardduty.max_findings"},
@@ -87,8 +87,8 @@ func parseGuardDutyFindingsConfig(config map[string]any) (GuardDutyFindingsConfi
 		parsed.FindingsDisabled = maxFindings == 0
 	}
 
-	lookbackDays, lookbackSet, err := resolveGuardDutyIntBound(
-		[]guardDutyIntLookup{
+	lookbackDays, lookbackSet, err := resolveFindingIntBound(
+		[]findingIntLookup{
 			{findingsMap, "lookback_days", "guardduty.findings.lookback_days"},
 			{findingsMap, "lookbackDays", "guardduty.findings.lookbackDays"},
 			{gdMap, "lookback_days", "guardduty.lookback_days"},
@@ -108,7 +108,7 @@ func parseGuardDutyFindingsConfig(config map[string]any) (GuardDutyFindingsConfi
 	}
 
 	minSev, sevSet, err := resolveGuardDutySeverity(
-		[]guardDutyIntLookup{
+		[]findingIntLookup{
 			{findingsMap, "min_severity", "guardduty.findings.min_severity"},
 			{findingsMap, "minSeverity", "guardduty.findings.minSeverity"},
 			{gdMap, "min_severity", "guardduty.min_severity"},
@@ -127,13 +127,13 @@ func parseGuardDutyFindingsConfig(config map[string]any) (GuardDutyFindingsConfi
 	return parsed, nil
 }
 
-type guardDutyIntLookup struct {
+type findingIntLookup struct {
 	m     map[string]any
 	key   string
 	label string
 }
 
-func resolveGuardDutyIntBound(lookups []guardDutyIntLookup, minVal, maxVal int, constraint string) (int, bool, error) {
+func resolveFindingIntBound(lookups []findingIntLookup, minVal, maxVal int, constraint string) (int, bool, error) {
 	for _, entry := range lookups {
 		if entry.m == nil {
 			continue
@@ -156,7 +156,7 @@ func resolveGuardDutyIntBound(lookups []guardDutyIntLookup, minVal, maxVal int, 
 	return 0, false, nil
 }
 
-func resolveGuardDutySeverity(lookups []guardDutyIntLookup) (float64, bool, error) {
+func resolveGuardDutySeverity(lookups []findingIntLookup) (float64, bool, error) {
 	for _, entry := range lookups {
 		if entry.m == nil {
 			continue

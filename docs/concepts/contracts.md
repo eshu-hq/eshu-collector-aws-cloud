@@ -36,12 +36,12 @@ and local runs. A present-but-empty value counts as absent.
 
 ## What it can read
 
-The collector can read 26 services, per `SupportedServices`
+The collector can read 27 services, per `SupportedServices`
 in `internal/live/config.go`: `apigateway`, `autoscaling`, `cloudfront`,
 `cloudtrail`, `cloudwatchlogs`, `dynamodb`, `ec2`, `ecr`, `ecs`, `eks`,
 `elbv2`, `eventbridge`, `guardduty`, `iam`, `kms`, `lambda`, `opensearch`,
-`rds`, `route53`, `s3`, `secretsmanager`, `sns`, `sqs`, `ssm`, `vpc`, and
-`wafv2`.
+`rds`, `route53`, `s3`, `secretsmanager`, `securityhub`, `sns`, `sqs`, `ssm`,
+`vpc`, and `wafv2`.
 Other names are rejected. Reader depth varies by service,
 so read that list as "what the code can read," not "every
 setting gets reported."
@@ -67,10 +67,14 @@ Lambda `ListEventSourceMappings`; S3 bucket posture/policy getters; KMS detail
 reads; IAM inline/attached policy reads; WAFv2 `GetWebACL`,
 `GetLoggingConfiguration`, `ListResourcesForWebACL`, and `CLOUDFRONT` scope;
 OpenSearch `DescribeDomains`; per-subresource VPC `Describe*` calls;
-CloudTrail `GetTrailStatus`; and GuardDuty detector/destination reads
+CloudTrail `GetTrailStatus`; GuardDuty detector/destination reads
 plus bounded active finding collection (`ListFindings` and batched
 `GetFindings`, degrading to a `permission_denied` `aws_warning` on
-`AccessDenied` while preserving detector emission).
+`AccessDenied` while preserving detector emission); and Security Hub hub
+reads (unsubscribed accounts returning `InvalidAccessException` degrade to a
+`service_skipped` `aws_warning`, and `AccessDenied` on `GetEnabledStandards`,
+`ListEnabledProductsForImport`, or `GetFindings` degrades to a
+`permission_denied` `aws_warning` while preserving `aws_securityhub_hub`).
 
 Hold onto this rule: a warning proves a thing was unread. It
 never proves the thing is absent.

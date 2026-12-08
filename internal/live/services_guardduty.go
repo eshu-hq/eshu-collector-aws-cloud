@@ -23,7 +23,7 @@ func listGuardDutyWithConfig(ctx context.Context, cfg aws.Config, identity Verif
 	return listGuardDutyWithBudget(ctx, cfg, identity, findingsCfg, newGuardDutyFindingBudget(findingsCfg), now)
 }
 
-func listGuardDutyWithBudget(ctx context.Context, cfg aws.Config, identity VerifiedIdentity, findingsCfg GuardDutyFindingsConfig, budget *guardDutyFindingBudget, now time.Time) ([]collector.Record, error) {
+func listGuardDutyWithBudget(ctx context.Context, cfg aws.Config, identity VerifiedIdentity, findingsCfg GuardDutyFindingsConfig, budget *findingBudget, now time.Time) ([]collector.Record, error) {
 	client := awsguardduty.NewFromConfig(cfg)
 	region := cfg.Region
 	var denials []optionalDenial

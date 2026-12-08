@@ -1,0 +1,384 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2025-2026 eshu-hq
+
+package live
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awssecurityhub "github.com/aws/aws-sdk-go-v2/service/securityhub"
+	securityhubtypes "github.com/aws/aws-sdk-go-v2/service/securityhub/types"
+	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
+	"github.com/eshu-hq/eshu-collector-aws-cloud/catalog"
+	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
+	securityfindingv1 "github.com/eshu-hq/eshu-sdk/factschema/securityfinding/v1"
+)
+
+const (
+	securityHubGetFindingsPageSize = 100
+	securityHubMaxTitleRunes       = 256
+	securityHubMaxFindingTypeRunes = 512
+)
+
+func newSecurityHubFindingBudget(cfg SecurityHubFindingsConfig) *findingBudget {
+	return newFindingBudget(cfg.FindingsDisabled, cfg.MaxFindings, defaultSecurityHubMaxFindings)
+}
+
+func configureSecurityHubLoader(registry map[string]Loader, cfg Config, now func() time.Time) map[string]Loader {
+	if !slices.Contains(cfg.Services, "securityhub") {
+		return registry
+	}
+	selected := make(map[string]Loader, len(registry))
+	for name, load := range registry {
+		selected[name] = load
+	}
+	findingsCfg := cfg.SecurityHubFindings
+	budget := newSecurityHubFindingBudget(findingsCfg)
+	selected["securityhub"] = func(ctx context.Context, awsCfg aws.Config, identity VerifiedIdentity) ([]collector.Record, error) {
+		return listSecurityHubWithBudget(ctx, awsCfg, identity, findingsCfg, budget, now())
+	}
+	return selected
+}
+
+func securityHubAllProductFindings(
+	ctx context.Context,
+	client *awssecurityhub.Client,
+	region string,
+	identity VerifiedIdentity,
+	cfg SecurityHubFindingsConfig,
+	budget *findingBudget,
+	now time.Time,
+) ([]collector.SecurityFindingObservation, []optionalDenial, error) {
+	if cfg.FindingsDisabled {
+		return nil, nil, nil
+	}
+	if budget == nil {
+		budget = newSecurityHubFindingBudget(cfg)
+	}
+	perProductCap := cfg.effectiveMaxPerProduct()
+	products := cfg.effectiveProducts()
+	seenDedup := make(map[string]struct{})
+	var findings []collector.SecurityFindingObservation
+	var denials []optionalDenial
+
+	for _, product := range products {
+		prodFindings, prodDenials, accessDenied, err := securityHubProductFindings(
+			ctx, client, product, region, identity, cfg, perProductCap, budget, seenDedup, now,
+		)
+		if err != nil {
+			return nil, nil, err
+		}
+		findings = append(findings, prodFindings...)
+		denials = append(denials, prodDenials...)
+		if accessDenied {
+			break
+		}
+	}
+	return findings, denials, nil
+}
+
+func securityHubProductFindings(
+	ctx context.Context,
+	client *awssecurityhub.Client,
+	product, region string,
+	identity VerifiedIdentity,
+	cfg SecurityHubFindingsConfig,
+	perProductCap int,
+	budget *findingBudget,
+	seenDedup map[string]struct{},
+	now time.Time,
+) ([]collector.SecurityFindingObservation, []optionalDenial, bool, error) {
+	claimLimit, remainingClaim := budget.snapshot()
+	filters := securityHubFindingFilters(product, cfg, now)
+	sortCriteria := securityHubSortCriteria()
+	productResource := "product:" + product
+
+	if remainingClaim <= 0 {
+		hasMore, denials, denied, err := securityHubProductHasAdditionalFindings(ctx, client, product, productResource, filters, sortCriteria, cfg.MinSeverity)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		if hasMore {
+			denials = append(denials, securityHubCapTruncatedDenial(product, region, claimLimit, claimLimit))
+		}
+		return nil, denials, denied, nil
+	}
+
+	productCap := min(perProductCap, remainingClaim)
+	var denials []optionalDenial
+	var findings []collector.SecurityFindingObservation
+	seenTokens := make(map[string]struct{})
+	var nextToken *string
+	var capped bool
+	var accessDenied bool
+
+	for pages := 0; ; pages++ {
+		if pages >= maxLivePaginationPages {
+			denials = append(denials, newPaginationTruncatedDenial("GetFindings", productResource, maxLivePaginationPages))
+			break
+		}
+		remaining := productCap - len(findings)
+		if remaining <= 0 {
+			break
+		}
+		pageSize := int32(securityHubGetFindingsPageSize)
+		if remaining < securityHubGetFindingsPageSize {
+			pageSize = int32(remaining + 1)
+		}
+		out, err := client.GetFindings(ctx, &awssecurityhub.GetFindingsInput{
+			Filters:      filters,
+			SortCriteria: sortCriteria,
+			MaxResults:   aws.Int32(pageSize),
+			NextToken:    nextToken,
+		})
+		if err != nil {
+			if code, denied := apiAccessDeniedCode(err); denied {
+				denials = append(denials, newPermissionDenial("GetFindings", productResource, "securityhub-findings-unavailable", code))
+				accessDenied = true
+				break
+			}
+			return nil, nil, false, fmt.Errorf("securityhub get findings (%s): %w", product, err)
+		}
+
+		for _, item := range out.Findings {
+			if !securityHubFindingMeetsMinSeverity(item, cfg.MinSeverity) {
+				continue
+			}
+			mapped, ok := mapSecurityHubFinding(item, product, region, identity)
+			if !ok {
+				continue
+			}
+			if _, dup := seenDedup[mapped.DedupKey]; dup {
+				continue
+			}
+			if len(findings) >= productCap {
+				capped = true
+				break
+			}
+			seenDedup[mapped.DedupKey] = struct{}{}
+			findings = append(findings, mapped)
+		}
+
+		token := strings.TrimSpace(aws.ToString(out.NextToken))
+		if capped {
+			break
+		}
+		if len(findings) >= productCap {
+			if token != "" {
+				capped = true
+			}
+			break
+		}
+		if token == "" {
+			break
+		}
+		if _, dup := seenTokens[token]; dup {
+			denials = append(denials, newPaginationTokenCycleDenial("GetFindings", productResource))
+			break
+		}
+		seenTokens[token] = struct{}{}
+		nextToken = aws.String(token)
+	}
+
+	budget.consume(len(findings))
+	if capped && len(findings) > 0 && !accessDenied {
+		denials = append(denials, securityHubCapTruncatedDenial(product, region, productCap, claimLimit))
+	}
+	return findings, denials, accessDenied, nil
+}
+
+func securityHubProductHasAdditionalFindings(
+	ctx context.Context,
+	client *awssecurityhub.Client,
+	product, productResource string,
+	filters *securityhubtypes.AwsSecurityFindingFilters,
+	sortCriteria []securityhubtypes.SortCriterion,
+	minSeverity string,
+) (bool, []optionalDenial, bool, error) {
+	out, err := client.GetFindings(ctx, &awssecurityhub.GetFindingsInput{
+		Filters:      filters,
+		SortCriteria: sortCriteria,
+		MaxResults:   aws.Int32(1),
+	})
+	if err != nil {
+		if code, denied := apiAccessDeniedCode(err); denied {
+			return false, []optionalDenial{newPermissionDenial("GetFindings", productResource, "securityhub-findings-unavailable", code)}, true, nil
+		}
+		return false, nil, false, fmt.Errorf("securityhub get findings (%s): %w", product, err)
+	}
+	for _, item := range out.Findings {
+		if !securityHubFindingMeetsMinSeverity(item, minSeverity) {
+			continue
+		}
+		if strings.TrimSpace(aws.ToString(item.Id)) != "" {
+			return true, nil, false, nil
+		}
+	}
+	return false, nil, false, nil
+}
+
+func securityHubCapTruncatedDenial(product, region string, limit, claimLimit int) optionalDenial {
+	return optionalDenial{
+		operation:   "GetFindings",
+		resource:    "product:" + product,
+		effect:      "securityhub-findings-cap-truncated",
+		message:     fmt.Sprintf("GetFindings capped at %d finding(s) for product %s in %s; remaining findings omitted", limit, product, region),
+		attributes:  map[string]any{"finding_limit": limit, "claim_finding_limit": claimLimit, "product_name": product},
+		warningKind: awsv1.WarningKindLoaderFailed,
+		errorClass:  awsv1.ErrorClassLoaderError,
+	}
+}
+
+func securityHubSortCriteria() []securityhubtypes.SortCriterion {
+	return []securityhubtypes.SortCriterion{
+		{Field: aws.String("SeverityNormalized"), SortOrder: securityhubtypes.SortOrderDescending},
+		{Field: aws.String("UpdatedAt"), SortOrder: securityhubtypes.SortOrderDescending},
+	}
+}
+
+func securityHubFindingFilters(product string, cfg SecurityHubFindingsConfig, now time.Time) *securityhubtypes.AwsSecurityFindingFilters {
+	filters := &securityhubtypes.AwsSecurityFindingFilters{
+		RecordState: []securityhubtypes.StringFilter{{
+			Comparison: securityhubtypes.StringFilterComparisonEquals,
+			Value:      aws.String(securityfindingv1.RecordStateActive),
+		}},
+		WorkflowStatus: []securityhubtypes.StringFilter{
+			{Comparison: securityhubtypes.StringFilterComparisonEquals, Value: aws.String(securityfindingv1.WorkflowStatusNew)},
+			{Comparison: securityhubtypes.StringFilterComparisonEquals, Value: aws.String(securityfindingv1.WorkflowStatusNotified)},
+		},
+		ProductName: []securityhubtypes.StringFilter{{
+			Comparison: securityhubtypes.StringFilterComparisonEquals,
+			Value:      aws.String(product),
+		}},
+	}
+	if labels := securityHubMinSeverityFilterLabels(cfg.MinSeverity); len(labels) > 0 {
+		sevFilters := make([]securityhubtypes.StringFilter, 0, len(labels))
+		for _, label := range labels {
+			sevFilters = append(sevFilters, securityhubtypes.StringFilter{
+				Comparison: securityhubtypes.StringFilterComparisonEquals,
+				Value:      aws.String(label),
+			})
+		}
+		filters.SeverityLabel = sevFilters
+	}
+	if cfg.LookbackDays > 0 {
+		start := now.UTC().AddDate(0, 0, -cfg.LookbackDays).Format(time.RFC3339)
+		end := now.UTC().Format(time.RFC3339)
+		filters.UpdatedAt = []securityhubtypes.DateFilter{{
+			Start: aws.String(start),
+			End:   aws.String(end),
+		}}
+	}
+	return filters
+}
+
+func securityHubMinSeverityFilterLabels(minSeverity string) []string {
+	switch minSeverity {
+	case securityfindingv1.SeverityLabelCritical:
+		return []string{securityfindingv1.SeverityLabelCritical}
+	case securityfindingv1.SeverityLabelHigh:
+		return []string{securityfindingv1.SeverityLabelHigh, securityfindingv1.SeverityLabelCritical}
+	case securityfindingv1.SeverityLabelMedium:
+		return []string{securityfindingv1.SeverityLabelMedium, securityfindingv1.SeverityLabelHigh, securityfindingv1.SeverityLabelCritical}
+	case securityfindingv1.SeverityLabelLow:
+		return []string{securityfindingv1.SeverityLabelLow, securityfindingv1.SeverityLabelMedium, securityfindingv1.SeverityLabelHigh, securityfindingv1.SeverityLabelCritical}
+	case securityfindingv1.SeverityLabelInformational:
+		return []string{
+			securityfindingv1.SeverityLabelInformational,
+			securityfindingv1.SeverityLabelLow,
+			securityfindingv1.SeverityLabelMedium,
+			securityfindingv1.SeverityLabelHigh,
+			securityfindingv1.SeverityLabelCritical,
+		}
+	default:
+		return nil
+	}
+}
+
+func securityHubSeverityRank(label string) int {
+	switch label {
+	case securityfindingv1.SeverityLabelCritical:
+		return 4
+	case securityfindingv1.SeverityLabelHigh:
+		return 3
+	case securityfindingv1.SeverityLabelMedium:
+		return 2
+	case securityfindingv1.SeverityLabelLow:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func securityHubFindingMeetsMinSeverity(f securityhubtypes.AwsSecurityFinding, minSeverity string) bool {
+	if minSeverity == "" {
+		return true
+	}
+	label, _ := securityHubSeverityLabelAndScore(f.Severity)
+	return securityHubSeverityRank(label) >= securityHubSeverityRank(minSeverity)
+}
+
+func mapSecurityHubFinding(f securityhubtypes.AwsSecurityFinding, queryProduct, region string, identity VerifiedIdentity) (collector.SecurityFindingObservation, bool) {
+	findingID := strings.TrimSpace(aws.ToString(f.Id))
+	if findingID == "" {
+		return collector.SecurityFindingObservation{}, false
+	}
+
+	productName := securityHubProductName(f, queryProduct)
+	findingType := firstNonBlankString(compactNonEmptyStrings(f.Types...)...)
+	findingType = sanitizeBoundedText(firstNonBlankString(findingType, aws.ToString(f.GeneratorId), productName, "SecurityHubFinding"), securityHubMaxFindingTypeRunes)
+	if findingType == "" {
+		return collector.SecurityFindingObservation{}, false
+	}
+
+	findingRegion := firstNonBlankString(aws.ToString(f.Region), region)
+	findingAccount := firstNonBlankString(aws.ToString(f.AwsAccountId), identity.AccountID)
+	partition := firstNonBlankString(identity.Partition, partitionForRegion(findingRegion))
+
+	findingARN := ""
+	if strings.HasPrefix(findingID, "arn:") {
+		findingARN = findingID
+	}
+
+	sevLabel, sevScore := securityHubSeverityLabelAndScore(f.Severity)
+	actionType, actionSummary, actorSummary := securityHubActionAndActor(f, partition, findingAccount)
+	affected, fallbackActor := securityHubAffectedResources(f, partition, findingRegion, findingAccount)
+	if actorSummary == nil {
+		actorSummary = fallbackActor
+	}
+
+	return collector.SecurityFindingObservation{
+		Boundary: collector.Boundary{
+			AccountID:   findingAccount,
+			Region:      findingRegion,
+			ServiceKind: catalog.ServiceSecurityHub,
+		},
+		Provider:          "aws",
+		SourceService:     catalog.ServiceSecurityHub,
+		ProductName:       productName,
+		FindingID:         findingID,
+		FindingARN:        findingARN,
+		DetectorID:        guardDutyDetectorIDFromFindingID(findingID),
+		DedupKey:          findingID,
+		Category:          securityHubFindingCategory(productName),
+		FindingType:       findingType,
+		Title:             sanitizeBoundedText(aws.ToString(f.Title), securityHubMaxTitleRunes),
+		SeverityScore:     sevScore,
+		SeverityLabel:     sevLabel,
+		RecordState:       securityHubRecordState(f.RecordState),
+		WorkflowStatus:    securityHubWorkflowStatus(f),
+		FirstSeenAt:       normalizeGuardDutyTimestamp(f.FirstObservedAt, f.CreatedAt),
+		LastSeenAt:        normalizeGuardDutyTimestamp(f.LastObservedAt, f.UpdatedAt),
+		ActionType:        actionType,
+		ActionSummary:     actionSummary,
+		ActorSummary:      actorSummary,
+		AffectedResources: affected,
+		ConsoleURL:        securityHubFindingConsoleURL(partition, findingRegion, findingID),
+		SourceRecordID:    findingID,
+	}, true
+}

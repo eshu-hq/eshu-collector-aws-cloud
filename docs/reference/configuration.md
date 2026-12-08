@@ -15,7 +15,7 @@ before it reads anything, which is what you'd hope for.
 |---|---|---|
 | `target_scopes.account_id` | Yes | One 12-digit AWS account per claim |
 | `allowed_regions` | Yes | Non-empty region allowlist |
-| `allowed_services` | Yes | Non-empty list, drawn from the 26 supported names |
+| `allowed_services` | Yes | Non-empty list, drawn from the 27 supported names |
 | `target_scopes.assume_role` | No | Cross-account mode: `mode: central_assume_role`, `role_arn`, `external_id` |
 | `source.sourceURI` | No | Label for emitted facts. Defaults to `aws://<account>`. Must carry no credentials |
 | `source.redactionKeyEnv` | With `ecs` | Must be exactly `ESHU_AWS_REDACTION_KEY`. It names the env var, never the key value |
@@ -27,6 +27,11 @@ before it reads anything, which is what you'd hope for.
 | `guardduty.findings.max_findings` | No | Active GuardDuty findings cap per claim across detectors and regions (`>= 0`, `0` disables finding collection). Also accepted as `guardduty_max_findings` or `source.guardduty_max_findings`. Default `200` |
 | `guardduty.findings.min_severity` | No | Optional GuardDuty minimum numeric severity filter on GuardDuty's native `0..10` scale (emitted `cloud_security_finding.severity_score` is normalized to `[0, 100]`) |
 | `guardduty.findings.lookback_days` | No | Optional GuardDuty `updatedAt` lookback window in days (`1..3650`) |
+| `securityhub.findings.max_findings` | No | Active Security Hub findings cap per claim across products and regions (`>= 0`, `0` disables finding collection). Also accepted as `securityhub_max_findings` or `source.securityhub_max_findings`. Default `200` |
+| `securityhub.findings.max_findings_per_product` | No | Per-product finding cap in Security Hub (`>= 1`) enforcing fairness so high-volume products cannot starve others. Default `50` |
+| `securityhub.findings.min_severity` | No | Optional Security Hub minimum severity label filter (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFORMATIONAL`) |
+| `securityhub.findings.lookback_days` | No | Optional Security Hub `UpdatedAt` lookback window in days (`1..3650`) |
+| `securityhub.findings.products` | No | Ordered Security Hub `ProductName` allowlist queried per region. Defaults to `["GuardDuty", "Security Hub", "Health", "Inspector", "Config"]` |
 
 The supported service names are listed in
 [how it works](../concepts/contracts.md). Anything else in
@@ -68,9 +73,9 @@ credentials it ended up with really belong to the target account.
 Wrong account, no reads.
 
 See the [IAM read-only policy](iam-readonly-policy.md) for the complete
-list of least-privilege read actions across all 26 supported services,
+list of least-privilege read actions across all 27 supported services,
 including the attack-surface additions (`autoscaling`, `cloudtrail`,
-`guardduty`, `opensearch`, `vpc`, `wafv2`, EC2 launch templates, ELBv2 access
+`guardduty`, `opensearch`, `securityhub`, `vpc`, `wafv2`, EC2 launch templates, ELBv2 access
 logs and target health, and Route 53 private zone VPC associations). Denials
 surface as failures or structured `aws_warning` facts (the
 [how it works](../concepts/contracts.md) doc explains which). Grant only what

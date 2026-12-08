@@ -117,9 +117,13 @@ func guardDutyIAMPrincipalARN(ak *guarddutytypes.AccessKeyDetails, partition, ac
 	if ak == nil {
 		return ""
 	}
-	userName := strings.TrimSpace(aws.ToString(ak.UserName))
-	principalID := strings.TrimSpace(aws.ToString(ak.PrincipalId))
-	userType := strings.TrimSpace(aws.ToString(ak.UserType))
+	return iamPrincipalARNFromParts(aws.ToString(ak.UserName), aws.ToString(ak.PrincipalId), aws.ToString(ak.UserType), partition, accountID)
+}
+
+func iamPrincipalARNFromParts(rawUserName, rawPrincipalID, rawUserType, partition, accountID string) string {
+	userName := strings.TrimSpace(rawUserName)
+	principalID := strings.TrimSpace(rawPrincipalID)
+	userType := strings.TrimSpace(rawUserType)
 	if strings.HasPrefix(userName, "arn:") {
 		return userName
 	}

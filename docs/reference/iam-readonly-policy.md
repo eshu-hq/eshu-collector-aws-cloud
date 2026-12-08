@@ -1,6 +1,6 @@
 # IAM Read-Only Policy Reference
 
-The AWS Cloud collector uses read-only AWS APIs across the 26 supported services
+The AWS Cloud collector uses read-only AWS APIs across the 27 supported services
 listed in `internal/live/config.go` (`SupportedServices`), plus STS caller
 verification (`sts:GetCallerIdentity`) and optional cross-account `sts:AssumeRole`.
 It never calls write, mutation, or data-plane secret retrieval APIs.
@@ -19,8 +19,9 @@ attack-surface collectors, add these actions:
 - **VPC Topology & Flow Logs (`vpc`)**: `ec2:DescribeVpcEndpoints`, `ec2:DescribeVpcPeeringConnections`, `ec2:DescribeTransitGateways`, `ec2:DescribeTransitGatewayAttachments`, `ec2:DescribeRouteTables`, `ec2:DescribeFlowLogs`
 - **CloudTrail (`cloudtrail`)**: `cloudtrail:DescribeTrails`, `cloudtrail:GetTrailStatus`
 - **GuardDuty (`guardduty`)**: `guardduty:ListDetectors`, `guardduty:GetDetector`, `guardduty:ListPublishingDestinations`, `guardduty:DescribePublishingDestination`, `guardduty:ListFindings`, `guardduty:GetFindings` (if findings permissions are denied, detector resources still emit alongside a `permission_denied` `aws_warning`)
+- **Security Hub (`securityhub`)**: `securityhub:DescribeHub`, `securityhub:GetEnabledStandards`, `securityhub:ListEnabledProductsForImport`, `securityhub:GetFindings` (if Security Hub is not subscribed in a region, `InvalidAccessException` degrades cleanly to a `service_skipped` `aws_warning`; if standards, products, or findings permissions are denied, `aws_securityhub_hub` still emits alongside a `permission_denied` `aws_warning`)
 
-## Least-Privilege Read-Only JSON Policy (All 26 Services)
+## Least-Privilege Read-Only JSON Policy (All 27 Services)
 
 ```json
 {
@@ -170,6 +171,10 @@ attack-surface collectors, add these actions:
         "kms:ListKeys",
         "kms:ListResourceTags",
         "logs:DescribeLogGroups",
+        "securityhub:DescribeHub",
+        "securityhub:GetEnabledStandards",
+        "securityhub:GetFindings",
+        "securityhub:ListEnabledProductsForImport",
         "ssm:DescribeInstanceInformation",
         "ssm:DescribeParameters",
         "ssm:ListInventoryEntries",
@@ -206,6 +211,7 @@ attack-surface collectors, add these actions:
 | `route53` | `route53:ListHostedZones`, `route53:GetHostedZone`, `route53:ListResourceRecordSets` | **Updated.** Global service; `GetHostedZone` is called for private zones and degrades cleanly on denial. |
 | `s3` | `s3:ListAllMyBuckets`, `s3:ListBucket`, `s3:GetBucketPolicy`, `s3:GetBucketPolicyStatus`, `s3:GetBucketOwnershipControls`, `s3:GetBucketPublicAccessBlock`, `s3:GetEncryptionConfiguration`, `s3:GetBucketVersioning`, `s3:GetBucketLogging`, `s3:GetReplicationConfiguration`, `s3:GetBucketWebsite`, `s3:GetBucketTagging` | Bucket posture metadata only; `s3:ListBucket` is required by `HeadBucket` (`s3:GetObject` and `s3:ListObjects*` are never called). |
 | `secretsmanager` | `secretsmanager:ListSecrets` | Secret metadata only; never calls `secretsmanager:GetSecretValue`. |
+| `securityhub` | `securityhub:DescribeHub`, `securityhub:GetEnabledStandards`, `securityhub:ListEnabledProductsForImport`, `securityhub:GetFindings` | **New.** Collects hub configuration, enabled standard ARNs, product subscription ARNs, and bounded active findings as sanitized `cloud_security_finding` summaries (with canonical GuardDuty `dedup_key` parity; never persists raw `Description`, `Remediation`, `Note`, `UserDefinedFields`, `ProductFields` dumps, or network/process payloads). Unsubscribed accounts (`InvalidAccessException`) emit a `service_skipped` `aws_warning`; `AccessDenied` on standards/products/findings degrades via `permission_denied` `aws_warning` while preserving `aws_securityhub_hub`. |
 | `sns` | `sns:ListTopics`, `sns:GetTopicAttributes`, `sns:ListSubscriptionsByTopic` | Topic attributes and subscription targets. |
 | `sqs` | `sqs:ListQueues` | Queue URLs and metadata. |
 | `ssm` | `ssm:DescribeParameters`, `tag:GetResources`, `ssm:DescribeInstanceInformation`, `ssm:ListInventoryEntries` | Parameter metadata and host inventory; never calls `ssm:GetParameter*` for values. |

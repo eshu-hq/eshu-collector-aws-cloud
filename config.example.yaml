@@ -25,7 +25,7 @@ config:
     maxPageBytes: 4128768
 # Live mode: the host activation config carries no source.input. The
 # collector then lists live AWS resources for the target account across the
-# allowed regions and services (the 26 names in internal/live), using the
+# allowed regions and services (the 27 names in internal/live), using the
 # ambient credential chain only (IRSA, container or instance role), unless
 # the scope carries an assume_role block opting in to STS AssumeRole of a
 # role in the scope account. A present-but-empty source.input behaves as
@@ -47,6 +47,18 @@ config:
 #      max_findings: 200
 #      min_severity: 4.0
 #      lookback_days: 30
+#  securityhub:
+#    findings:
+#      max_findings: 200
+#      max_findings_per_product: 50
+#      min_severity: HIGH
+#      lookback_days: 30
+#      products:
+#        - GuardDuty
+#        - Security Hub
+#        - Health
+#        - Inspector
+#        - Config
 #  source:
 #    redactionKeyEnv: ESHU_AWS_REDACTION_KEY
 #    # Required when allowed_services includes ecs: names the process
