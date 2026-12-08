@@ -5,10 +5,12 @@ package collector
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,10 +58,11 @@ func SnapshotContentDigest(facts []sdk.Fact) string {
 		if err != nil {
 			continue
 		}
-		frame[0] = byte(len(raw) >> 24)
-		frame[1] = byte(len(raw) >> 16)
-		frame[2] = byte(len(raw) >> 8)
-		frame[3] = byte(len(raw))
+		n := int64(len(raw))
+		if n < 0 || n > math.MaxUint32 {
+			continue
+		}
+		binary.BigEndian.PutUint32(frame[:], uint32(n))
 		writer.Write(frame[:])
 		writer.Write(raw)
 	}
