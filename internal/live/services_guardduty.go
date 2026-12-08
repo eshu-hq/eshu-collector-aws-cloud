@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsguardduty "github.com/aws/aws-sdk-go-v2/service/guardduty"
@@ -15,6 +16,10 @@ import (
 )
 
 func listGuardDuty(ctx context.Context, cfg aws.Config, identity VerifiedIdentity) ([]collector.Record, error) {
+	return listGuardDutyWithConfig(ctx, cfg, identity, defaultGuardDutyFindingsConfig(), time.Now().UTC())
+}
+
+func listGuardDutyWithConfig(ctx context.Context, cfg aws.Config, identity VerifiedIdentity, findingsCfg GuardDutyFindingsConfig, now time.Time) ([]collector.Record, error) {
 	client := awsguardduty.NewFromConfig(cfg)
 	region := cfg.Region
 	var denials []optionalDenial
@@ -92,6 +97,12 @@ func listGuardDuty(ctx context.Context, cfg aws.Config, identity VerifiedIdentit
 			attrs["publishing_destination_types"] = destTypes
 		}
 
+		findings, findingDenials, err := guardDutyDetectorFindings(ctx, client, detectorID, region, identity, findingsCfg, now)
+		if err != nil {
+			return nil, err
+		}
+		denials = append(denials, findingDenials...)
+
 		row := record(detectorID, "guardduty", region, detectorID, "detector")
 		row.Resource = &collector.LiveResource{
 			Region:             region,
@@ -106,6 +117,7 @@ func listGuardDuty(ctx context.Context, cfg aws.Config, identity VerifiedIdentit
 			CorrelationAnchors: compactNonEmptyStrings(detectorID, arn),
 			SourceRecordID:     detectorID,
 		}
+		row.SecurityFindings = findings
 		row.TypedOnly = true
 		records = append(records, row)
 	}

@@ -67,7 +67,10 @@ Lambda `ListEventSourceMappings`; S3 bucket posture/policy getters; KMS detail
 reads; IAM inline/attached policy reads; WAFv2 `GetWebACL`,
 `GetLoggingConfiguration`, `ListResourcesForWebACL`, and `CLOUDFRONT` scope;
 OpenSearch `DescribeDomains`; per-subresource VPC `Describe*` calls;
-CloudTrail `GetTrailStatus`; and GuardDuty detector/destination reads.
+CloudTrail `GetTrailStatus`; and GuardDuty detector/destination reads
+plus bounded active finding collection (`ListFindings` and batched
+`GetFindings`, degrading to a `permission_denied` `aws_warning` on
+`AccessDenied` while preserving detector emission).
 
 Hold onto this rule: a warning proves a thing was unread. It
 never proves the thing is absent.

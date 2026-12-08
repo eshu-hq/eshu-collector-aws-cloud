@@ -57,5 +57,5 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.44.4 // indirect
 	github.com/aws/smithy-go v1.28.11
 	github.com/eshu-hq/eshu-sdk/collector v0.2.0-rc.4.0.20261207174236-bea7a824514d
-	github.com/eshu-hq/eshu-sdk/factschema v0.1.0-rc.19.0.20261207170415-6c53f48a6308
+	github.com/eshu-hq/eshu-sdk/factschema v0.1.0-rc.20.0.20261208180834-5779736a5089
 )

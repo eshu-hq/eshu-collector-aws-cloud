@@ -2,16 +2,20 @@
 
 ## What it reads, and what it won't
 
-Live mode reads control-plane metadata only: names, ids, and
-settings, never contents. Per `awscloud_doc.go` and
-`internal/live/doc.go`, it doesn't read secret values,
-message bodies, or parameter values, doesn't save raw policy
-documents, and calls no mutation APIs. Before any reads, it
-checks with STS that the credentials belong to the target
+Live mode reads control-plane metadata and bounded, sanitized
+security finding summaries (never raw finding descriptions, raw
+request parameters, credentials, or session tokens): names,
+ids, settings, and structured finding metadata, never raw contents.
+Per `awscloud_doc.go` and `internal/live/doc.go`, it doesn't
+read secret values, message bodies, or parameter values, doesn't
+save raw policy documents, and calls no mutation APIs. Before any
+reads, it checks with STS that the credentials belong to the target
 account.
 
 Environment values from ECS and Lambda, plus some account
-contact fields, are redacted before any fact is built.
+contact fields, are redacted before any fact is built. GuardDuty
+threat intel set lists, IP set lists, and filter criteria stay
+outside the contract.
 Source URIs that embed credentials are refused outright.
 Access is bounded by three allowlists: one account, named
 regions, named services. Credentials come from the ambient

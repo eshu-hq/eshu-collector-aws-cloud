@@ -81,6 +81,9 @@ type Outcome struct {
 	// ListResourceRecordSets row; the live Route 53 reader filters the
 	// rows the in-tree scanner skips (NS, SOA, MX, TXT, SRV).
 	DNSRecords []collector.DNSRecordObservation
+	// SecurityFindings carries sanitized, bounded cloud_security_finding
+	// observations from live security finding readers (such as GuardDuty).
+	SecurityFindings []collector.SecurityFindingObservation
 }
 
 func (c Collector) now() time.Time {
@@ -111,19 +114,22 @@ func (c Collector) loaders() map[string]Loader {
 // success that retires good evidence, so CollectReport errors instead.
 func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, error) {
 	registry := c.loaders()
-	if c.Loaders == nil && slices.Contains(config.Services, "ecs") {
-		if config.RedactionKey.IsZero() {
-			return Outcome{}, fmt.Errorf("live ecs requires ESHU_AWS_REDACTION_KEY before source acquisition")
+	if c.Loaders == nil {
+		if slices.Contains(config.Services, "ecs") {
+			if config.RedactionKey.IsZero() {
+				return Outcome{}, fmt.Errorf("live ecs requires ESHU_AWS_REDACTION_KEY before source acquisition")
+			}
+			selected := make(map[string]Loader, len(registry)+1)
+			for name, load := range registry {
+				selected[name] = load
+			}
+			key := config.RedactionKey
+			selected["ecs"] = withoutIdentity(func(ctx context.Context, cfg aws.Config) ([]collector.Record, error) {
+				return listECS(ctx, cfg, key)
+			})
+			registry = selected
 		}
-		selected := make(map[string]Loader, len(registry)+1)
-		for name, load := range registry {
-			selected[name] = load
-		}
-		key := config.RedactionKey
-		selected["ecs"] = withoutIdentity(func(ctx context.Context, cfg aws.Config) ([]collector.Record, error) {
-			return listECS(ctx, cfg, key)
-		})
-		registry = selected
+		registry = configureGuardDutyLoader(registry, config, c.now)
 	}
 	records := []collector.Record{}
 	warnings := []string{}
@@ -138,6 +144,7 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 	ec2Postures := []collector.EC2InstancePostureObservation{}
 	rdsPostures := []collector.RDSPostureObservation{}
 	dnsRecords := []collector.DNSRecordObservation{}
+	securityFindings := []collector.SecurityFindingObservation{}
 	warningObservations := []collector.WarningObservation{}
 	ordinaryFailure := false
 	for i, region := range config.Regions {
@@ -239,6 +246,7 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 					dnsRecord.Boundary.AccountID = config.AccountID
 					dnsRecords = append(dnsRecords, dnsRecord)
 				}
+				securityFindings = appendRecordSecurityFindings(securityFindings, item.SecurityFindings, config.AccountID)
 				if !item.TypedOnly {
 					records = append(records, item)
 				}
@@ -264,7 +272,7 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 			}
 		}
 	}
-	if len(records) == 0 && len(resources) == 0 && len(warnings) > 0 && (ordinaryFailure || len(warningObservations) == 0) {
+	if len(records) == 0 && len(resources) == 0 && len(securityFindings) == 0 && len(warnings) > 0 && (ordinaryFailure || len(warningObservations) == 0) {
 		return Outcome{}, fmt.Errorf("live collection read nothing: %s", strings.Join(warnings, "; "))
 	}
 	return Outcome{
@@ -286,6 +294,7 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 		EC2Postures:               ec2Postures,
 		RDSPostures:               rdsPostures,
 		DNSRecords:                dnsRecords,
+		SecurityFindings:          securityFindings,
 	}, nil
 }
 

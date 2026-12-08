@@ -56,6 +56,10 @@ type Record struct {
 	// a ListResourceRecordSets row. The live Route 53 reader sets it for
 	// supported rows only; Collect fans it out through AppendLiveDNSRecords.
 	DNSRecord *DNSRecordObservation `json:"-"`
+	// SecurityFindings carries sanitized, bounded cloud security findings
+	// from live security readers (such as GuardDuty). Collect fans them out
+	// through AppendLiveSecurityFindings.
+	SecurityFindings []SecurityFindingObservation `json:"-"`
 	// ImageReference carries a typed image digest and tag from DescribeImages.
 	ImageReference *LiveImageReference `json:"-"`
 	// Relationship carries one typed edge from a live AWS read.

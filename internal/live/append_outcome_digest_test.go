@@ -96,6 +96,23 @@ func TestAppendOutcomeFactsReturnsTypedEvidenceDigest(t *testing.T) {
 		t.Fatal("digest unchanged after adding a DNS fact")
 	}
 
+	withFinding := dnsOutcome
+	withFinding.SecurityFindings = []collector.SecurityFindingObservation{{
+		Boundary:      collector.Boundary{AccountID: "123456789012", Region: "us-east-1", ServiceKind: "guardduty"},
+		Provider:      "aws",
+		SourceService: "guardduty",
+		FindingID:     "gd-digest-1",
+		DedupKey:      "arn:aws:guardduty:us-east-1:123456789012:detector/det-1/finding/gd-digest-1",
+		FindingType:   "Recon:EC2/PortProbeUnprotectedPort",
+		SeverityLabel: "MEDIUM",
+		RecordState:   "ACTIVE",
+	}}
+	if _, findingDigest, err := AppendOutcomeFacts(newResult(), withFinding, "aws:guardduty:us-east-1:digest", collector.DefaultResourceUse()); err != nil {
+		t.Fatal(err)
+	} else if findingDigest == firstDigest {
+		t.Fatal("digest unchanged after adding a cloud_security_finding fact")
+	}
+
 	emptyOutcome := Outcome{}
 	if _, emptyDigest, err := AppendOutcomeFacts(newResult(), emptyOutcome, "aws:route53:us-east-1:digest", collector.DefaultResourceUse()); err != nil {
 		t.Fatal(err)

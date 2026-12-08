@@ -18,7 +18,7 @@ attack-surface collectors, add these actions:
 - **OpenSearch (`opensearch`)**: `es:ListDomainNames`, `es:DescribeDomains`
 - **VPC Topology & Flow Logs (`vpc`)**: `ec2:DescribeVpcEndpoints`, `ec2:DescribeVpcPeeringConnections`, `ec2:DescribeTransitGateways`, `ec2:DescribeTransitGatewayAttachments`, `ec2:DescribeRouteTables`, `ec2:DescribeFlowLogs`
 - **CloudTrail (`cloudtrail`)**: `cloudtrail:DescribeTrails`, `cloudtrail:GetTrailStatus`
-- **GuardDuty (`guardduty`)**: `guardduty:ListDetectors`, `guardduty:GetDetector`, `guardduty:ListPublishingDestinations`, `guardduty:DescribePublishingDestination`
+- **GuardDuty (`guardduty`)**: `guardduty:ListDetectors`, `guardduty:GetDetector`, `guardduty:ListPublishingDestinations`, `guardduty:DescribePublishingDestination`, `guardduty:ListFindings`, `guardduty:GetFindings` (if findings permissions are denied, detector resources still emit alongside a `permission_denied` `aws_warning`)
 
 ## Least-Privilege Read-Only JSON Policy (All 26 Services)
 
@@ -142,7 +142,9 @@ attack-surface collectors, add these actions:
         "cloudtrail:GetTrailStatus",
         "guardduty:DescribePublishingDestination",
         "guardduty:GetDetector",
+        "guardduty:GetFindings",
         "guardduty:ListDetectors",
+        "guardduty:ListFindings",
         "guardduty:ListPublishingDestinations",
         "iam:GetOpenIDConnectProvider",
         "iam:GetPolicy",
@@ -195,7 +197,7 @@ attack-surface collectors, add these actions:
 | `eks` | `eks:ListClusters`, `eks:DescribeCluster`, `eks:ListNodegroups`, `eks:DescribeNodegroup`, `eks:ListAddons`, `eks:DescribeAddon`, plus `iam:ListOpenIDConnectProviders`, `iam:GetOpenIDConnectProvider` | Optional OIDC calls degrade cleanly on denial. |
 | `elbv2` | `elasticloadbalancing:DescribeLoadBalancers`, `elasticloadbalancing:DescribeLoadBalancerAttributes`, `elasticloadbalancing:DescribeListeners`, `elasticloadbalancing:DescribeRules`, `elasticloadbalancing:DescribeTargetGroups`, `elasticloadbalancing:DescribeTargetHealth` | **Updated.** `DescribeLoadBalancerAttributes` and `DescribeTargetHealth` degrade cleanly on denial. |
 | `eventbridge` | `events:ListEventBuses`, `events:ListRules` | Bus and rule metadata only. |
-| `guardduty` | `guardduty:ListDetectors`, `guardduty:GetDetector`, `guardduty:ListPublishingDestinations`, `guardduty:DescribePublishingDestination` | **New.** Configuration and publishing destinations only; GuardDuty finding bodies are never read. |
+| `guardduty` | `guardduty:ListDetectors`, `guardduty:GetDetector`, `guardduty:ListPublishingDestinations`, `guardduty:DescribePublishingDestination`, `guardduty:ListFindings`, `guardduty:GetFindings` | Collects detector configuration, publishing destinations, and bounded active findings as sanitized `cloud_security_finding` summaries (never raw finding descriptions, request parameters, credentials, filter criteria, threat intel sets, or IP sets). If `ListFindings` or `GetFindings` returns `AccessDenied`, `aws_guardduty_detector` is still emitted with a `permission_denied` `aws_warning`. |
 | `iam` | `iam:ListRoles`, `iam:GetRole`, `iam:ListAttachedRolePolicies`, `iam:ListRolePolicies`, `iam:GetRolePolicy`, `iam:ListUsers`, `iam:GetUser`, `iam:ListAttachedUserPolicies`, `iam:ListUserPolicies`, `iam:GetUserPolicy`, `iam:ListPolicies`, `iam:ListInstanceProfiles`, `iam:ListOpenIDConnectProviders`, `iam:GetOpenIDConnectProvider`, `iam:GetPolicy`, `iam:GetPolicyVersion` | Global service (read once per claim). Reads normalized statements only. |
 | `kms` | `kms:ListKeys`, `kms:DescribeKey`, `kms:ListAliases`, `kms:ListGrants`, `kms:ListResourceTags`, `kms:ListKeyPolicies`, `kms:GetKeyRotationStatus` | Key metadata, rotation status, grants, tags, and policy names; never calls `GetKeyPolicy`, `Decrypt`, or `GenerateDataKey`. |
 | `lambda` | `lambda:ListFunctions`, `lambda:GetFunction`, `lambda:ListAliases`, `lambda:ListEventSourceMappings` | Configuration only; deployment packages stay unread. |
