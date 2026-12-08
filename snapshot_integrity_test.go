@@ -4,7 +4,11 @@
 package collector
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -308,5 +312,36 @@ func TestSnapshotDefaultsPinParameters(t *testing.T) {
 	}
 	if strings.TrimSpace(cfg.Dir) == "" {
 		t.Fatal("DefaultSnapshotConfig.Dir is empty, want a default path")
+	}
+}
+
+// TestSnapshotContentDigestMatchesBigEndianUint32Framing pins the exact 4-byte
+// big-endian length framing used by SnapshotContentDigest so replacing bit-shift
+// byte narrowing with binary.BigEndian.PutUint32 preserves byte-identical digests
+// across multi-byte payload lengths.
+func TestSnapshotContentDigestMatchesBigEndianUint32Framing(t *testing.T) {
+	t.Parallel()
+
+	observed := time.Date(2026, time.November, 1, 12, 0, 0, 0, time.UTC)
+	facts := []sdk.Fact{sizedFact("framing-check", 300, observed)}
+
+	raw, err := json.Marshal(facts[0])
+	if err != nil {
+		t.Fatalf("json.Marshal error = %v", err)
+	}
+	n := int64(len(raw))
+	var frame [4]byte
+	if n > 255 && n <= math.MaxUint32 {
+		binary.BigEndian.PutUint32(frame[:], uint32(n))
+	} else {
+		t.Fatalf("marshaled fact length = %d, want in (255, %d] to exercise multi-byte framing", n, uint32(math.MaxUint32))
+	}
+	sum := sha256.New()
+	sum.Write(frame[:])
+	sum.Write(raw)
+	want := hex.EncodeToString(sum.Sum(nil))
+
+	if got := SnapshotContentDigest(facts); got != want {
+		t.Fatalf("SnapshotContentDigest() = %s, want %s", got, want)
 	}
 }
