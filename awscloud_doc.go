@@ -28,5 +28,8 @@
 // contents stay outside the contract. Security Hub may emit sanitized
 // cloud_security_finding summaries, while raw descriptions, remediation text,
 // notes, user-defined fields, product-field dumps, and network/process
-// payloads stay outside the contract.
+// payloads stay outside the contract. Inspector v2 may emit sanitized
+// cloud_security_finding summaries, while raw descriptions, remediation dumps,
+// vulnerable package paths, exploit prose, and code snippets stay outside the
+// contract.
 package collector

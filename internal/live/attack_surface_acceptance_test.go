@@ -16,11 +16,12 @@ import (
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	opensearchtypes "github.com/aws/aws-sdk-go-v2/service/opensearch/types"
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
+	"github.com/eshu-hq/eshu-collector-aws-cloud/catalog"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
 	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
 )
 
-// TestAttackSurfaceAcceptanceSupportedServices pins the 27-service sorted
+// TestAttackSurfaceAcceptanceSupportedServices pins the 28-service sorted
 // inventory and verifies ParseConfig + the live loader registry accept all
 // attack-surface and security-finding services.
 func TestAttackSurfaceAcceptanceSupportedServices(t *testing.T) {
@@ -30,13 +31,14 @@ func TestAttackSurfaceAcceptanceSupportedServices(t *testing.T) {
 		"autoscaling",
 		"cloudtrail",
 		"guardduty",
+		"inspector2",
 		"opensearch",
 		"securityhub",
 		"vpc",
 		"wafv2",
 	}
-	if len(SupportedServices) != 27 {
-		t.Fatalf("len(SupportedServices) = %d, want 27 (%v)", len(SupportedServices), SupportedServices)
+	if len(SupportedServices) != 28 {
+		t.Fatalf("len(SupportedServices) = %d, want 28 (%v)", len(SupportedServices), SupportedServices)
 	}
 	if !slices.IsSorted(SupportedServices) {
 		t.Fatalf("SupportedServices is not sorted: %v", SupportedServices)
@@ -57,10 +59,10 @@ func TestAttackSurfaceAcceptanceSupportedServices(t *testing.T) {
 	cfg["allowed_services"] = allowed
 	parsed, err := ParseConfig(cfg)
 	if err != nil {
-		t.Fatalf("ParseConfig(27 services) error = %v", err)
+		t.Fatalf("ParseConfig(28 services) error = %v", err)
 	}
-	if len(parsed.Services) != 27 {
-		t.Fatalf("len(parsed.Services) = %d, want 27", len(parsed.Services))
+	if len(parsed.Services) != 28 {
+		t.Fatalf("len(parsed.Services) = %d, want 28", len(parsed.Services))
 	}
 }
 
@@ -295,6 +297,26 @@ func TestHomeSecurityHubHub(t *testing.T) {
 	}))
 	rows, err := listSecurityHub(context.Background(), cfg, VerifiedIdentity{AccountID: "123456789012", Partition: "aws"})
 	if err != nil || len(rows) != 1 || rows[0].Resource == nil || rows[0].Resource.ResourceType != "aws_securityhub_hub" || !rows[0].TypedOnly {
+		t.Fatalf("rows=%+v err=%v", rows, err)
+	}
+}
+
+func TestHomeInspector2Account(t *testing.T) {
+	t.Parallel()
+	cfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/status/batch/get":
+			serveJSON(t, `{"accounts":[{"accountId":"123456789012","state":{"status":"ENABLED","errorCode":"ALREADY_ENABLED","errorMessage":""},"resourceState":{"ec2":{"status":"ENABLED"},"ecr":{"status":"ENABLED"}}}]}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/findings/aggregation/list":
+			serveJSON(t, `{"aggregationType":"ACCOUNT","responses":[{"accountAggregation":{"accountId":"123456789012","severityCounts":{"all":10,"critical":1,"high":2,"medium":3}}}]}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/findings/list":
+			serveJSON(t, `{"findings":[]}`)(w, r)
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	rows, err := listInspector2(context.Background(), cfg, VerifiedIdentity{AccountID: "123456789012", Partition: "aws"})
+	if err != nil || len(rows) != 1 || rows[0].Resource == nil || rows[0].Resource.ResourceType != catalog.ResourceTypeInspector2Account || !rows[0].TypedOnly {
 		t.Fatalf("rows=%+v err=%v", rows, err)
 	}
 }

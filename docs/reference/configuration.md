@@ -15,7 +15,7 @@ before it reads anything, which is what you'd hope for.
 |---|---|---|
 | `target_scopes.account_id` | Yes | One 12-digit AWS account per claim |
 | `allowed_regions` | Yes | Non-empty region allowlist |
-| `allowed_services` | Yes | Non-empty list, drawn from the 27 supported names |
+| `allowed_services` | Yes | Non-empty list, drawn from the 28 supported names |
 | `target_scopes.assume_role` | No | Cross-account mode: `mode: central_assume_role`, `role_arn`, `external_id` |
 | `source.sourceURI` | No | Label for emitted facts. Defaults to `aws://<account>`. Must carry no credentials |
 | `source.redactionKeyEnv` | With `ecs` | Must be exactly `ESHU_AWS_REDACTION_KEY`. It names the env var, never the key value |
@@ -32,6 +32,10 @@ before it reads anything, which is what you'd hope for.
 | `securityhub.findings.min_severity` | No | Optional Security Hub minimum severity label filter (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFORMATIONAL`) |
 | `securityhub.findings.lookback_days` | No | Optional Security Hub `UpdatedAt` lookback window in days (`1..3650`) |
 | `securityhub.findings.products` | No | Ordered Security Hub `ProductName` allowlist queried per region. Defaults to `["GuardDuty", "Security Hub", "Health", "Inspector", "Config"]` |
+| `inspector2.findings.max_findings` | No | Active Inspector v2 findings cap per claim across regions (`>= 0`, `0` disables `ListFindings` while keeping `aws_inspector2_account` and `ListFindingAggregations` fleet totals). Also accepted as `inspector2_max_findings` or `source.inspector2_max_findings`. Default `500` |
+| `inspector2.findings.min_severity` | No | Minimum Inspector v2 severity label filter (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFORMATIONAL`). Default `HIGH` (`HIGH` + `CRITICAL`) |
+| `inspector2.findings.lookback_days` | No | Optional Inspector v2 `updatedAt` lookback window in days (`1..3650`) |
+| `inspector2.findings.fix_available` | No | Optional boolean filter (`true` -> `YES`, `false` -> `NO`) restricting findings by fix availability |
 
 The supported service names are listed in
 [how it works](../concepts/contracts.md). Anything else in
@@ -73,9 +77,9 @@ credentials it ended up with really belong to the target account.
 Wrong account, no reads.
 
 See the [IAM read-only policy](iam-readonly-policy.md) for the complete
-list of least-privilege read actions across all 27 supported services,
+list of least-privilege read actions across all 28 supported services,
 including the attack-surface additions (`autoscaling`, `cloudtrail`,
-`guardduty`, `opensearch`, `securityhub`, `vpc`, `wafv2`, EC2 launch templates, ELBv2 access
+`guardduty`, `inspector2`, `opensearch`, `securityhub`, `vpc`, `wafv2`, EC2 launch templates, ELBv2 access
 logs and target health, and Route 53 private zone VPC associations). Denials
 surface as failures or structured `aws_warning` facts (the
 [how it works](../concepts/contracts.md) doc explains which). Grant only what

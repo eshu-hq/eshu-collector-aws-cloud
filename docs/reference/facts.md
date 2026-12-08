@@ -20,7 +20,7 @@ have to move together.
 | `ec2_instance_posture` | One EC2 instance's safety settings |
 | `rds_instance_posture` | One RDS database instance's safety settings |
 | `s3_external_principal_grant` | One bucket-policy grant to an outside account |
-| `cloud_security_finding` | One sanitized security finding summary (for example GuardDuty or Security Hub active finding) |
+| `cloud_security_finding` | One sanitized security finding summary (for example GuardDuty, Security Hub, or Inspector v2 active finding) |
 | `collector-aws-cloud.snapshot` | Temporary placeholder: file-mode snapshot marker |
 | `collector-aws-cloud.record` | Temporary placeholder: one file-mode record (`observed`) |
 | `collector-aws-cloud.warning` | Temporary placeholder: one file-mode warning |

@@ -131,6 +131,7 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 		}
 		registry = configureGuardDutyLoader(registry, config, c.now)
 		registry = configureSecurityHubLoader(registry, config, c.now)
+		registry = configureInspector2Loader(registry, config, c.now)
 	}
 	records := []collector.Record{}
 	warnings := []string{}

@@ -69,20 +69,24 @@ func (b *findingBudget) consume(n int) {
 	}
 }
 
-func configureGuardDutyLoader(registry map[string]Loader, cfg Config, now func() time.Time) map[string]Loader {
-	if !slices.Contains(cfg.Services, "guardduty") {
+func configureFindingLoader(registry map[string]Loader, services []string, service string, load Loader) map[string]Loader {
+	if !slices.Contains(services, service) {
 		return registry
 	}
 	selected := make(map[string]Loader, len(registry))
-	for name, load := range registry {
-		selected[name] = load
+	for name, existing := range registry {
+		selected[name] = existing
 	}
+	selected[service] = load
+	return selected
+}
+
+func configureGuardDutyLoader(registry map[string]Loader, cfg Config, now func() time.Time) map[string]Loader {
 	findingsCfg := cfg.GuardDutyFindings
 	budget := newGuardDutyFindingBudget(findingsCfg)
-	selected["guardduty"] = func(ctx context.Context, awsCfg aws.Config, identity VerifiedIdentity) ([]collector.Record, error) {
+	return configureFindingLoader(registry, cfg.Services, "guardduty", func(ctx context.Context, awsCfg aws.Config, identity VerifiedIdentity) ([]collector.Record, error) {
 		return listGuardDutyWithBudget(ctx, awsCfg, identity, findingsCfg, budget, now())
-	}
-	return selected
+	})
 }
 
 func appendRecordSecurityFindings(dst []collector.SecurityFindingObservation, src []collector.SecurityFindingObservation, accountID string) []collector.SecurityFindingObservation {

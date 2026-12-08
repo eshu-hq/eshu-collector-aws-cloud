@@ -6,7 +6,6 @@ package live
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -30,19 +29,11 @@ func newSecurityHubFindingBudget(cfg SecurityHubFindingsConfig) *findingBudget {
 }
 
 func configureSecurityHubLoader(registry map[string]Loader, cfg Config, now func() time.Time) map[string]Loader {
-	if !slices.Contains(cfg.Services, "securityhub") {
-		return registry
-	}
-	selected := make(map[string]Loader, len(registry))
-	for name, load := range registry {
-		selected[name] = load
-	}
 	findingsCfg := cfg.SecurityHubFindings
 	budget := newSecurityHubFindingBudget(findingsCfg)
-	selected["securityhub"] = func(ctx context.Context, awsCfg aws.Config, identity VerifiedIdentity) ([]collector.Record, error) {
+	return configureFindingLoader(registry, cfg.Services, "securityhub", func(ctx context.Context, awsCfg aws.Config, identity VerifiedIdentity) ([]collector.Record, error) {
 		return listSecurityHubWithBudget(ctx, awsCfg, identity, findingsCfg, budget, now())
-	}
-	return selected
+	})
 }
 
 func securityHubAllProductFindings(

@@ -57,7 +57,7 @@ type Record struct {
 	// supported rows only; Collect fans it out through AppendLiveDNSRecords.
 	DNSRecord *DNSRecordObservation `json:"-"`
 	// SecurityFindings carries sanitized, bounded cloud security findings
-	// from live security readers (such as GuardDuty and Security Hub). Collect
+	// from live security readers (such as GuardDuty, Security Hub, and Inspector v2). Collect
 	// fans them out through AppendLiveSecurityFindings.
 	SecurityFindings []SecurityFindingObservation `json:"-"`
 	// ImageReference carries a typed image digest and tag from DescribeImages.

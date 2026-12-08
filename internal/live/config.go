@@ -30,6 +30,7 @@ var SupportedServices = []string{
 	"eventbridge",
 	"guardduty",
 	"iam",
+	"inspector2",
 	"kms",
 	"lambda",
 	"opensearch",
@@ -77,6 +78,7 @@ type Config struct {
 	Limits              collector.ResourceUse
 	GuardDutyFindings   GuardDutyFindingsConfig
 	SecurityHubFindings SecurityHubFindingsConfig
+	Inspector2Findings  Inspector2FindingsConfig
 }
 
 // Supported reports whether name is a live-read service.
@@ -143,6 +145,10 @@ func ParseConfig(config map[string]any) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	inspFindings, err := parseInspector2FindingsConfig(config)
+	if err != nil {
+		return Config{}, err
+	}
 	roleARN, externalID, err := parseCredentials(config, account)
 	if err != nil {
 		return Config{}, err
@@ -165,6 +171,7 @@ func ParseConfig(config map[string]any) (Config, error) {
 	parsed.Limits = limits
 	parsed.GuardDutyFindings = gdFindings
 	parsed.SecurityHubFindings = shFindings
+	parsed.Inspector2Findings = inspFindings
 	return parsed, nil
 }
 
