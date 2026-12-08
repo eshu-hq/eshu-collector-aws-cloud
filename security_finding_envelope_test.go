@@ -19,7 +19,7 @@ import (
 
 func sampleSecurityFindingObservation(t *testing.T) SecurityFindingObservation {
 	t.Helper()
-	score := 8.5
+	score := 85.0
 	count := int64(3)
 	port := int64(443)
 	blocked := false
@@ -111,8 +111,8 @@ func TestNewSecurityFindingFactEncodeDecodeAndConformance(t *testing.T) {
 	if decoded.Provider != "aws" || decoded.SourceService != "guardduty" || decoded.DedupKey != obs.DedupKey {
 		t.Fatalf("decoded identity = %+v", decoded)
 	}
-	if decoded.SeverityScore == nil || *decoded.SeverityScore != 8.5 {
-		t.Fatalf("SeverityScore = %v, want 8.5", decoded.SeverityScore)
+	if decoded.SeverityScore == nil || *decoded.SeverityScore != 85.0 {
+		t.Fatalf("SeverityScore = %v, want 85.0", decoded.SeverityScore)
 	}
 	if decoded.ActionSummary == nil || decoded.ActionSummary.Blocked == nil || *decoded.ActionSummary.Blocked {
 		t.Fatalf("ActionSummary = %+v, want blocked=false", decoded.ActionSummary)

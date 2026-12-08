@@ -6,12 +6,14 @@ package live
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
 	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
@@ -281,8 +283,73 @@ func TestGuardDutyFindingsCapWarningAndGetFindingsDenial(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected optionalReadDenied truncation warning, got nil error")
 	}
+	var denied *optionalReadDenied
+	if !errors.As(err, &denied) {
+		t.Fatalf("expected *optionalReadDenied, got %T: %v", err, err)
+	}
+	if len(denied.denials) != 1 {
+		t.Fatalf("denials count = %d, want 1: %+v", len(denied.denials), denied.denials)
+	}
+	gotDenial := denied.denials[0]
+	if gotDenial.operation != "ListFindings" || gotDenial.resource != "det-cap" || gotDenial.effect != "guardduty-findings-cap-truncated" {
+		t.Fatalf("unexpected denial identity = %+v", gotDenial)
+	}
+	if gotDenial.attributes["finding_limit"] != 3 {
+		t.Fatalf("denial finding_limit = %v, want 3", gotDenial.attributes["finding_limit"])
+	}
+	if gotDenial.warningKind != awsv1.WarningKindLoaderFailed || gotDenial.errorClass != awsv1.ErrorClassLoaderError {
+		t.Fatalf("unexpected denial taxonomy: kind=%q class=%q", gotDenial.warningKind, gotDenial.errorClass)
+	}
 	if len(rows) != 1 || len(rows[0].SecurityFindings) != 3 {
 		t.Fatalf("rows/findings = %d / %d, want 1 / 3", len(rows), len(rows[0].SecurityFindings))
+	}
+
+	reader := Collector{
+		LoadConfig: func(context.Context, string) (aws.Config, error) { return capCfg, nil },
+		VerifyIdentity: func(context.Context, aws.Config) (VerifiedIdentity, error) {
+			return VerifiedIdentity{AccountID: "123456789012", Partition: "aws"}, nil
+		},
+		Now: func() time.Time { return time.Date(2026, 12, 8, 18, 0, 0, 0, time.UTC) },
+	}
+	capOutcome, err := reader.CollectReport(context.Background(), Config{
+		AccountID:         "123456789012",
+		Regions:           []string{"us-east-1"},
+		Services:          []string{"guardduty"},
+		Limits:            collector.DefaultResourceUse(),
+		GuardDutyFindings: GuardDutyFindingsConfig{MaxFindings: 3},
+	})
+	if err != nil {
+		t.Fatalf("CollectReport(cap) error = %v", err)
+	}
+	capRes := appendOutcomeToSDKResult(t, "123456789012", capOutcome)
+	if _, err := sdk.NewValidator(collector.Contract()).ValidateResult(capRes); err != nil {
+		t.Fatalf("ValidateResult(cap) = %v", err)
+	}
+	if capRes.State != sdk.ResultPartial {
+		t.Fatalf("capRes.State = %q, want %q", capRes.State, sdk.ResultPartial)
+	}
+	if len(findResourceFactsByType(capRes.Facts, awsv1.ResourceTypeGuardDutyDetector)) != 1 {
+		t.Fatal("expected 1 aws_guardduty_detector fact in capRes")
+	}
+	var findingFactCount int
+	for _, f := range capRes.Facts {
+		if f.Kind == collector.CloudKindSecurityFinding {
+			findingFactCount++
+		}
+	}
+	if findingFactCount != 3 {
+		t.Fatalf("cloud_security_finding count = %d, want 3", findingFactCount)
+	}
+	capWarnings := findWarningFacts(capRes.Facts)
+	if len(capWarnings) != 1 {
+		t.Fatalf("cap warnings = %d, want 1", len(capWarnings))
+	}
+	if capWarnings[0].Payload["warning_kind"] != awsv1.WarningKindLoaderFailed || capWarnings[0].Payload["error_class"] != awsv1.ErrorClassLoaderError {
+		t.Fatalf("unexpected cap warning taxonomy: %+v", capWarnings[0].Payload)
+	}
+	capAttrs := nestedAttributesFromFact(t, capWarnings[0])
+	if capAttrs["operation"] != "ListFindings" || capAttrs["resource"] != "det-cap" || capAttrs["effect"] != "guardduty-findings-cap-truncated" || capAttrs["finding_limit"] != float64(3) {
+		t.Fatalf("unexpected cap warning attributes: %+v", capAttrs)
 	}
 
 	getDeniedCfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -129,20 +129,23 @@ func guardDutyIAMPrincipalARN(ak *guarddutytypes.AccessKeyDetails, partition, ac
 	if partition == "" || accountID == "" {
 		return ""
 	}
+	trimmedName := strings.TrimLeft(userName, "/")
 	switch userType {
 	case "Root":
 		return fmt.Sprintf("arn:%s:iam::%s:root", partition, accountID)
 	case "IAMUser":
-		if userName != "" {
-			return fmt.Sprintf("arn:%s:iam::%s:user/%s", partition, accountID, userName)
+		if trimmedName != "" {
+			return fmt.Sprintf("arn:%s:iam::%s:user/%s", partition, accountID, trimmedName)
 		}
 	case "AssumedRole", "Role":
-		if userName != "" {
-			roleName := strings.TrimPrefix(userName, "assumed-role/")
-			if idx := strings.IndexByte(roleName, '/'); idx > 0 {
+		if trimmedName != "" {
+			roleName := strings.TrimLeft(strings.TrimPrefix(trimmedName, "assumed-role/"), "/")
+			if idx := strings.IndexByte(roleName, '/'); idx >= 0 {
 				roleName = roleName[:idx]
 			}
-			return fmt.Sprintf("arn:%s:iam::%s:role/%s", partition, accountID, roleName)
+			if roleName != "" {
+				return fmt.Sprintf("arn:%s:iam::%s:role/%s", partition, accountID, roleName)
+			}
 		}
 	}
 	return ""

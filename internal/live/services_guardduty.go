@@ -20,6 +20,10 @@ func listGuardDuty(ctx context.Context, cfg aws.Config, identity VerifiedIdentit
 }
 
 func listGuardDutyWithConfig(ctx context.Context, cfg aws.Config, identity VerifiedIdentity, findingsCfg GuardDutyFindingsConfig, now time.Time) ([]collector.Record, error) {
+	return listGuardDutyWithBudget(ctx, cfg, identity, findingsCfg, newGuardDutyFindingBudget(findingsCfg), now)
+}
+
+func listGuardDutyWithBudget(ctx context.Context, cfg aws.Config, identity VerifiedIdentity, findingsCfg GuardDutyFindingsConfig, budget *guardDutyFindingBudget, now time.Time) ([]collector.Record, error) {
 	client := awsguardduty.NewFromConfig(cfg)
 	region := cfg.Region
 	var denials []optionalDenial
@@ -97,11 +101,15 @@ func listGuardDutyWithConfig(ctx context.Context, cfg aws.Config, identity Verif
 			attrs["publishing_destination_types"] = destTypes
 		}
 
-		findings, findingDenials, err := guardDutyDetectorFindings(ctx, client, detectorID, region, identity, findingsCfg, now)
-		if err != nil {
-			return nil, err
+		var findings []collector.SecurityFindingObservation
+		if !findingsCfg.FindingsDisabled {
+			var findingDenials []optionalDenial
+			findings, findingDenials, err = guardDutyDetectorFindings(ctx, client, detectorID, region, identity, findingsCfg, budget, now)
+			if err != nil {
+				return nil, err
+			}
+			denials = append(denials, findingDenials...)
 		}
-		denials = append(denials, findingDenials...)
 
 		row := record(detectorID, "guardduty", region, detectorID, "detector")
 		row.Resource = &collector.LiveResource{

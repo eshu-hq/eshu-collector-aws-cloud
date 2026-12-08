@@ -24,9 +24,9 @@ before it reads anything, which is what you'd hope for.
 | `limits.maxPayloadBytes` | No | Bytes per fact payload. Default `65536` |
 | `limits.claimTimeoutSeconds` | No | Wall-time cap per claim. Default `300` |
 | `limits.maxPageBytes` | No | Bytes per result page. Default `4128768` |
-| `guardduty.findings.max_findings` | No | Active GuardDuty findings cap per detector/claim (`>= 0`, `0` disables finding collection). Also accepted as `guardduty_max_findings` or `source.guardduty_max_findings`. Default `200` |
-| `guardduty.findings.min_severity` | No | Optional GuardDuty minimum numeric severity filter (`0`..`10`) |
-| `guardduty.findings.lookback_days` | No | Optional GuardDuty `updatedAt` lookback window in days (`> 0`) |
+| `guardduty.findings.max_findings` | No | Active GuardDuty findings cap per claim across detectors and regions (`>= 0`, `0` disables finding collection). Also accepted as `guardduty_max_findings` or `source.guardduty_max_findings`. Default `200` |
+| `guardduty.findings.min_severity` | No | Optional GuardDuty minimum numeric severity filter on GuardDuty's native `0..10` scale (emitted `cloud_security_finding.severity_score` is normalized to `[0, 100]`) |
+| `guardduty.findings.lookback_days` | No | Optional GuardDuty `updatedAt` lookback window in days (`1..3650`) |
 
 The supported service names are listed in
 [how it works](../concepts/contracts.md). Anything else in

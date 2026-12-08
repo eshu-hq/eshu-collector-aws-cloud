@@ -8,15 +8,23 @@ import (
 	"math"
 )
 
-const defaultGuardDutyMaxFindings = 200
+const (
+	defaultGuardDutyMaxFindings = 200
+	maxGuardDutyLookbackDays    = 3650
+)
 
-// GuardDutyFindingsConfig bounds live GuardDuty active-finding collection.
-// Zero values select safe defaults: active (unarchived) findings capped at
-// defaultGuardDutyMaxFindings with no minimum severity or lookback filter.
+// GuardDutyFindingsConfig bounds live GuardDuty active-finding collection
+// across all regions and detectors within a single claim. MaxFindings defaults
+// to defaultGuardDutyMaxFindings when unset; max_findings: 0 sets
+// FindingsDisabled to skip finding collection while preserving detector
+// emission. MinSeverity uses GuardDuty's native 0..10 scale (emitted
+// cloud_security_finding.severity_score is normalized to [0, 100]).
+// LookbackDays is bounded to 1..3650 when set.
 type GuardDutyFindingsConfig struct {
-	MaxFindings  int
-	MinSeverity  *float64
-	LookbackDays int
+	MaxFindings      int
+	FindingsDisabled bool
+	MinSeverity      *float64
+	LookbackDays     int
 }
 
 func defaultGuardDutyFindingsConfig() GuardDutyFindingsConfig {
@@ -58,7 +66,7 @@ func parseGuardDutyFindingsConfig(config map[string]any) (GuardDutyFindingsConfi
 		}
 	}
 
-	maxFindings, maxSet, err := resolveGuardDutyInt(
+	maxFindings, maxSet, err := resolveGuardDutyIntBound(
 		[]guardDutyIntLookup{
 			{findingsMap, "max_findings", "guardduty.findings.max_findings"},
 			{findingsMap, "maxFindings", "guardduty.findings.maxFindings"},
@@ -67,15 +75,19 @@ func parseGuardDutyFindingsConfig(config map[string]any) (GuardDutyFindingsConfi
 			{sourceMap, "guardduty_max_findings", "source.guardduty_max_findings"},
 			{config, "guardduty_max_findings", "guardduty_max_findings"},
 		},
+		0,
+		math.MaxInt,
+		"a non-negative integer",
 	)
 	if err != nil {
 		return GuardDutyFindingsConfig{}, err
 	}
 	if maxSet {
 		parsed.MaxFindings = maxFindings
+		parsed.FindingsDisabled = maxFindings == 0
 	}
 
-	lookbackDays, lookbackSet, err := resolveGuardDutyInt(
+	lookbackDays, lookbackSet, err := resolveGuardDutyIntBound(
 		[]guardDutyIntLookup{
 			{findingsMap, "lookback_days", "guardduty.findings.lookback_days"},
 			{findingsMap, "lookbackDays", "guardduty.findings.lookbackDays"},
@@ -84,6 +96,9 @@ func parseGuardDutyFindingsConfig(config map[string]any) (GuardDutyFindingsConfi
 			{sourceMap, "guardduty_lookback_days", "source.guardduty_lookback_days"},
 			{config, "guardduty_lookback_days", "guardduty_lookback_days"},
 		},
+		1,
+		maxGuardDutyLookbackDays,
+		fmt.Sprintf("an integer between 1 and %d", maxGuardDutyLookbackDays),
 	)
 	if err != nil {
 		return GuardDutyFindingsConfig{}, err
@@ -118,7 +133,7 @@ type guardDutyIntLookup struct {
 	label string
 }
 
-func resolveGuardDutyInt(lookups []guardDutyIntLookup) (int, bool, error) {
+func resolveGuardDutyIntBound(lookups []guardDutyIntLookup, minVal, maxVal int, constraint string) (int, bool, error) {
 	for _, entry := range lookups {
 		if entry.m == nil {
 			continue
@@ -128,10 +143,15 @@ func resolveGuardDutyInt(lookups []guardDutyIntLookup) (int, bool, error) {
 			continue
 		}
 		n, ok := asJSONFloat(raw)
-		if !ok || math.IsNaN(n) || math.IsInf(n, 0) || n != float64(int(n)) || n <= 0 {
-			return 0, false, fmt.Errorf("config %s must be a positive integer", entry.label)
+		if !ok || math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n ||
+			n < float64(minVal) || n > float64(maxVal) || float64(int(n)) != n {
+			return 0, false, fmt.Errorf("config %s must be %s", entry.label, constraint)
 		}
-		return int(n), true, nil
+		v := int(n)
+		if v < minVal || v > maxVal {
+			return 0, false, fmt.Errorf("config %s must be %s", entry.label, constraint)
+		}
+		return v, true, nil
 	}
 	return 0, false, nil
 }

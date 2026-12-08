@@ -60,6 +60,7 @@ func TestMapGuardDutyFindingResourceCorrelationAndSanitization(t *testing.T) {
 		wantAction    string
 		wantActorIP   string
 		wantPrincipal string
+		wantScore     *float64
 	}{
 		{
 			name: "ec2 instance network connection",
@@ -99,6 +100,7 @@ func TestMapGuardDutyFindingResourceCorrelationAndSanitization(t *testing.T) {
 			wantAnchors: []string{"i-0123456789abcdef0", "arn:aws:ec2:us-east-1:123456789012:instance/i-0123456789abcdef0"},
 			wantAction:  "NETWORK_CONNECTION",
 			wantActorIP: "198.51.100.77",
+			wantScore:   aws.Float64(80.0),
 		},
 		{
 			name: "iam assumed role and s3 bucket",
@@ -126,7 +128,7 @@ func TestMapGuardDutyFindingResourceCorrelationAndSanitization(t *testing.T) {
 					AccessKeyDetails: &guarddutytypes.AccessKeyDetails{
 						AccessKeyId: aws.String("ASIAEXAMPLE1234"),
 						PrincipalId: aws.String("AROAEXAMPLE:app-session"),
-						UserName:    aws.String("app-role"),
+						UserName:    aws.String("/assumed-role/app-role/app-session"),
 						UserType:    aws.String("AssumedRole"),
 					},
 					S3BucketDetails: []guarddutytypes.S3BucketDetail{{
@@ -136,10 +138,11 @@ func TestMapGuardDutyFindingResourceCorrelationAndSanitization(t *testing.T) {
 				},
 			},
 			wantTypes:     []string{"aws_iam_role", "aws_s3_bucket"},
-			wantAnchors:   []string{"arn:aws:iam::123456789012:role/app-role", "app-role", "arn:aws:s3:::sensitive-data-bucket", "sensitive-data-bucket", "s3://sensitive-data-bucket"},
+			wantAnchors:   []string{"arn:aws:iam::123456789012:role/app-role", "arn:aws:s3:::sensitive-data-bucket", "sensitive-data-bucket", "s3://sensitive-data-bucket"},
 			wantAction:    "AWS_API_CALL",
 			wantActorIP:   "198.51.100.12",
 			wantPrincipal: "arn:aws:iam::123456789012:role/app-role",
+			wantScore:     aws.Float64(75.0),
 		},
 		{
 			name: "eks cluster kubernetes api call drops raw parameters",
@@ -169,6 +172,7 @@ func TestMapGuardDutyFindingResourceCorrelationAndSanitization(t *testing.T) {
 			wantAnchors: []string{"arn:aws:eks:us-east-1:123456789012:cluster/prod-eks", "prod-eks"},
 			wantAction:  "KUBERNETES_API_CALL",
 			wantActorIP: "198.51.100.88",
+			wantScore:   aws.Float64(90.0),
 		},
 		{
 			name: "ecs cluster and task",
@@ -189,6 +193,7 @@ func TestMapGuardDutyFindingResourceCorrelationAndSanitization(t *testing.T) {
 			},
 			wantTypes:   []string{"aws_ecs_cluster", "aws_ecs_task"},
 			wantAnchors: []string{"arn:aws:ecs:us-east-1:123456789012:cluster/app-cluster", "arn:aws:ecs:us-east-1:123456789012:task/app-cluster/task-1"},
+			wantScore:   aws.Float64(80.0),
 		},
 		{
 			name: "rds instance and cluster plus lambda and ebs volume",
@@ -230,6 +235,7 @@ func TestMapGuardDutyFindingResourceCorrelationAndSanitization(t *testing.T) {
 			},
 			wantAction:  "RDS_LOGIN_ATTEMPT",
 			wantActorIP: "198.51.100.99",
+			wantScore:   aws.Float64(50.0),
 		},
 		{
 			name: "dns request archived iam user",
@@ -252,15 +258,16 @@ func TestMapGuardDutyFindingResourceCorrelationAndSanitization(t *testing.T) {
 					AccessKeyDetails: &guarddutytypes.AccessKeyDetails{
 						AccessKeyId: aws.String("AKIAEXAMPLE5678"),
 						PrincipalId: aws.String("AIDAEXAMPLE5678"),
-						UserName:    aws.String("ci-bot"),
+						UserName:    aws.String("/ci-bot"),
 						UserType:    aws.String("IAMUser"),
 					},
 				},
 			},
 			wantTypes:     []string{"aws_iam_user"},
-			wantAnchors:   []string{"arn:aws:iam::123456789012:user/ci-bot", "ci-bot", "AIDAEXAMPLE5678", "AKIAEXAMPLE5678"},
+			wantAnchors:   []string{"arn:aws:iam::123456789012:user/ci-bot", "AIDAEXAMPLE5678", "AKIAEXAMPLE5678"},
 			wantAction:    "DNS_REQUEST",
 			wantPrincipal: "arn:aws:iam::123456789012:user/ci-bot",
+			wantScore:     aws.Float64(35.0),
 		},
 		{
 			name: "port probe root user",
@@ -294,6 +301,7 @@ func TestMapGuardDutyFindingResourceCorrelationAndSanitization(t *testing.T) {
 			wantAction:    "PORT_PROBE",
 			wantActorIP:   "198.51.100.55",
 			wantPrincipal: "arn:aws:iam::123456789012:root",
+			wantScore:     aws.Float64(20.0),
 		},
 	}
 
@@ -338,6 +346,9 @@ func TestMapGuardDutyFindingResourceCorrelationAndSanitization(t *testing.T) {
 			}
 			if tc.wantPrincipal != "" && (decoded.ActorSummary == nil || decoded.ActorSummary.PrincipalARN == nil || *decoded.ActorSummary.PrincipalARN != tc.wantPrincipal) {
 				t.Fatalf("PrincipalARN = %+v, want %q", decoded.ActorSummary, tc.wantPrincipal)
+			}
+			if tc.wantScore != nil && (decoded.SeverityScore == nil || *decoded.SeverityScore != *tc.wantScore) {
+				t.Fatalf("SeverityScore = %v, want %v", decoded.SeverityScore, *tc.wantScore)
 			}
 
 			gotTypes := make(map[string]bool)
@@ -428,6 +439,15 @@ func TestGuardDutyLiveCollectReportAndConformanceEndToEnd(t *testing.T) {
 	for _, f := range res.Facts {
 		if f.Kind == collector.CloudKindSecurityFinding {
 			foundFinding = true
+			decoded, err := factschema.DecodeCloudSecurityFinding(factschema.Envelope{
+				FactKind: f.Kind, SchemaVersion: f.SchemaVersion, Payload: f.Payload,
+			})
+			if err != nil {
+				t.Fatalf("DecodeCloudSecurityFinding(e2e) error = %v", err)
+			}
+			if decoded.SeverityScore == nil || *decoded.SeverityScore != 50.0 {
+				t.Fatalf("e2e SeverityScore = %v, want 50.0", decoded.SeverityScore)
+			}
 		}
 	}
 	if !foundFinding {

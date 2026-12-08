@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -29,6 +30,41 @@ const (
 	guardDutyMaxUserAgentRunes    = 512
 )
 
+type guardDutyFindingBudget struct {
+	mu        sync.Mutex
+	limit     int
+	remaining int
+}
+
+func newGuardDutyFindingBudget(cfg GuardDutyFindingsConfig) *guardDutyFindingBudget {
+	if cfg.FindingsDisabled {
+		return &guardDutyFindingBudget{}
+	}
+	limit := cfg.MaxFindings
+	if limit <= 0 {
+		limit = defaultGuardDutyMaxFindings
+	}
+	return &guardDutyFindingBudget{limit: limit, remaining: limit}
+}
+
+func (b *guardDutyFindingBudget) snapshot() (limit, remaining int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.limit, b.remaining
+}
+
+func (b *guardDutyFindingBudget) consume(n int) {
+	if n <= 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.remaining -= n
+	if b.remaining < 0 {
+		b.remaining = 0
+	}
+}
+
 func configureGuardDutyLoader(registry map[string]Loader, cfg Config, now func() time.Time) map[string]Loader {
 	if !slices.Contains(cfg.Services, "guardduty") {
 		return registry
@@ -38,8 +74,9 @@ func configureGuardDutyLoader(registry map[string]Loader, cfg Config, now func()
 		selected[name] = load
 	}
 	findingsCfg := cfg.GuardDutyFindings
+	budget := newGuardDutyFindingBudget(findingsCfg)
 	selected["guardduty"] = func(ctx context.Context, awsCfg aws.Config, identity VerifiedIdentity) ([]collector.Record, error) {
-		return listGuardDutyWithConfig(ctx, awsCfg, identity, findingsCfg, now())
+		return listGuardDutyWithBudget(ctx, awsCfg, identity, findingsCfg, budget, now())
 	}
 	return selected
 }
@@ -58,16 +95,30 @@ func guardDutyDetectorFindings(
 	detectorID, region string,
 	identity VerifiedIdentity,
 	cfg GuardDutyFindingsConfig,
+	budget *guardDutyFindingBudget,
 	now time.Time,
 ) ([]collector.SecurityFindingObservation, []optionalDenial, error) {
-	maxFindings := cfg.MaxFindings
-	if maxFindings <= 0 {
-		maxFindings = defaultGuardDutyMaxFindings
+	if cfg.FindingsDisabled {
+		return nil, nil, nil
 	}
+	if budget == nil {
+		budget = newGuardDutyFindingBudget(cfg)
+	}
+	claimLimit, detectorCap := budget.snapshot()
 	criteria := guardDutyFindingCriteria(cfg, now)
 	sortCriteria := &guarddutytypes.SortCriteria{
 		AttributeName: aws.String("updatedAt"),
 		OrderBy:       guarddutytypes.OrderByDesc,
+	}
+	if detectorCap <= 0 {
+		hasMore, denials, err := guardDutyDetectorHasAdditionalFindings(ctx, client, detectorID, criteria, sortCriteria)
+		if err != nil {
+			return nil, nil, err
+		}
+		if hasMore {
+			denials = append(denials, guardDutyCapTruncatedDenial(detectorID, claimLimit))
+		}
+		return nil, denials, nil
 	}
 
 	var denials []optionalDenial
@@ -82,7 +133,7 @@ func guardDutyDetectorFindings(
 			denials = append(denials, newPaginationTruncatedDenial("ListFindings", detectorID, maxLivePaginationPages))
 			break
 		}
-		remaining := maxFindings - len(findingIDs)
+		remaining := detectorCap - len(findingIDs)
 		if remaining <= 0 {
 			break
 		}
@@ -112,7 +163,7 @@ func guardDutyDetectorFindings(
 			if _, dup := seenIDs[id]; dup {
 				continue
 			}
-			if len(findingIDs) >= maxFindings {
+			if len(findingIDs) >= detectorCap {
 				capped = true
 				break
 			}
@@ -123,7 +174,7 @@ func guardDutyDetectorFindings(
 		if capped {
 			break
 		}
-		if len(findingIDs) >= maxFindings {
+		if len(findingIDs) >= detectorCap {
 			if token != "" {
 				capped = true
 			}
@@ -140,17 +191,6 @@ func guardDutyDetectorFindings(
 		nextToken = aws.String(token)
 	}
 
-	if capped {
-		denials = append(denials, optionalDenial{
-			operation:   "ListFindings",
-			resource:    detectorID,
-			effect:      "guardduty-findings-cap-truncated",
-			message:     fmt.Sprintf("ListFindings capped at %d finding(s) for %s; remaining findings omitted", maxFindings, detectorID),
-			attributes:  map[string]any{"finding_limit": maxFindings},
-			warningKind: awsv1.WarningKindLoaderFailed,
-			errorClass:  awsv1.ErrorClassLoaderError,
-		})
-	}
 	if len(findingIDs) == 0 {
 		return nil, denials, nil
 	}
@@ -172,7 +212,7 @@ func guardDutyDetectorFindings(
 			return nil, nil, fmt.Errorf("guardduty get findings: %w", err)
 		}
 		for _, item := range out.Findings {
-			if cfg.MinSeverity != nil && item.Severity != nil && *item.Severity < *cfg.MinSeverity {
+			if cfg.MinSeverity != nil && !guardDutyFindingMeetsMinSeverity(item.Severity, *cfg.MinSeverity) {
 				continue
 			}
 			mapped, ok := mapGuardDutyFinding(item, detectorID, region, identity)
@@ -186,7 +226,57 @@ func guardDutyDetectorFindings(
 			findings = append(findings, mapped)
 		}
 	}
+	budget.consume(len(findings))
+	if capped && len(findings) > 0 {
+		denials = append(denials, guardDutyCapTruncatedDenial(detectorID, claimLimit))
+	}
 	return findings, denials, nil
+}
+
+func guardDutyDetectorHasAdditionalFindings(
+	ctx context.Context,
+	client *awsguardduty.Client,
+	detectorID string,
+	criteria *guarddutytypes.FindingCriteria,
+	sortCriteria *guarddutytypes.SortCriteria,
+) (bool, []optionalDenial, error) {
+	out, err := client.ListFindings(ctx, &awsguardduty.ListFindingsInput{
+		DetectorId:      aws.String(detectorID),
+		FindingCriteria: criteria,
+		SortCriteria:    sortCriteria,
+		MaxResults:      aws.Int32(1),
+	})
+	if err != nil {
+		if code, denied := apiAccessDeniedCode(err); denied {
+			return false, []optionalDenial{newPermissionDenial("ListFindings", detectorID, "guardduty-findings-unavailable", code)}, nil
+		}
+		return false, nil, fmt.Errorf("guardduty list findings: %w", err)
+	}
+	for _, rawID := range out.FindingIds {
+		if strings.TrimSpace(rawID) != "" {
+			return true, nil, nil
+		}
+	}
+	return strings.TrimSpace(aws.ToString(out.NextToken)) != "", nil, nil
+}
+
+func guardDutyCapTruncatedDenial(detectorID string, limit int) optionalDenial {
+	return optionalDenial{
+		operation:   "ListFindings",
+		resource:    detectorID,
+		effect:      "guardduty-findings-cap-truncated",
+		message:     fmt.Sprintf("ListFindings capped at %d finding(s) for %s; remaining findings omitted", limit, detectorID),
+		attributes:  map[string]any{"finding_limit": limit},
+		warningKind: awsv1.WarningKindLoaderFailed,
+		errorClass:  awsv1.ErrorClassLoaderError,
+	}
+}
+
+func guardDutyFindingMeetsMinSeverity(severity *float64, minSeverity float64) bool {
+	if severity == nil || math.IsNaN(*severity) || math.IsInf(*severity, 0) {
+		return minSeverity <= 0
+	}
+	return *severity >= minSeverity
 }
 
 func guardDutyFindingCriteria(cfg GuardDutyFindingsConfig, now time.Time) *guarddutytypes.FindingCriteria {
@@ -198,7 +288,7 @@ func guardDutyFindingCriteria(cfg GuardDutyFindingsConfig, now time.Time) *guard
 		criterion["severity"] = guarddutytypes.Condition{GreaterThanOrEqual: aws.Int64(floor)}
 	}
 	if cfg.LookbackDays > 0 {
-		cutoff := now.UTC().Add(-time.Duration(cfg.LookbackDays) * 24 * time.Hour).UnixMilli()
+		cutoff := now.UTC().AddDate(0, 0, -cfg.LookbackDays).UnixMilli()
 		criterion["updatedAt"] = guarddutytypes.Condition{GreaterThanOrEqual: aws.Int64(cutoff)}
 	}
 	return &guarddutytypes.FindingCriteria{Criterion: criterion}
@@ -240,12 +330,6 @@ func mapGuardDutyFinding(f guarddutytypes.Finding, detectorID, region string, id
 		lastSeenPtr = f.Service.EventLastSeen
 	}
 
-	var score *float64
-	if f.Severity != nil && !math.IsNaN(*f.Severity) && !math.IsInf(*f.Severity, 0) && *f.Severity >= 0 && *f.Severity <= 100 {
-		v := *f.Severity
-		score = &v
-	}
-
 	actionType, actionSummary, actorSummary := guardDutyActionAndActor(f, partition, findingAccount)
 	return collector.SecurityFindingObservation{
 		Boundary: collector.Boundary{
@@ -263,7 +347,7 @@ func mapGuardDutyFinding(f guarddutytypes.Finding, detectorID, region string, id
 		Category:          securityfindingv1.CategoryThreat,
 		FindingType:       findingType,
 		Title:             sanitizeBoundedText(aws.ToString(f.Title), guardDutyMaxTitleRunes),
-		SeverityScore:     score,
+		SeverityScore:     normalizeGuardDutySeverityScore(f.Severity),
 		SeverityLabel:     guardDutySeverityLabel(f.Severity),
 		RecordState:       recordState,
 		FirstSeenAt:       normalizeGuardDutyTimestamp(firstSeenPtr, f.CreatedAt),
@@ -276,6 +360,19 @@ func mapGuardDutyFinding(f guarddutytypes.Finding, detectorID, region string, id
 		ConsoleURL:        guardDutyFindingConsoleURL(partition, findingRegion, findingID),
 		SourceRecordID:    findingID,
 	}, true
+}
+
+func normalizeGuardDutySeverityScore(severity *float64) *float64 {
+	if severity == nil || math.IsNaN(*severity) || math.IsInf(*severity, 0) {
+		return nil
+	}
+	normalized := math.Round(*severity*100) / 10
+	if normalized <= 0 {
+		normalized = 0
+	} else if normalized > 100 {
+		normalized = 100
+	}
+	return &normalized
 }
 
 func guardDutySeverityLabel(score *float64) string {
