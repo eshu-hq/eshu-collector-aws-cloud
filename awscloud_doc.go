@@ -13,8 +13,8 @@
 // the shared collector and reducer paths persist and materialize them. Those
 // scanners must keep metadata-only services out of data-plane reads, secret
 // values, policy persistence, payload capture, query result rows, named-query
-// SQL bodies, prepared-statement query bodies, query history strings, and
-// finding-body persistence, and mutation APIs. ECS and Lambda environment
+// SQL bodies, prepared-statement query bodies, query history strings, raw
+// finding descriptions and request parameters, and mutation APIs. ECS and Lambda environment
 // values plus Organizations account email/name values must be redacted through
 // this package before callers build envelopes. Glue scans are limited to Data
 // Catalog database, table, crawler, job, trigger, workflow, and connection
@@ -22,6 +22,8 @@
 // script bodies, default-argument values, connection passwords, JDBC credential
 // URLs, connection property values, table column statistics with sample values,
 // classifier custom patterns, and workflow graph payloads stay outside the
-// contract. GuardDuty finding-body capture, filter criteria, threat intel set
-// list contents, and IP set list contents also stay outside the contract.
+// contract. GuardDuty may emit sanitized cloud_security_finding summaries,
+// while raw finding descriptions, request parameters, credentials or session
+// tokens, filter criteria, threat intel set list contents, and IP set list
+// contents stay outside the contract.
 package collector

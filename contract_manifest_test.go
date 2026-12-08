@@ -32,6 +32,7 @@ var wave0CoreKinds = []string{
 	AWSKindS3BucketPosture,
 	AWSKindRDSInstancePosture,
 	AWSKindS3ExternalPrincipalGrant,
+	CloudKindSecurityFinding,
 }
 
 var wave0TransitionalKinds = []string{

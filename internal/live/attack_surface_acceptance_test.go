@@ -264,6 +264,8 @@ func TestHomeGuardDutyDetector(t *testing.T) {
 			serveJSON(t, `{"status":"ENABLED"}`)(w, r)
 		case r.Method == http.MethodGet && r.URL.Path == "/detector/det-home/publishingDestination":
 			serveJSON(t, `{"destinations":[]}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/detector/det-home/findings":
+			serveJSON(t, `{"findingIds":[]}`)(w, r)
 		default:
 			w.WriteHeader(http.StatusBadRequest)
 		}

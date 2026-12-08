@@ -14,6 +14,7 @@ import (
 	"time"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/factschema"
 )
 
 const (
@@ -64,6 +65,7 @@ const (
 	AWSKindS3BucketPosture          = "s3_bucket_posture"
 	AWSKindRDSInstancePosture       = "rds_instance_posture"
 	AWSKindS3ExternalPrincipalGrant = "s3_external_principal_grant"
+	CloudKindSecurityFinding        = factschema.FactKindCloudSecurityFinding
 )
 
 // AWSKinds lists the core-owned AWS fact kinds for the logic port. Resource,
@@ -82,6 +84,7 @@ var AWSKinds = []string{
 	AWSKindS3BucketPosture,
 	AWSKindRDSInstancePosture,
 	AWSKindS3ExternalPrincipalGrant,
+	CloudKindSecurityFinding,
 }
 
 // Contract returns the Wave 0 emission contract: typed AWS resource,
@@ -126,6 +129,11 @@ func Contract() sdk.Contract {
 			},
 			{
 				Kind:             AWSKindWarning,
+				SchemaVersions:   []string{"1.0.0"},
+				SourceConfidence: []sdk.SourceConfidence{sdk.SourceConfidenceReported},
+			},
+			{
+				Kind:             CloudKindSecurityFinding,
 				SchemaVersions:   []string{"1.0.0"},
 				SourceConfidence: []sdk.SourceConfidence{sdk.SourceConfidenceReported},
 			},

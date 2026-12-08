@@ -59,6 +59,9 @@ func AppendOutcomeFacts(result sdk.Result, outcome Outcome, sourceURI string, li
 	if result, err = collector.AppendLiveDNSRecords(result, outcome.DNSRecords, sourceURI, limits); err != nil {
 		return result, "", err
 	}
+	if result, err = collector.AppendLiveSecurityFindings(result, outcome.SecurityFindings, sourceURI, limits); err != nil {
+		return result, "", err
+	}
 	if result, err = collector.AppendLiveWarnings(result, outcome.WarningObservations, sourceURI, limits); err != nil {
 		return result, "", err
 	}

@@ -32,6 +32,7 @@ var wave1CoreKinds = []string{
 	collector.AWSKindS3BucketPosture,
 	collector.AWSKindRDSInstancePosture,
 	collector.AWSKindS3ExternalPrincipalGrant,
+	collector.CloudKindSecurityFinding,
 }
 
 // wave1ConformanceRequest supplies synthetic authorization for live-package
