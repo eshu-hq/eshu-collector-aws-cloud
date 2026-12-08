@@ -49,6 +49,7 @@ var loaders = map[string]Loader{
 	"route53":        withoutIdentity(listRoute53),
 	"s3":             listS3,
 	"secretsmanager": withoutIdentity(listSecretsManager),
+	"securityhub":    listSecurityHub,
 	"sns":            withoutIdentity(listSNS),
 	"sqs":            withoutIdentity(listSQS),
 	"ssm":            withoutIdentity(listSSM),

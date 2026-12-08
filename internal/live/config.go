@@ -37,6 +37,7 @@ var SupportedServices = []string{
 	"route53",
 	"s3",
 	"secretsmanager",
+	"securityhub",
 	"sns",
 	"sqs",
 	"ssm",
@@ -72,9 +73,10 @@ type Config struct {
 	SourceURI    string
 	// PreviousDigest is the host hint; live collection currently ignores it
 	// until typed resources and failed service pairs enter the digest.
-	PreviousDigest    string
-	Limits            collector.ResourceUse
-	GuardDutyFindings GuardDutyFindingsConfig
+	PreviousDigest      string
+	Limits              collector.ResourceUse
+	GuardDutyFindings   GuardDutyFindingsConfig
+	SecurityHubFindings SecurityHubFindingsConfig
 }
 
 // Supported reports whether name is a live-read service.
@@ -137,6 +139,10 @@ func ParseConfig(config map[string]any) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	shFindings, err := parseSecurityHubFindingsConfig(config)
+	if err != nil {
+		return Config{}, err
+	}
 	roleARN, externalID, err := parseCredentials(config, account)
 	if err != nil {
 		return Config{}, err
@@ -158,6 +164,7 @@ func ParseConfig(config map[string]any) (Config, error) {
 	parsed.PreviousDigest = previousDigest
 	parsed.Limits = limits
 	parsed.GuardDutyFindings = gdFindings
+	parsed.SecurityHubFindings = shFindings
 	return parsed, nil
 }
 

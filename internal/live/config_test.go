@@ -19,7 +19,7 @@ func hostConfig() map[string]any {
 			"cloudwatchlogs", "cloudfront", "apigateway",
 			"secretsmanager", "ssm", "ecs", "lambda", "kms",
 			"autoscaling", "wafv2", "opensearch", "vpc",
-			"cloudtrail", "guardduty",
+			"cloudtrail", "guardduty", "securityhub",
 		},
 		"limits": map[string]any{
 			"maxRecordsPerClaim":  5000.0,

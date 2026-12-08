@@ -184,6 +184,17 @@ func TestSecurityFindingStableKeyDeterministicAndClaimIndependent(t *testing.T) 
 	if regionFact.StableKey == firstFact.StableKey {
 		t.Fatal("StableKey collided across distinct Region boundaries")
 	}
+
+	securityHubSameDedup := sampleSecurityFindingObservation(t)
+	securityHubSameDedup.Boundary.ServiceKind = "securityhub"
+	securityHubSameDedup.SourceService = "securityhub"
+	shFact, err := NewSecurityFindingFact(securityHubSameDedup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shFact.StableKey == firstFact.StableKey {
+		t.Fatal("StableKey collided across guardduty and securityhub for the same DedupKey")
+	}
 }
 
 func TestSecurityFindingFactRejectsHostileInput(t *testing.T) {

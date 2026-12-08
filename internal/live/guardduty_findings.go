@@ -30,30 +30,34 @@ const (
 	guardDutyMaxUserAgentRunes    = 512
 )
 
-type guardDutyFindingBudget struct {
+type findingBudget struct {
 	mu        sync.Mutex
 	limit     int
 	remaining int
 }
 
-func newGuardDutyFindingBudget(cfg GuardDutyFindingsConfig) *guardDutyFindingBudget {
-	if cfg.FindingsDisabled {
-		return &guardDutyFindingBudget{}
+func newFindingBudget(disabled bool, maxFindings, defaultLimit int) *findingBudget {
+	if disabled {
+		return &findingBudget{}
 	}
-	limit := cfg.MaxFindings
+	limit := maxFindings
 	if limit <= 0 {
-		limit = defaultGuardDutyMaxFindings
+		limit = defaultLimit
 	}
-	return &guardDutyFindingBudget{limit: limit, remaining: limit}
+	return &findingBudget{limit: limit, remaining: limit}
 }
 
-func (b *guardDutyFindingBudget) snapshot() (limit, remaining int) {
+func newGuardDutyFindingBudget(cfg GuardDutyFindingsConfig) *findingBudget {
+	return newFindingBudget(cfg.FindingsDisabled, cfg.MaxFindings, defaultGuardDutyMaxFindings)
+}
+
+func (b *findingBudget) snapshot() (limit, remaining int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.limit, b.remaining
 }
 
-func (b *guardDutyFindingBudget) consume(n int) {
+func (b *findingBudget) consume(n int) {
 	if n <= 0 {
 		return
 	}
@@ -95,7 +99,7 @@ func guardDutyDetectorFindings(
 	detectorID, region string,
 	identity VerifiedIdentity,
 	cfg GuardDutyFindingsConfig,
-	budget *guardDutyFindingBudget,
+	budget *findingBudget,
 	now time.Time,
 ) ([]collector.SecurityFindingObservation, []optionalDenial, error) {
 	if cfg.FindingsDisabled {
@@ -394,19 +398,23 @@ func guardDutySeverityLabel(score *float64) string {
 	}
 }
 
+func consoleDomainForPartition(partition string) string {
+	switch partition {
+	case "aws-us-gov":
+		return "console.amazonaws-us-gov.com"
+	case "aws-cn":
+		return "console.amazonaws.cn"
+	default:
+		return "console.aws.amazon.com"
+	}
+}
+
 func guardDutyFindingConsoleURL(partition, region, findingID string) string {
 	if region == "" || findingID == "" {
 		return ""
 	}
-	domain := "console.aws.amazon.com"
-	switch partition {
-	case "aws-us-gov":
-		domain = "console.amazonaws-us-gov.com"
-	case "aws-cn":
-		domain = "console.amazonaws.cn"
-	}
 	return fmt.Sprintf("https://%s.%s/guardduty/home?region=%s#/findings?search=%s",
-		url.PathEscape(region), domain, url.QueryEscape(region), url.QueryEscape("id="+findingID))
+		url.PathEscape(region), consoleDomainForPartition(partition), url.QueryEscape(region), url.QueryEscape("id="+findingID))
 }
 
 func normalizeGuardDutyTimestamp(candidates ...*string) string {

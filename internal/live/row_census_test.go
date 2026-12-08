@@ -61,6 +61,7 @@ var censusProved = []struct {
 	{"vpc", "flow-log", func(t *testing.T) { TestHomeVPCFlowLog(t) }},
 	{"cloudtrail", "trail", func(t *testing.T) { TestHomeCloudTrailTrail(t) }},
 	{"guardduty", "detector", func(t *testing.T) { TestHomeGuardDutyDetector(t) }},
+	{"securityhub", "hub", func(t *testing.T) { TestHomeSecurityHubHub(t) }},
 }
 
 // censusWaived pins listed rows with intentionally no satellite typed home.
@@ -115,7 +116,7 @@ var censusLegacy = []struct {
 // censusTotalPairs is the distinct (service, kind) inventory from the
 // record() call-site census (drive 8852). Extend one of the three lists
 // when a lister adds a row; the count pins the inventory.
-const censusTotalPairs = 64
+const censusTotalPairs = 65
 
 func TestRowCensusHomes(t *testing.T) {
 	for _, row := range censusProved {

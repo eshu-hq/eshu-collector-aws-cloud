@@ -20,9 +20,9 @@ import (
 	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
 )
 
-// TestAttackSurfaceAcceptanceSupportedServices pins the 26-service sorted
-// inventory and verifies ParseConfig + the live loader registry accept all 6
-// newly added attack-surface services.
+// TestAttackSurfaceAcceptanceSupportedServices pins the 27-service sorted
+// inventory and verifies ParseConfig + the live loader registry accept all
+// attack-surface and security-finding services.
 func TestAttackSurfaceAcceptanceSupportedServices(t *testing.T) {
 	t.Parallel()
 
@@ -31,11 +31,12 @@ func TestAttackSurfaceAcceptanceSupportedServices(t *testing.T) {
 		"cloudtrail",
 		"guardduty",
 		"opensearch",
+		"securityhub",
 		"vpc",
 		"wafv2",
 	}
-	if len(SupportedServices) != 26 {
-		t.Fatalf("len(SupportedServices) = %d, want 26 (%v)", len(SupportedServices), SupportedServices)
+	if len(SupportedServices) != 27 {
+		t.Fatalf("len(SupportedServices) = %d, want 27 (%v)", len(SupportedServices), SupportedServices)
 	}
 	if !slices.IsSorted(SupportedServices) {
 		t.Fatalf("SupportedServices is not sorted: %v", SupportedServices)
@@ -56,10 +57,10 @@ func TestAttackSurfaceAcceptanceSupportedServices(t *testing.T) {
 	cfg["allowed_services"] = allowed
 	parsed, err := ParseConfig(cfg)
 	if err != nil {
-		t.Fatalf("ParseConfig(26 services) error = %v", err)
+		t.Fatalf("ParseConfig(27 services) error = %v", err)
 	}
-	if len(parsed.Services) != 26 {
-		t.Fatalf("len(parsed.Services) = %d, want 26", len(parsed.Services))
+	if len(parsed.Services) != 27 {
+		t.Fatalf("len(parsed.Services) = %d, want 27", len(parsed.Services))
 	}
 }
 
@@ -272,6 +273,28 @@ func TestHomeGuardDutyDetector(t *testing.T) {
 	}))
 	rows, err := listGuardDuty(context.Background(), cfg, VerifiedIdentity{AccountID: "123456789012", Partition: "aws"})
 	if err != nil || len(rows) != 1 || rows[0].Resource == nil || rows[0].Resource.ResourceType != awsv1.ResourceTypeGuardDutyDetector || !rows[0].TypedOnly {
+		t.Fatalf("rows=%+v err=%v", rows, err)
+	}
+}
+
+func TestHomeSecurityHubHub(t *testing.T) {
+	t.Parallel()
+	cfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/accounts":
+			serveJSON(t, `{"HubArn":"arn:aws:securityhub:us-east-1:123456789012:hub/default"}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/standards/get":
+			serveJSON(t, `{"StandardsSubscriptions":[]}`)(w, r)
+		case r.Method == http.MethodGet && r.URL.Path == "/productSubscriptions":
+			serveJSON(t, `{"ProductSubscriptions":[]}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/findings":
+			serveJSON(t, `{"Findings":[]}`)(w, r)
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	rows, err := listSecurityHub(context.Background(), cfg, VerifiedIdentity{AccountID: "123456789012", Partition: "aws"})
+	if err != nil || len(rows) != 1 || rows[0].Resource == nil || rows[0].Resource.ResourceType != "aws_securityhub_hub" || !rows[0].TypedOnly {
 		t.Fatalf("rows=%+v err=%v", rows, err)
 	}
 }
