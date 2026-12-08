@@ -348,9 +348,7 @@ func mapSecurityHubFinding(f securityhubtypes.AwsSecurityFinding, queryProduct, 
 	sevLabel, sevScore := securityHubSeverityLabelAndScore(f.Severity)
 	actionType, actionSummary, actorSummary := securityHubActionAndActor(f, partition, findingAccount)
 	affected, fallbackActor := securityHubAffectedResources(f, partition, findingRegion, findingAccount)
-	if actorSummary == nil {
-		actorSummary = fallbackActor
-	}
+	actorSummary = mergeSecurityHubActors(actorSummary, fallbackActor)
 
 	return collector.SecurityFindingObservation{
 		Boundary: collector.Boundary{
@@ -381,4 +379,24 @@ func mapSecurityHubFinding(f securityhubtypes.AwsSecurityFinding, queryProduct, 
 		ConsoleURL:        securityHubFindingConsoleURL(partition, findingRegion, findingID),
 		SourceRecordID:    findingID,
 	}, true
+}
+
+func mergeSecurityHubActors(primary, fallback *securityfindingv1.ActorSummary) *securityfindingv1.ActorSummary {
+	if primary == nil {
+		return fallback
+	}
+	if fallback == nil {
+		return primary
+	}
+	merged := *primary
+	if merged.PrincipalARN == nil && fallback.PrincipalARN != nil {
+		merged.PrincipalARN = fallback.PrincipalARN
+	}
+	if merged.AccessKeyID == nil && fallback.AccessKeyID != nil {
+		merged.AccessKeyID = fallback.AccessKeyID
+	}
+	if fallback.PrincipalType != nil && (merged.PrincipalType == nil || strings.EqualFold(*merged.PrincipalType, "remoteip") || strings.EqualFold(*merged.PrincipalType, "remote ip")) {
+		merged.PrincipalType = fallback.PrincipalType
+	}
+	return &merged
 }

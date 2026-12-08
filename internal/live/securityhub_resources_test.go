@@ -121,6 +121,46 @@ func TestSecurityHubAdditionalActionsResourcesAndFilters(t *testing.T) {
 		t.Fatalf("dnsObs.ActorSummary = %+v", dnsObs.ActorSummary)
 	}
 
+	// Combined AWS API call remote IP + AwsIamAccessKey must merge both into ActorSummary.
+	apiActorObs, ok := mapSecurityHubFinding(securityhubtypes.AwsSecurityFinding{
+		Id:          aws.String("f-api-actor"),
+		ProductName: aws.String("GuardDuty"),
+		Types:       []string{"TTPs/UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS"},
+		Action: &securityhubtypes.Action{
+			ActionType: aws.String("AWS_API_CALL"),
+			AwsApiCallAction: &securityhubtypes.AwsApiCallAction{
+				ServiceName: aws.String("sts"),
+				Api:         aws.String("GetCallerIdentity"),
+				CallerType:  aws.String("Remote IP"),
+				RemoteIpDetails: &securityhubtypes.ActionRemoteIpDetails{
+					IpAddressV4:  aws.String("198.51.100.42"),
+					Organization: &securityhubtypes.IpOrganizationDetails{Asn: aws.Int32(64512)},
+					Country:      &securityhubtypes.Country{CountryName: aws.String("US")},
+				},
+			},
+		},
+		Resources: []securityhubtypes.Resource{{
+			Type: aws.String("AwsIamAccessKey"),
+			Id:   aws.String("ASIAEXAMPLE"),
+			Details: &securityhubtypes.ResourceDetails{
+				AwsIamAccessKey: &securityhubtypes.AwsIamAccessKeyDetails{
+					AccessKeyId:   aws.String("ASIAEXAMPLE"),
+					PrincipalName: aws.String("app-role"),
+					PrincipalType: aws.String("AssumedRole"),
+				},
+			},
+		}},
+	}, "GuardDuty", "us-east-1", VerifiedIdentity{AccountID: "123456789012", Partition: "aws"})
+	if !ok || apiActorObs.ActorSummary == nil {
+		t.Fatalf("apiActorObs = %+v", apiActorObs)
+	}
+	if apiActorObs.ActorSummary.RemoteIP == nil || *apiActorObs.ActorSummary.RemoteIP != "198.51.100.42" ||
+		apiActorObs.ActorSummary.AccessKeyID == nil || *apiActorObs.ActorSummary.AccessKeyID != "ASIAEXAMPLE" ||
+		apiActorObs.ActorSummary.PrincipalARN == nil || *apiActorObs.ActorSummary.PrincipalARN != "arn:aws:iam::123456789012:role/app-role" ||
+		apiActorObs.ActorSummary.PrincipalType == nil || *apiActorObs.ActorSummary.PrincipalType != "AssumedRole" {
+		t.Fatalf("merged ActorSummary = %+v", apiActorObs.ActorSummary)
+	}
+
 	// Port probe action.
 	probeObs, ok := mapSecurityHubFinding(securityhubtypes.AwsSecurityFinding{
 		Id: aws.String("f-probe"),
