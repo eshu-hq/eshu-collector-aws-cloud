@@ -35,6 +35,9 @@ func configureInspector2Loader(registry map[string]Loader, cfg Config, now func(
 // cfg.effectiveMaxFindingPages(), folding every deduplicated active finding
 // into acc for per-resource cloud_resource_vulnerability_posture rollups while
 // emitting bounded, filtered cloud_security_finding observations under budget.
+// Emission filters (severity, lookback, fix_available, exploit_available,
+// resource_types) apply before the cap check, so a narrow filter spends the
+// cap only on matching findings while posture still sees every active finding.
 // When pagination terminates early (page limit, token cycle, or AccessDenied),
 // acc is explicitly marked truncated so affected posture facts report
 // scan_status="TRUNCATED" and truncated=true.
@@ -53,6 +56,11 @@ func inspector2StreamFindings(
 	}
 	claimLimit, remainingClaim := budget.snapshot()
 	accountID := strings.TrimSpace(identity.AccountID)
+	// The ListFindings request stays limited to active findings for the
+	// account. cfg.ResourceTypes and cfg.ExploitAvailable are enforced locally
+	// in inspector2FindingMeetsFilters because this same stream feeds the
+	// per-resource posture fold; narrowing the request would shrink posture
+	// rollups. ListFindingAggregations account totals use a separate call.
 	filters := inspector2ActiveFindingFilters(accountID)
 	sortCriteria := inspector2SortCriteria()
 	regionResource := "region:" + region
@@ -219,6 +227,12 @@ func inspector2FindingMeetsFilters(f inspectortypes.Finding, cfg Inspector2Findi
 		} else if f.FixAvailable != inspectortypes.FixAvailableNo {
 			return false
 		}
+	}
+	if len(cfg.ResourceTypes) > 0 && !inspector2FindingResourceTypeMatches(f, cfg.ResourceTypes) {
+		return false
+	}
+	if cfg.ExploitAvailable != nil && !inspector2FindingExploitAvailableMatches(f, *cfg.ExploitAvailable) {
+		return false
 	}
 	if cfg.LookbackDays > 0 {
 		ts := inspector2FindingTimestamp(f)

@@ -216,3 +216,116 @@ func TestParseConfigRejectsMalformedSecurityHubFindingsConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestParseConfigSecurityHubProductsAcceptsExplicitSubsets(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		raw  any
+		want []string
+	}{
+		"overlap-free subset keeps listed order": {
+			raw:  []any{"Security Hub", "Health", "Config"},
+			want: []string{"Security Hub", "Health", "Config"},
+		},
+		"single product": {
+			raw:  []any{"Config"},
+			want: []string{"Config"},
+		},
+		"surrounding whitespace is trimmed": {
+			raw:  []any{" Health ", "\tConfig\n"},
+			want: []string{"Health", "Config"},
+		},
+		"duplicates collapse preserving first position": {
+			raw:  []any{"Config", "Health", "Config", " Health "},
+			want: []string{"Config", "Health"},
+		},
+		"[]string form": {
+			raw:  []string{"Health", "Security Hub"},
+			want: []string{"Health", "Security Hub"},
+		},
+		"all five reordered used verbatim": {
+			raw:  []any{"Config", "Inspector", "Health", "Security Hub", "GuardDuty"},
+			want: []string{"Config", "Inspector", "Health", "Security Hub", "GuardDuty"},
+		},
+	}
+	for name, tc := range cases {
+		tc := tc
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := hostConfig()
+			cfg["securityhub"] = map[string]any{"findings": map[string]any{"products": tc.raw}}
+			parsed, err := ParseConfig(cfg)
+			if err != nil {
+				t.Fatalf("ParseConfig() error = %v", err)
+			}
+			if !reflect.DeepEqual(parsed.SecurityHubFindings.Products, tc.want) {
+				t.Fatalf("Products = %v, want %v", parsed.SecurityHubFindings.Products, tc.want)
+			}
+			if !reflect.DeepEqual(parsed.SecurityHubFindings.effectiveProducts(), tc.want) {
+				t.Fatalf("effectiveProducts() = %v, want %v", parsed.SecurityHubFindings.effectiveProducts(), tc.want)
+			}
+		})
+	}
+}
+
+func TestParseConfigSecurityHubProductsRejectsUnknownNames(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		raw     any
+		bad     string
+		mutator func(map[string]any, any)
+	}{
+		"unknown product": {raw: []any{"Health", "Macie"}, bad: "Macie"},
+		"case mismatch":   {raw: []any{"guardduty"}, bad: "guardduty"},
+		"near miss":       {raw: []any{"SecurityHub"}, bad: "SecurityHub"},
+		"[]string form":   {raw: []string{"Detective"}, bad: "Detective"},
+		"flat source key": {
+			raw: []any{"Macie"}, bad: "Macie",
+			mutator: func(c map[string]any, raw any) { c["source"] = map[string]any{"securityhub_products": raw} },
+		},
+		"flat top-level key": {
+			raw: []any{"Macie"}, bad: "Macie",
+			mutator: func(c map[string]any, raw any) { c["securityhub_products"] = raw },
+		},
+	}
+	for name, tc := range cases {
+		tc := tc
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := hostConfig()
+			if tc.mutator != nil {
+				tc.mutator(cfg, tc.raw)
+			} else {
+				cfg["securityhub"] = map[string]any{"findings": map[string]any{"products": tc.raw}}
+			}
+			_, err := ParseConfig(cfg)
+			if err == nil {
+				t.Fatal("ParseConfig() error = nil, want unknown-product rejection")
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, tc.bad) || !strings.Contains(strings.ToLower(msg), "securityhub") {
+				t.Fatalf("error = %q, want securityhub error naming %q", msg, tc.bad)
+			}
+			for _, valid := range []string{"GuardDuty", "Security Hub", "Health", "Inspector", "Config"} {
+				if !strings.Contains(msg, valid) {
+					t.Fatalf("error = %q, want it to list valid product %q", msg, valid)
+				}
+			}
+		})
+	}
+}
+
+func TestParseConfigSecurityHubProductsUnsetKeepsFiveDefaults(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := ParseConfig(hostConfig())
+	if err != nil {
+		t.Fatalf("ParseConfig() error = %v", err)
+	}
+	want := []string{"GuardDuty", "Security Hub", "Health", "Inspector", "Config"}
+	if !reflect.DeepEqual(parsed.SecurityHubFindings.Products, want) {
+		t.Fatalf("Products = %v, want %v", parsed.SecurityHubFindings.Products, want)
+	}
+}

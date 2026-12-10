@@ -33,6 +33,16 @@ type Inspector2FindingsConfig struct {
 	MinSeverity      string
 	LookbackDays     int
 	FixAvailable     *bool
+	// ResourceTypes, when non-empty, restricts raw cloud_security_finding
+	// emission to findings with at least one resource of a listed Inspector
+	// ResourceType. It never narrows the ListFindings request, the posture
+	// fold, or the ListFindingAggregations account totals.
+	ResourceTypes []string
+	// ExploitAvailable, when set, restricts raw cloud_security_finding
+	// emission to findings whose exploitAvailable attribute is YES (true) or
+	// NO (false); findings without the attribute are excluded. Like
+	// ResourceTypes it never narrows posture or account totals.
+	ExploitAvailable *bool
 	MaxFindingPages  int
 	MaxCoveragePages int
 }
@@ -150,6 +160,36 @@ func parseInspector2FindingsConfig(config map[string]any) (Inspector2FindingsCon
 		return Inspector2FindingsConfig{}, err
 	}
 	parsed.FixAvailable = fixAvail
+
+	resourceTypes, err := resolveInspector2ResourceTypes(
+		[]findingIntLookup{
+			{findingsMap, "resource_types", "inspector2.findings.resource_types"},
+			{findingsMap, "resourceTypes", "inspector2.findings.resourceTypes"},
+			{inspMap, "resource_types", "inspector2.resource_types"},
+			{inspMap, "resourceTypes", "inspector2.resourceTypes"},
+			{sourceMap, "inspector2_resource_types", "source.inspector2_resource_types"},
+			{config, "inspector2_resource_types", "inspector2_resource_types"},
+		},
+	)
+	if err != nil {
+		return Inspector2FindingsConfig{}, err
+	}
+	parsed.ResourceTypes = resourceTypes
+
+	exploitAvail, err := resolveFindingBool(
+		[]findingIntLookup{
+			{findingsMap, "exploit_available", "inspector2.findings.exploit_available"},
+			{findingsMap, "exploitAvailable", "inspector2.findings.exploitAvailable"},
+			{inspMap, "exploit_available", "inspector2.exploit_available"},
+			{inspMap, "exploitAvailable", "inspector2.exploitAvailable"},
+			{sourceMap, "inspector2_exploit_available", "source.inspector2_exploit_available"},
+			{config, "inspector2_exploit_available", "inspector2_exploit_available"},
+		},
+	)
+	if err != nil {
+		return Inspector2FindingsConfig{}, err
+	}
+	parsed.ExploitAvailable = exploitAvail
 
 	maxFindingPages, findingPagesSet, err := resolveFindingIntBound(
 		[]findingIntLookup{

@@ -197,6 +197,11 @@ func resolveSecurityHubMinSeverity(lookups []findingIntLookup) (string, bool, er
 	return "", false, nil
 }
 
+// resolveSecurityHubProducts returns the first configured products list,
+// trimmed and deduplicated in first-seen order. Every name must exactly match
+// one of defaultSecurityHubProducts; an unknown name fails closed with an
+// error that names the value and lists the valid products. Empty lists, blank
+// or non-string entries, and non-list values are rejected.
 func resolveSecurityHubProducts(lookups []findingIntLookup) ([]string, bool, error) {
 	for _, entry := range lookups {
 		if entry.m == nil {
@@ -234,7 +239,22 @@ func resolveSecurityHubProducts(lookups []findingIntLookup) ([]string, bool, err
 		default:
 			return nil, false, fmt.Errorf("config %s must be a non-empty list of product names", entry.label)
 		}
+		for _, name := range items {
+			if !securityHubProductKnown(name) {
+				return nil, false, fmt.Errorf("config %s has unknown product %q; valid products are %s",
+					entry.label, name, strings.Join(defaultSecurityHubProducts, ", "))
+			}
+		}
 		return compactNonEmptyStrings(items...), true, nil
 	}
 	return nil, false, nil
+}
+
+func securityHubProductKnown(name string) bool {
+	for _, known := range defaultSecurityHubProducts {
+		if name == known {
+			return true
+		}
+	}
+	return false
 }

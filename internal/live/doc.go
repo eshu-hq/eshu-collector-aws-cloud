@@ -26,4 +26,12 @@
 // same policy. A service that still throttles is re-read once at the
 // end of its region's pass when the claim budget allows, and a spent budget
 // degrades the claim to a partial result instead of failing it.
+//
+// Inspector v2 emission filters (min_severity, lookback_days, fix_available,
+// exploit_available, resource_types) narrow only the raw cloud_security_finding
+// rows. They are enforced locally and never added to the ListFindings
+// FilterCriteria, because that single paginated stream also feeds the
+// per-resource cloud_resource_vulnerability_posture fold; ListFindingAggregations
+// account totals use a separate call. Filtering the request would silently
+// shrink posture rollups, so correctness wins over saving response volume.
 package live

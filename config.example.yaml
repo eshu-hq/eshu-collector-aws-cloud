@@ -72,6 +72,10 @@ config:
 #      min_severity: HIGH
 #      lookback_days: 30
 #      fix_available: true
+#      exploit_available: true
+#      resource_types:
+#        - AWS_EC2_INSTANCE
+#        - AWS_LAMBDA_FUNCTION
 #      max_finding_pages: 1000
 #      max_coverage_pages: 1000
 #  trustedadvisor:
