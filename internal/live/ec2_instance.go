@@ -16,8 +16,9 @@ import (
 const ec2MaxDisplayNameRunes = 128
 
 var (
-	ec2AccessKeyPattern = regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`)
-	ec2URLCredPattern   = regexp.MustCompile(`://[^\s/@]+:[^\s/@]+@`)
+	ec2AccessKeyPattern      = regexp.MustCompile(`(?:^|[^A-Za-z0-9])(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}(?:$|[^A-Za-z0-9])`)
+	ec2URLCredPattern        = regexp.MustCompile(`://[^\s/@]+:[^\s/@]+@`)
+	ec2SchemeLessCredPattern = regexp.MustCompile(`(?:^|\s)[^\s/@:]+:[^\s/@]+@[^\s/]+`)
 )
 
 // instanceRecord retains the identity observation reported by the legacy EC2
@@ -106,7 +107,8 @@ func ec2DisplayNameUnsafe(value string) bool {
 	return collector.ContainsCredentialText(value) ||
 		amiNamePairSensitive(value) ||
 		ec2AccessKeyPattern.MatchString(value) ||
-		ec2URLCredPattern.MatchString(value)
+		ec2URLCredPattern.MatchString(value) ||
+		ec2SchemeLessCredPattern.MatchString(value)
 }
 
 // appendAMIIdentityRecord appends one deduplicated bare-ID aws_ec2_ami record

@@ -13,6 +13,9 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
+	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/conformance"
 	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
 )
 
@@ -67,7 +70,9 @@ func TestEC2InstanceDisplayNameSanitizationDropsSecretsAndBoundsLength(t *testin
 		"app-api_key: supersecret",
 		"svc-token-holder",
 		"https://admin:pass123@db.example.invalid/app",
+		"admin:pass123@db.example.invalid/app",
 		"node-AKIAIOSFODNN7EXAMPLE",
+		"node_AKIAIOSFODNN7EXAMPLE",
 		"bearer-auth-node",
 	}
 	for _, bad := range secretNames {
@@ -118,7 +123,7 @@ func TestEC2DescribeImagesBatchesInstanceAndLaunchTemplateAMIs(t *testing.T) {
 	t.Parallel()
 
 	instances := amiInstancesXML(
-		`<item><instanceId>i-1</instanceId><imageId>ami-shared</imageId>` +
+		`<item><instanceId>i-1</instanceId><imageId>ami-0123456789abcdef0</imageId>` +
 			`<platformDetails>Linux/UNIX</platformDetails><architecture>arm64</architecture>` +
 			`<tagSet><item><key>Name</key><value>web-01</value></item></tagSet></item>`)
 	templatesXML := `<DescribeLaunchTemplatesResponse><requestId>r1</requestId><launchTemplates>` +
@@ -126,14 +131,14 @@ func TestEC2DescribeImagesBatchesInstanceAndLaunchTemplateAMIs(t *testing.T) {
 		`<item><launchTemplateId>lt-002</launchTemplateId><launchTemplateName>lt-ssm</launchTemplateName><defaultVersionNumber>1</defaultVersionNumber><latestVersionNumber>1</latestVersionNumber></item>` +
 		`</launchTemplates></DescribeLaunchTemplatesResponse>`
 	versionsXML := `<DescribeLaunchTemplateVersionsResponse><requestId>r2</requestId><launchTemplateVersionSet>` +
-		`<item><launchTemplateId>lt-001</launchTemplateId><versionNumber>1</versionNumber><defaultVersion>true</defaultVersion><launchTemplateData><imageId>ami-lt-only</imageId></launchTemplateData></item>` +
+		`<item><launchTemplateId>lt-001</launchTemplateId><versionNumber>1</versionNumber><defaultVersion>true</defaultVersion><launchTemplateData><imageId>ami-0123456789abcdef1</imageId></launchTemplateData></item>` +
 		`<item><launchTemplateId>lt-002</launchTemplateId><versionNumber>1</versionNumber><defaultVersion>true</defaultVersion><launchTemplateData><imageId>resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64</imageId></launchTemplateData></item>` +
 		`</launchTemplateVersionSet></DescribeLaunchTemplateVersionsResponse>`
 
 	images := map[string]string{
-		"ami-shared": amiImageItem("ami-shared",
+		"ami-0123456789abcdef0": amiImageItem("ami-0123456789abcdef0",
 			`<name>al2023-ami-arm64</name><platformDetails>Linux/UNIX</platformDetails><architecture>arm64</architecture><creationDate>2025-01-10T00:00:00.000Z</creationDate><deprecationTime>2027-01-10T00:00:00.000Z</deprecationTime>`),
-		"ami-lt-only": amiImageItem("ami-lt-only",
+		"ami-0123456789abcdef1": amiImageItem("ami-0123456789abcdef1",
 			`<name>ubuntu-24.04-lts-amd64</name><platformDetails>Linux/UNIX</platformDetails><architecture>x86_64</architecture><creationDate>2025-03-01T12:00:00.000Z</creationDate>`),
 	}
 
@@ -190,27 +195,150 @@ func TestEC2DescribeImagesBatchesInstanceAndLaunchTemplateAMIs(t *testing.T) {
 		}
 	}
 
-	ltAMI := findAMIRecord(records, "ami-lt-only")
+	ltAMI := findAMIRecord(records, "ami-0123456789abcdef1")
 	if ltAMI == nil {
-		t.Fatal("launch-template AMI record ami-lt-only missing")
+		t.Fatal("launch-template AMI record ami-0123456789abcdef1 missing")
 	}
 	if ltAMI.Resource.Attributes["name"] != "ubuntu-24.04-lts-amd64" ||
 		ltAMI.Resource.Attributes["platform_details"] != "Linux/UNIX" ||
 		ltAMI.Resource.Attributes["architecture"] != "x86_64" ||
 		ltAMI.Resource.Attributes["creation_date"] != "2025-03-01T12:00:00.000Z" {
-		t.Fatalf("ami-lt-only attributes = %#v", ltAMI.Resource.Attributes)
+		t.Fatalf("ami-0123456789abcdef1 attributes = %#v", ltAMI.Resource.Attributes)
 	}
 
 	var foundLT bool
 	for _, row := range records {
 		if row.Resource != nil && row.Resource.ResourceType == awsv1.ResourceTypeEC2LaunchTemplate && row.Resource.ResourceID == "lt-001" {
 			foundLT = true
-			if row.Resource.Attributes["ami_id"] != "ami-lt-only" {
-				t.Fatalf("lt-001 ami_id = %#v, want ami-lt-only", row.Resource.Attributes["ami_id"])
+			if row.Resource.Attributes["ami_id"] != "ami-0123456789abcdef1" {
+				t.Fatalf("lt-001 ami_id = %#v, want ami-0123456789abcdef1", row.Resource.Attributes["ami_id"])
 			}
 		}
 	}
 	if !foundLT {
 		t.Fatal("lt-001 record missing")
 	}
+
+	_, res := collectSingleServiceOutcome(t, "ec2", "us-east-1", amiTestConfig(server), listEC2)
+	if _, err := sdk.NewValidator(collector.Contract()).ValidateResult(res); err != nil {
+		t.Fatalf("ValidateResult(enriched EC2) = %v", err)
+	}
+	report := conformance.Run(wave1ConformanceRequest(t, []sdk.Result{res}))
+	if !report.OK() {
+		t.Fatalf("conformance(enriched EC2) findings = %#v, want passed", report.Findings)
+	}
+}
+
+func TestEC2MalformedLaunchTemplateAndDescribeImagesAMIIDNeverAbortsScan(t *testing.T) {
+	t.Parallel()
+
+	t.Run("launch template malformed AMI ID skipped before DescribeImages", func(t *testing.T) {
+		t.Parallel()
+		templatesXML := `<DescribeLaunchTemplatesResponse><requestId>r1</requestId><launchTemplates>` +
+			`<item><launchTemplateId>lt-good</launchTemplateId><launchTemplateName>lt-good</launchTemplateName><defaultVersionNumber>1</defaultVersionNumber><latestVersionNumber>1</latestVersionNumber></item>` +
+			`<item><launchTemplateId>lt-bad</launchTemplateId><launchTemplateName>lt-bad</launchTemplateName><defaultVersionNumber>1</defaultVersionNumber><latestVersionNumber>1</latestVersionNumber></item>` +
+			`<item><launchTemplateId>lt-short</launchTemplateId><launchTemplateName>lt-short</launchTemplateName><defaultVersionNumber>1</defaultVersionNumber><latestVersionNumber>1</latestVersionNumber></item>` +
+			`</launchTemplates></DescribeLaunchTemplatesResponse>`
+		versionsXML := `<DescribeLaunchTemplateVersionsResponse><requestId>r2</requestId><launchTemplateVersionSet>` +
+			`<item><launchTemplateId>lt-good</launchTemplateId><versionNumber>1</versionNumber><defaultVersion>true</defaultVersion><launchTemplateData><imageId>ami-1234abcd</imageId></launchTemplateData></item>` +
+			`<item><launchTemplateId>lt-bad</launchTemplateId><versionNumber>1</versionNumber><defaultVersion>true</defaultVersion><launchTemplateData><imageId>ami-placeholder</imageId></launchTemplateData></item>` +
+			`<item><launchTemplateId>lt-short</launchTemplateId><versionNumber>1</versionNumber><defaultVersion>true</defaultVersion><launchTemplateData><imageId>ami-1234</imageId></launchTemplateData></item>` +
+			`</launchTemplateVersionSet></DescribeLaunchTemplateVersionsResponse>`
+
+		var requestedIDs []string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if err := r.ParseForm(); err != nil {
+				t.Error(err)
+				return
+			}
+			action := r.Form.Get("Action")
+			w.Header().Set("Content-Type", "text/xml")
+			switch action {
+			case "DescribeLaunchTemplates":
+				writeTestXML(t, w, templatesXML)
+			case "DescribeLaunchTemplateVersions":
+				writeTestXML(t, w, versionsXML)
+			case "DescribeImages":
+				for key, values := range r.Form {
+					if strings.HasPrefix(key, "ImageId.") {
+						requestedIDs = append(requestedIDs, values...)
+					}
+				}
+				for _, id := range requestedIDs {
+					if id != "ami-1234abcd" {
+						serveEC2QueryError(t, w, http.StatusBadRequest, "InvalidAMIID.Malformed")
+						return
+					}
+				}
+				writeTestXML(t, w, `<DescribeImagesResponse xmlns="http://ec2.amazonaws.com/doc/2016-11-15/"><requestId>x</requestId><imagesSet>`+
+					amiImageItem("ami-1234abcd", `<architecture>x86_64</architecture>`)+
+					`</imagesSet></DescribeImagesResponse>`)
+			default:
+				writeTestXML(t, w, `<`+action+`Response><requestId>x</requestId></`+action+`Response>`)
+			}
+		}))
+		t.Cleanup(server.Close)
+
+		records, err := listEC2(context.Background(), amiTestConfig(server), VerifiedIdentity{AccountID: "123456789012", Partition: "aws"})
+		if err != nil {
+			t.Fatalf("listEC2() error = %v", err)
+		}
+		if len(requestedIDs) != 1 || requestedIDs[0] != "ami-1234abcd" {
+			t.Fatalf("DescribeImages ImageIds = %v, want [ami-1234abcd]", requestedIDs)
+		}
+		if findAMIRecord(records, "ami-placeholder") != nil || findAMIRecord(records, "ami-1234") != nil {
+			t.Fatal("malformed launch-template AMI ID emitted bare AMI record")
+		}
+		good := findAMIRecord(records, "ami-1234abcd")
+		if good == nil || good.Resource.Attributes["architecture"] != "x86_64" {
+			t.Fatalf("valid 8-hex AMI ami-1234abcd not enriched: %+v", good)
+		}
+	})
+
+	t.Run("InvalidAMIID.Malformed isolates cleanly into ami-image-unresolved", func(t *testing.T) {
+		t.Parallel()
+		instances := amiInstancesXML(
+			`<item><instanceId>i-good</instanceId><imageId>ami-0123456789abcdef0</imageId></item>` +
+				`<item><instanceId>i-bad</instanceId><imageId>ami-bad-placeholder</imageId></item>`)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if err := r.ParseForm(); err != nil {
+				t.Error(err)
+				return
+			}
+			action := r.Form.Get("Action")
+			w.Header().Set("Content-Type", "text/xml")
+			switch action {
+			case "DescribeInstances":
+				writeTestXML(t, w, instances)
+			case "DescribeImages":
+				var batch []string
+				for key, values := range r.Form {
+					if strings.HasPrefix(key, "ImageId.") {
+						batch = append(batch, values...)
+					}
+				}
+				for _, id := range batch {
+					if id == "ami-bad-placeholder" {
+						serveEC2QueryError(t, w, http.StatusBadRequest, "InvalidAMIID.Malformed")
+						return
+					}
+				}
+				writeTestXML(t, w, `<DescribeImagesResponse xmlns="http://ec2.amazonaws.com/doc/2016-11-15/"><requestId>x</requestId><imagesSet>`+
+					amiImageItem("ami-0123456789abcdef0", `<architecture>arm64</architecture>`)+
+					`</imagesSet></DescribeImagesResponse>`)
+			default:
+				writeTestXML(t, w, `<`+action+`Response><requestId>x</requestId></`+action+`Response>`)
+			}
+		}))
+		t.Cleanup(server.Close)
+
+		records, err := listEC2(context.Background(), amiTestConfig(server), VerifiedIdentity{AccountID: "123456789012", Partition: "aws"})
+		if !findDenialEffect(err, "ami-image-unresolved") {
+			t.Fatalf("listEC2() err = %v, want optional denial with ami-image-unresolved", err)
+		}
+		good := findAMIRecord(records, "ami-0123456789abcdef0")
+		if good == nil || good.Resource.Attributes["architecture"] != "arm64" {
+			t.Fatalf("surviving valid AMI lost or unstamped: %+v", good)
+		}
+	})
 }

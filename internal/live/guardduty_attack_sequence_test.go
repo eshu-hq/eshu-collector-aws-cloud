@@ -6,6 +6,7 @@ package live
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -147,6 +148,10 @@ func TestGuardDutyAttackSequenceMultiResourceMapping(t *testing.T) {
 	if aws.ToString(obs.AffectedResources[1].Platform) != "LINUX_AMD64" {
 		t.Fatalf("i-0222 Platform = %q, want LINUX_AMD64", aws.ToString(obs.AffectedResources[1].Platform))
 	}
+	rawObs := mustMarshalJSON(t, obs)
+	if strings.Contains(string(rawObs), "SECRET_PROSE_MUST_NOT_LEAK") {
+		t.Fatalf("sequence description prose leaked into marshaled observation: %s", string(rawObs))
+	}
 }
 
 func TestGuardDutyArchivedCountPropagationAndAccessDeniedDegradation(t *testing.T) {
@@ -162,9 +167,11 @@ func TestGuardDutyArchivedCountPropagationAndAccessDeniedDegradation(t *testing.
 		case r.Method == http.MethodGet && r.URL.Path == "/detector/det-arch/publishingDestination":
 			serveJSON(t, `{"destinations":[]}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/detector/det-arch/findings":
-			serveJSON(t, `{"findingIds":["gd-seq-1","gd-port-1"]}`)(w, r)
+			serveJSON(t, `{"findingIds":["gd-exfil-1","gd-exfil-2","gd-seq-1","gd-port-1"]}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/detector/det-arch/findings/get":
 			serveJSON(t, `{"findings":[`+
+				`{"id":"gd-exfil-1","arn":"arn:aws:guardduty:us-east-1:123456789012:detector/det-arch/finding/gd-exfil-1","accountId":"123456789012","region":"us-east-1","type":"UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS","title":"Credential exfiltration 1","severity":8.0,"createdAt":"2026-12-09T10:00:00Z","updatedAt":"2026-12-09T10:30:00Z","service":{"archived":false,"count":1}},`+
+				`{"id":"gd-exfil-2","arn":"arn:aws:guardduty:us-east-1:123456789012:detector/det-arch/finding/gd-exfil-2","accountId":"123456789012","region":"us-east-1","type":"UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS","title":"Credential exfiltration 2","severity":8.0,"createdAt":"2026-12-09T10:00:00Z","updatedAt":"2026-12-09T10:30:00Z","service":{"archived":false,"count":1}},`+
 				`{"id":"gd-seq-1","arn":"arn:aws:guardduty:us-east-1:123456789012:detector/det-arch/finding/gd-seq-1","accountId":"123456789012","region":"us-east-1","type":"AttackSequence:EC2/CompromisedInstanceGroup","title":"Compromised instance group","severity":9.0,"createdAt":"2026-12-09T10:00:00Z","updatedAt":"2026-12-09T10:30:00Z","service":{"archived":false,"count":2,"detection":{"sequence":{"uid":"s-1","description":"x","signals":[],"resources":[{"uid":"i-1","resourceType":"EC2_INSTANCE"},{"uid":"arn:aws:iam::123456789012:instance-profile/app","name":"app","resourceType":"IAM_INSTANCE_PROFILE"}]}}}},`+
 				`{"id":"gd-port-1","arn":"arn:aws:guardduty:us-east-1:123456789012:detector/det-arch/finding/gd-port-1","accountId":"123456789012","region":"us-east-1","type":"Recon:EC2/Portscan","title":"Port scan","severity":4.0,"createdAt":"2026-12-09T10:00:00Z","updatedAt":"2026-12-09T10:30:00Z","service":{"archived":false,"count":1}}`+
 				`]}`)(w, r)
@@ -176,8 +183,9 @@ func TestGuardDutyArchivedCountPropagationAndAccessDeniedDegradation(t *testing.
 				t.Errorf("GetFindingsStatistics groupBy = %#v, want FINDING_TYPE", body["groupBy"])
 			}
 			serveJSON(t, `{"findingStatistics":{"groupedByFindingType":[`+
-				`{"findingType":"AttackSequence:EC2/CompromisedInstanceGroup","totalFindings":7},`+
-				`{"findingType":"Trojan:EC2/DNSDataExfiltration","totalFindings":5}`+
+				`{"findingType":"UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS","totalFindings":7},`+
+				`{"findingType":"Stealth:IAMUser/PasswordPolicyChange","totalFindings":5},`+
+				`{"findingType":"AttackSequence:EC2/CompromisedInstanceGroup","totalFindings":3}`+
 				`]}}`)(w, r)
 		default:
 			t.Errorf("unexpected guardduty request %s %s", r.Method, r.URL.Path)
@@ -220,8 +228,26 @@ func TestGuardDutyArchivedCountPropagationAndAccessDeniedDegradation(t *testing.
 		t.Fatalf("detector facts = %d, want 1", len(detFacts))
 	}
 	detAttrs := nestedAttributesFromFact(t, detFacts[0])
-	if detAttrs["archived_finding_count"] != float64(12) {
-		t.Fatalf("detector archived_finding_count = %#v, want 12", detAttrs["archived_finding_count"])
+	if detAttrs["archived_finding_count"] != float64(15) {
+		t.Fatalf("detector archived_finding_count = %#v, want 15", detAttrs["archived_finding_count"])
+	}
+	byTypeRaw, ok := detAttrs["archived_counts_by_type"].([]any)
+	if !ok || len(byTypeRaw) != 3 {
+		t.Fatalf("detector archived_counts_by_type = %#v, want sorted 3-element slice", detAttrs["archived_counts_by_type"])
+	}
+	wantByType := []struct {
+		findingType string
+		count       float64
+	}{
+		{"AttackSequence:EC2/CompromisedInstanceGroup", 3},
+		{"Stealth:IAMUser/PasswordPolicyChange", 5},
+		{"UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS", 7},
+	}
+	for i, want := range wantByType {
+		entry, ok := byTypeRaw[i].(map[string]any)
+		if !ok || entry["finding_type"] != want.findingType || entry["count"] != want.count {
+			t.Fatalf("archived_counts_by_type[%d] = %#v, want {finding_type:%q count:%v}", i, byTypeRaw[i], want.findingType, want.count)
+		}
 	}
 
 	gotArchived := map[string]*int64{}
@@ -237,11 +263,13 @@ func TestGuardDutyArchivedCountPropagationAndAccessDeniedDegradation(t *testing.
 		}
 		gotArchived[decoded.FindingID] = decoded.ArchivedCount
 	}
-	if gotArchived["gd-seq-1"] == nil || *gotArchived["gd-seq-1"] != 7 {
-		t.Fatalf("gd-seq-1 ArchivedCount = %v, want 7", gotArchived["gd-seq-1"])
+	if len(gotArchived) != 4 {
+		t.Fatalf("active security findings = %d, want 4", len(gotArchived))
 	}
-	if gotArchived["gd-port-1"] != nil {
-		t.Fatalf("gd-port-1 ArchivedCount = %v, want nil when no archived count reported", *gotArchived["gd-port-1"])
+	for id, archived := range gotArchived {
+		if archived != nil {
+			t.Fatalf("finding %s ArchivedCount = %d, want nil (detector-wide totals must not stamp onto individual active findings)", id, *archived)
+		}
 	}
 
 	// Verify AccessDenied on GetFindingsStatistics degrades cleanly while keeping findings & detector.

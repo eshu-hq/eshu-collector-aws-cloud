@@ -60,7 +60,7 @@ func listEC2LaunchTemplatesWithAMIs(ctx context.Context, client *awsec2.Client, 
 		selected := selectLaunchTemplateVersion(tmpl, versionsByTemplate[tmplID])
 		records = append(records, launchTemplateRecord(tmpl, selected, region, identity))
 		if selected != nil && selected.LaunchTemplateData != nil {
-			if imageID := strings.TrimSpace(aws.ToString(selected.LaunchTemplateData.ImageId)); strings.HasPrefix(imageID, "ami-") {
+			if imageID := strings.TrimSpace(aws.ToString(selected.LaunchTemplateData.ImageId)); isValidEC2AMIID(imageID) {
 				records, err = appendAMIIdentityRecord(records, imageID, region, seenAMIIDs)
 				if err != nil {
 					return nil, nil, err

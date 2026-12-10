@@ -145,9 +145,9 @@ func listECSWithIdentity(ctx context.Context, cfg aws.Config, identity VerifiedI
 				}
 			}
 			var ec2ByContainerInstance map[string]string
-			if hasRegisteredContainerInstances || len(referencedContainerInstanceARNs) > 0 {
+			if len(clusterTasks) > 0 && (hasRegisteredContainerInstances || len(referencedContainerInstanceARNs) > 0) {
 				var ciDenials []optionalDenial
-				ec2ByContainerInstance, ciDenials, err = resolveECSClusterContainerInstances(ctx, client, arn, region, referencedContainerInstanceARNs)
+				ec2ByContainerInstance, ciDenials, err = resolveECSClusterContainerInstances(ctx, client, arn, referencedContainerInstanceARNs)
 				if err != nil {
 					return nil, err
 				}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -20,13 +21,15 @@ import (
 )
 
 // maxAMIImagesPerScan bounds one regional EC2 scan's DescribeImages lookup to
-// a bounded batch. A scan that references more distinct AMI ids keeps
+// a single bounded call. A scan that references more distinct AMI ids keeps
 // the first ids in sorted order and warns with the dropped count.
-// describeImagesBatchSize bounds each DescribeImages call's ImageIds slice.
-const (
-	maxAMIImagesPerScan     = 100
-	describeImagesBatchSize = 200
-)
+const maxAMIImagesPerScan = 100
+
+var ec2AMIIDPattern = regexp.MustCompile(`^ami-(?:[0-9a-f]{8}|[0-9a-f]{17})$`)
+
+func isValidEC2AMIID(value string) bool {
+	return ec2AMIIDPattern.MatchString(value)
+}
 
 // amiImageDetail is the scanner-owned projection of the EC2 Image fields the
 // #9301 contract admits, plus the conditionally admitted Name under
@@ -115,10 +118,11 @@ func amiDetailFromImage(image ec2types.Image) amiImageDetail {
 // matching AMI records. Identity records and the instance relationship survive
 // every degradation path: a denial degrades to one warning, a truncated set
 // warns with the dropped count, and images the call cannot see warn as
-// unresolved without inferring an OS version or a reason. An unknown or
-// invisible id fails the whole batched call with InvalidAMIID.NotFound or
-// InvalidAMIID.Unavailable; that error isolates the bad ids per id instead of
-// failing the scan. A non-denial transport failure stays fatal.
+// unresolved without inferring an OS version or a reason. An unknown,
+// invisible, or malformed id fails the whole batched call with
+// InvalidAMIID.NotFound, InvalidAMIID.Unavailable, or InvalidAMIID.Malformed;
+// that error isolates the bad ids per id instead of failing the scan. A
+// non-denial transport failure stays fatal.
 func appendAMIDetails(ctx context.Context, client *awsec2.Client, region string, records []collector.Record, amiIDs map[string]struct{}) (*optionalReadDenied, error) {
 	ids := make([]string, 0, len(amiIDs))
 	for id := range amiIDs {
@@ -146,13 +150,25 @@ func appendAMIDetails(ctx context.Context, client *awsec2.Client, region string,
 	// Deprecated AMIs stay included: hosts routinely run on them, and without
 	// this flag a deprecated image would read back as unresolved.
 	var images []ec2types.Image
-	for _, batch := range chunks(ids, describeImagesBatchSize) {
-		output, err := client.DescribeImages(ctx, &awsec2.DescribeImagesInput{
-			ImageIds:          batch,
-			IncludeDeprecated: aws.Bool(true),
-		})
-		if err != nil {
-			if isAMIDescribeDenial(err) {
+	output, err := client.DescribeImages(ctx, &awsec2.DescribeImagesInput{
+		ImageIds:          ids,
+		IncludeDeprecated: aws.Bool(true),
+	})
+	if err != nil {
+		if isAMIDescribeDenial(err) {
+			denials = append(denials, optionalDenial{
+				operation: "DescribeImages",
+				resource:  "region:" + region,
+				effect:    "ami-details-unavailable",
+			})
+			return &optionalReadDenied{denials: denials}, nil
+		}
+		if isAMIImageNotFound(err) {
+			singleImages, singleDenied, singleErr := describeAMIImagesSingles(ctx, client, ids)
+			if singleErr != nil {
+				return nil, singleErr
+			}
+			if singleDenied {
 				denials = append(denials, optionalDenial{
 					operation: "DescribeImages",
 					resource:  "region:" + region,
@@ -160,27 +176,12 @@ func appendAMIDetails(ctx context.Context, client *awsec2.Client, region string,
 				})
 				return &optionalReadDenied{denials: denials}, nil
 			}
-			if isAMIImageNotFound(err) {
-				singleImages, singleDenied, singleErr := describeAMIImagesSingles(ctx, client, batch)
-				if singleErr != nil {
-					return nil, singleErr
-				}
-				if singleDenied {
-					denials = append(denials, optionalDenial{
-						operation: "DescribeImages",
-						resource:  "region:" + region,
-						effect:    "ami-details-unavailable",
-					})
-					return &optionalReadDenied{denials: denials}, nil
-				}
-				images = append(images, singleImages...)
-				continue
-			}
+			images = singleImages
+		} else {
 			return nil, fmt.Errorf("ec2 describe images: %w", err)
 		}
-		if output != nil {
-			images = append(images, output.Images...)
-		}
+	} else if output != nil {
+		images = output.Images
 	}
 	byID := indexAMIRecords(records, len(ids))
 	resolved, nameDropped := stampAMIDetails(byID, images)
@@ -263,8 +264,9 @@ func appendAMINameDroppedDenial(denials []optionalDenial, region string, dropped
 	})
 }
 
-// describeAMIImagesSingles isolates unknown or invisible AMI ids after a
-// batched call failed with InvalidAMIID.NotFound or InvalidAMIID.Unavailable.
+// describeAMIImagesSingles isolates unknown, invisible, or malformed AMI ids
+// after the batched call failed with InvalidAMIID.NotFound,
+// InvalidAMIID.Unavailable, or InvalidAMIID.Malformed.
 // Each id resolves alone: survivors are returned and unresolvable ids are
 // omitted for the caller's unresolved tally. A denial signals the caller to
 // degrade to ami-details-unavailable; any other single failure stays fatal.
@@ -291,17 +293,17 @@ func describeAMIImagesSingles(ctx context.Context, client *awsec2.Client, ids []
 	return images, false, nil
 }
 
-// isAMIImageNotFound recognizes the EC2 unknown-or-invisible-image errors for
-// the reviewed optional enrichment. Unlike a denial, these name unresolvable
-// ids rather than an unavailable call, so the caller isolates the bad ids and
-// stamps the survivors instead of failing the scan.
+// isAMIImageNotFound recognizes the EC2 unknown, invisible, or malformed-image
+// errors for the reviewed optional enrichment. Unlike a denial, these name
+// unresolvable ids rather than an unavailable call, so the caller isolates the
+// bad ids and stamps the survivors instead of failing the scan.
 func isAMIImageNotFound(err error) bool {
 	var apiErr smithy.APIError
 	if !errors.As(err, &apiErr) {
 		return false
 	}
 	switch apiErr.ErrorCode() {
-	case "InvalidAMIID.NotFound", "InvalidAMIID.Unavailable":
+	case "InvalidAMIID.NotFound", "InvalidAMIID.Unavailable", "InvalidAMIID.Malformed":
 		return true
 	default:
 		return false

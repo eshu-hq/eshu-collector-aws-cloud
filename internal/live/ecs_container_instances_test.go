@@ -17,6 +17,7 @@ import (
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 	"github.com/eshu-hq/eshu-collector-aws-cloud/catalog"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/conformance"
 	"github.com/eshu-hq/eshu-sdk/collector/marker"
 	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
 )
@@ -167,6 +168,22 @@ func TestListECSEmitsTaskRunsOnEC2InstanceAndSkipsFargate(t *testing.T) {
 			t.Fatalf("fargate task unexpectedly emitted placement edge: %+v", edge)
 		}
 	}
+
+	// Exercise full CollectReport -> AppendOutcomeFacts -> ValidateResult -> conformance.Run on happy path.
+	_, res := collectSingleServiceOutcome(t, "ecs", "us-east-1", cfg, func(ctx context.Context, c aws.Config, id VerifiedIdentity) ([]collector.Record, error) {
+		return listECSWithIdentity(ctx, c, id, key)
+	})
+	if _, err := sdk.NewValidator(collector.Contract()).ValidateResult(res); err != nil {
+		t.Fatalf("ValidateResult(ECS placement) = %v", err)
+	}
+	report := conformance.Run(wave1ConformanceRequest(t, []sdk.Result{res}))
+	if !report.OK() {
+		t.Fatalf("conformance(ECS placement) findings = %#v, want passed", report.Findings)
+	}
+	placementFacts := findRelationshipFactsByType(res.Facts, catalog.RelationshipECSTaskRunsOnEC2Instance)
+	if len(placementFacts) != 1 {
+		t.Fatalf("placement relationship facts = %d, want 1", len(placementFacts))
+	}
 }
 
 func TestListECSContainerInstancesBatchingChunksOf100AndAccessDeniedDegrades(t *testing.T) {
@@ -305,7 +322,9 @@ func TestListECSContainerInstancesBatchingChunksOf100AndAccessDeniedDegrades(t *
 	if !errors.As(deniedErr, &optDenied) || len(optDenied.denials) != 1 {
 		t.Fatalf("expected single optionalReadDenied on ListContainerInstances AccessDenied, got %v", deniedErr)
 	}
-	if optDenied.denials[0].operation != "ListContainerInstances" || optDenied.denials[0].warningKind != awsv1.WarningKindPermissionDenied {
+	if optDenied.denials[0].operation != "ListContainerInstances" ||
+		optDenied.denials[0].resource != clusterARN ||
+		optDenied.denials[0].warningKind != awsv1.WarningKindPermissionDenied {
 		t.Fatalf("unexpected denial: %+v", optDenied.denials[0])
 	}
 	var keptTask bool
@@ -358,7 +377,66 @@ func TestListECSContainerInstancesBatchingChunksOf100AndAccessDeniedDegrades(t *
 		t.Fatal("expected ECS task fact despite DescribeContainerInstances denial")
 	}
 	warnings := findWarningFacts(res.Facts)
-	if len(warnings) != 1 || nestedAttributesFromFact(t, warnings[0])["operation"] != "DescribeContainerInstances" {
+	if len(warnings) != 1 ||
+		nestedAttributesFromFact(t, warnings[0])["operation"] != "DescribeContainerInstances" ||
+		nestedAttributesFromFact(t, warnings[0])["resource"] != clusterARN {
 		t.Fatalf("unexpected DescribeContainerInstances denial warnings: %+v", warnings)
+	}
+}
+
+func TestListECSSkipsContainerInstanceLookupWhenClusterHasNoTasks(t *testing.T) {
+	t.Parallel()
+
+	const clusterARN = "arn:aws:ecs:us-east-1:123456789012:cluster/idle"
+	var ciCalls int
+	transport := ecsRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		target := request.Header.Get("X-Amz-Target")
+		operation := target[strings.LastIndex(target, ".")+1:]
+		var payload any
+		switch operation {
+		case "ListClusters":
+			payload = map[string]any{"clusterArns": []string{clusterARN}}
+		case "DescribeClusters":
+			payload = map[string]any{"clusters": []map[string]any{{
+				"clusterArn":                        clusterARN,
+				"clusterName":                       "idle",
+				"registeredContainerInstancesCount": 3,
+			}}}
+		case "ListServices":
+			payload = map[string]any{"serviceArns": []string{}}
+		case "ListTasks":
+			payload = map[string]any{"taskArns": []string{}}
+		case "ListContainerInstances", "DescribeContainerInstances":
+			ciCalls++
+			payload = map[string]any{}
+		default:
+			return nil, fmt.Errorf("unexpected ECS operation %q", target)
+		}
+		body, err := json.Marshal(payload)
+		if err != nil {
+			return nil, err
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/x-amz-json-1.1"}},
+			Body:       io.NopCloser(strings.NewReader(string(body))),
+			Request:    request,
+		}, nil
+	})
+
+	cfg := aws.Config{Region: "us-east-1", Credentials: aws.AnonymousCredentials{}, HTTPClient: &http.Client{Transport: transport}, RetryMaxAttempts: 1}
+	key, err := marker.NewKey([]byte("ecs-idle-cluster-test-key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, err := listECSWithIdentity(context.Background(), cfg, VerifiedIdentity{AccountID: "123456789012", Partition: "aws"}, key)
+	if err != nil {
+		t.Fatalf("listECSWithIdentity(idle) error = %v", err)
+	}
+	if ciCalls != 0 {
+		t.Fatalf("container-instance API calls on idle cluster = %d, want 0", ciCalls)
+	}
+	if len(records) != 1 {
+		t.Fatalf("idle cluster records = %d, want 1", len(records))
 	}
 }

@@ -22,7 +22,7 @@ const ecsContainerInstancesBatchSize = 100
 func resolveECSClusterContainerInstances(
 	ctx context.Context,
 	client *awsecs.Client,
-	clusterARN, region string,
+	clusterARN string,
 	referencedARNs []string,
 ) (map[string]string, []optionalDenial, error) {
 	var denials []optionalDenial
@@ -41,7 +41,7 @@ func resolveECSClusterContainerInstances(
 	seenTokens := make(map[string]struct{})
 	for pages := 0; ; pages++ {
 		if pages >= maxLivePaginationPages {
-			denials = append(denials, newPaginationTruncatedDenial("ListContainerInstances", "region:"+region, maxLivePaginationPages))
+			denials = append(denials, newPaginationTruncatedDenial("ListContainerInstances", clusterARN, maxLivePaginationPages))
 			break
 		}
 		out, err := client.ListContainerInstances(ctx, &awsecs.ListContainerInstancesInput{
@@ -51,7 +51,7 @@ func resolveECSClusterContainerInstances(
 		})
 		if err != nil {
 			if code, denied := apiAccessDeniedCode(err); denied {
-				denials = append(denials, newPermissionDenial("ListContainerInstances", "region:"+region, "ecs-container-instances-unavailable", code))
+				denials = append(denials, newPermissionDenial("ListContainerInstances", clusterARN, "ecs-container-instances-unavailable", code))
 				return nil, denials, nil
 			}
 			return nil, nil, fmt.Errorf("ecs list container instances: %w", err)
@@ -64,7 +64,7 @@ func resolveECSClusterContainerInstances(
 			break
 		}
 		if _, dup := seenTokens[token]; dup {
-			denials = append(denials, newPaginationTokenCycleDenial("ListContainerInstances", "region:"+region))
+			denials = append(denials, newPaginationTokenCycleDenial("ListContainerInstances", clusterARN))
 			break
 		}
 		seenTokens[token] = struct{}{}
@@ -88,7 +88,7 @@ func resolveECSClusterContainerInstances(
 		})
 		if err != nil {
 			if code, denied := apiAccessDeniedCode(err); denied {
-				denials = append(denials, newPermissionDenial("DescribeContainerInstances", "region:"+region, "ecs-container-instances-unavailable", code))
+				denials = append(denials, newPermissionDenial("DescribeContainerInstances", clusterARN, "ecs-container-instances-unavailable", code))
 				return ec2ByCI, denials, nil
 			}
 			return nil, nil, fmt.Errorf("ecs describe container instances: %w", err)

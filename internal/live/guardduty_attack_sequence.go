@@ -352,13 +352,15 @@ func dedupeAndSortAffectedResources(in []securityfindingv1.AffectedResource) []s
 }
 
 // guardDutyArchivedFindingCounts queries GetFindingsStatistics grouped by
-// FINDING_TYPE for archived findings (service.archived == "true"). AccessDenied
-// degrades cleanly to an optional permission-denied warning.
+// FINDING_TYPE for archived findings (service.archived == "true") and returns
+// a deterministic sorted slice of {"finding_type", "count"} objects so raw
+// GuardDuty finding types never appear as JSON map keys. AccessDenied degrades
+// cleanly to an optional permission-denied warning.
 func guardDutyArchivedFindingCounts(
 	ctx context.Context,
 	client *awsguardduty.Client,
 	detectorID string,
-) (map[string]int64, int64, bool, []optionalDenial, error) {
+) ([]map[string]any, int64, bool, []optionalDenial, error) {
 	out, err := client.GetFindingsStatistics(ctx, &awsguardduty.GetFindingsStatisticsInput{
 		DetectorId: aws.String(detectorID),
 		FindingCriteria: &guarddutytypes.FindingCriteria{
@@ -401,5 +403,20 @@ func guardDutyArchivedFindingCounts(
 			}
 		}
 	}
-	return byType, total, true, nil, nil
+	if len(byType) == 0 {
+		return nil, total, true, nil, nil
+	}
+	findingTypes := make([]string, 0, len(byType))
+	for ft := range byType {
+		findingTypes = append(findingTypes, ft)
+	}
+	sort.Strings(findingTypes)
+	entries := make([]map[string]any, 0, len(findingTypes))
+	for _, ft := range findingTypes {
+		entries = append(entries, map[string]any{
+			"finding_type": ft,
+			"count":        byType[ft],
+		})
+	}
+	return entries, total, true, nil, nil
 }
