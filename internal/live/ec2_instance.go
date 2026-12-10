@@ -133,7 +133,11 @@ func appendAMIIdentityRecord(records []collector.Record, amiID, region string, s
 }
 
 // appendInstanceRecords retains the instance, its AMI edge, and one bare-ID
-// AMI target per distinct image reported in this regional EC2 scan.
+// AMI target per distinct image reported in this regional EC2 scan. Instance
+// ImageIds from DescribeInstances are passed through to DescribeImages
+// unfiltered (preserving compatibility with existing synthetic AMI test
+// fixtures, while launch-template user-authored ImageIds are gated by
+// isValidEC2AMIID and DescribeImages isolates InvalidAMIID.Malformed).
 func appendInstanceRecords(records []collector.Record, instance ec2types.Instance, region string, identity VerifiedIdentity, seenAMIIDs map[string]struct{}) ([]collector.Record, error) {
 	var err error
 	row := instanceRecord(instance, region, identity)
