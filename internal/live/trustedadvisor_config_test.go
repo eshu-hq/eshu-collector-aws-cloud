@@ -60,6 +60,23 @@ func TestParseTrustedAdvisorConfigDefaultsAndOverrides(t *testing.T) {
 		t.Fatalf("expected ResourcesDisabled=true, got %+v", parsedZero.TrustedAdvisor)
 	}
 
+	// []string pillars and uppercase control_plane_region normalize cleanly.
+	stringSliceCfg := hostConfig()
+	stringSliceCfg["trustedadvisor"] = map[string]any{
+		"control_plane_region": " US-EAST-1 ",
+		"pillars":              []string{"Security", "fault_tolerance", "security"},
+	}
+	parsedStrSlice, err := ParseConfig(stringSliceCfg)
+	if err != nil {
+		t.Fatalf("ParseConfig([]string pillars + uppercase region) error = %v", err)
+	}
+	if parsedStrSlice.TrustedAdvisor.ControlPlaneRegion != "us-east-1" {
+		t.Fatalf("ControlPlaneRegion = %q, want us-east-1", parsedStrSlice.TrustedAdvisor.ControlPlaneRegion)
+	}
+	if len(parsedStrSlice.TrustedAdvisor.Pillars) != 2 || parsedStrSlice.TrustedAdvisor.Pillars[0] != "security" || parsedStrSlice.TrustedAdvisor.Pillars[1] != "fault_tolerance" {
+		t.Fatalf("Pillars = %v, want [security fault_tolerance]", parsedStrSlice.TrustedAdvisor.Pillars)
+	}
+
 	rejects := map[string]any{
 		"non-object":             "invalid",
 		"negative max_checks":    map[string]any{"max_checks": -1.0},
@@ -67,6 +84,7 @@ func TestParseTrustedAdvisorConfigDefaultsAndOverrides(t *testing.T) {
 		"negative max_resources": map[string]any{"max_resources": -5.0},
 		"bad include_ok":         map[string]any{"include_ok_resources": "yes"},
 		"bad pillar":             map[string]any{"pillars": []any{"unknown_pillar"}},
+		"empty string pillars":   map[string]any{"pillars": []string{}},
 		"non-list pillars":       map[string]any{"pillars": "security"},
 		"bad control region":     map[string]any{"control_plane_region": "not_a_region"},
 	}

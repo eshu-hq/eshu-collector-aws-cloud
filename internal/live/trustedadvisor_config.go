@@ -167,17 +167,31 @@ func resolveTrustedAdvisorPillars(taMap map[string]any) ([]string, error) {
 	if !ok || raw == nil {
 		return nil, nil
 	}
-	list, ok := raw.([]any)
-	if !ok || len(list) == 0 {
+	var rawEntries []string
+	switch list := raw.(type) {
+	case []string:
+		if len(list) == 0 {
+			return nil, fmt.Errorf("config trustedadvisor.pillars must be a non-empty list of strings")
+		}
+		rawEntries = list
+	case []any:
+		if len(list) == 0 {
+			return nil, fmt.Errorf("config trustedadvisor.pillars must be a non-empty list of strings")
+		}
+		rawEntries = make([]string, 0, len(list))
+		for _, entry := range list {
+			s, ok := entry.(string)
+			if !ok {
+				return nil, fmt.Errorf("config trustedadvisor.pillars entries must be strings")
+			}
+			rawEntries = append(rawEntries, s)
+		}
+	default:
 		return nil, fmt.Errorf("config trustedadvisor.pillars must be a non-empty list of strings")
 	}
-	seen := make(map[string]struct{}, len(list))
-	out := make([]string, 0, len(list))
-	for _, entry := range list {
-		s, ok := entry.(string)
-		if !ok {
-			return nil, fmt.Errorf("config trustedadvisor.pillars entries must be strings")
-		}
+	seen := make(map[string]struct{}, len(rawEntries))
+	out := make([]string, 0, len(rawEntries))
+	for _, s := range rawEntries {
 		norm := strings.ToLower(strings.TrimSpace(s))
 		if _, valid := validTrustedAdvisorPillars[norm]; !valid {
 			return nil, fmt.Errorf("config trustedadvisor.pillars entry %q is not a supported pillar", s)
@@ -201,10 +215,14 @@ func resolveTrustedAdvisorControlPlaneRegion(taMap map[string]any) (string, erro
 			continue
 		}
 		s, ok := raw.(string)
-		if !ok || !regionPattern.MatchString(strings.TrimSpace(s)) {
+		if !ok {
 			return "", fmt.Errorf("config trustedadvisor.%s must be a valid AWS region", key)
 		}
-		return strings.TrimSpace(s), nil
+		norm := strings.ToLower(strings.TrimSpace(s))
+		if !regionPattern.MatchString(norm) {
+			return "", fmt.Errorf("config trustedadvisor.%s must be a valid AWS region", key)
+		}
+		return norm, nil
 	}
 	return "", nil
 }

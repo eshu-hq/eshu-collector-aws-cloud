@@ -250,6 +250,72 @@ func TestTrustedAdvisorResourceMetadataAllowlistDropsPIIAndFreeFormKeys(t *testi
 	}
 }
 
+func TestSanitizeTrustedAdvisorMetadataSecretBypassesSafeStructuralAndDeterminism(t *testing.T) {
+	t.Parallel()
+
+	// 1) Non-alphanumeric boundary access keys and PEM private key headers must be rejected.
+	unsafe := SanitizeTrustedAdvisorMetadata(map[string]string{
+		"zone_name":         "prod_AKIAIOSFODNN7EXAMPLE",
+		"record_type":       "AKIAIOSFODNN7EXAMPLE_1",
+		"engine":            "_AKIAIOSFODNN7EXAMPLE",
+		"engine_version":    "-----BEGIN RSA PRIVATE KEY-----",
+		"lifecycle_policy":  "-----BEGIN OPENSSH PRIVATE KEY-----\nMIIEowIBAAK",
+		"encryption_status": "contains private key material",
+		"port":              "443",
+	})
+	for _, k := range []string{"zone_name", "record_type", "engine", "engine_version", "lifecycle_policy", "encryption_status"} {
+		if val, leaked := unsafe[k]; leaked {
+			t.Errorf("unsafe secret-shaped value leaked on key %q: %q", k, val)
+		}
+	}
+	if unsafe["port"] != "443" {
+		t.Fatalf("safe metadata key port dropped: %+v", unsafe)
+	}
+
+	// 2) Safe structural Secrets Manager identifiers are preserved while non-exact
+	// or non-structural keys carrying "secret" remain rejected.
+	structural := SanitizeTrustedAdvisorMetadata(map[string]string{
+		"aws_service":   "secretsmanager",
+		"resource_type": "aws_secretsmanager_secret",
+		"zone_name":     "secretsmanager",
+		"engine":        "aws_secretsmanager_secret",
+	})
+	if structural["aws_service"] != "secretsmanager" {
+		t.Errorf("aws_service = %q, want secretsmanager", structural["aws_service"])
+	}
+	if structural["resource_type"] != "aws_secretsmanager_secret" {
+		t.Errorf("resource_type = %q, want aws_secretsmanager_secret", structural["resource_type"])
+	}
+	if _, leaked := structural["zone_name"]; leaked {
+		t.Errorf("non-structural key zone_name should still reject secret marker: %+v", structural)
+	}
+	if _, leaked := structural["engine"]; leaked {
+		t.Errorf("non-structural key engine should still reject secret marker: %+v", structural)
+	}
+	badStructural := SanitizeTrustedAdvisorMetadata(map[string]string{
+		"aws_service":   "secretsmanager_AKIAIOSFODNN7EXAMPLE",
+		"resource_type": "my_secret_token",
+	})
+	if len(badStructural) != 0 {
+		t.Errorf("non-exact secret values on structural keys leaked: %+v", badStructural)
+	}
+
+	// 3) Colliding raw key spellings normalize deterministically across repeated calls.
+	colliding := map[string]string{
+		"Region":      "us-west-2",
+		"region":      "us-east-1",
+		"AWS-Service": "ec2",
+		"aws_service": "s3",
+	}
+	baseline := SanitizeTrustedAdvisorMetadata(colliding)
+	for i := 0; i < 50; i++ {
+		got := SanitizeTrustedAdvisorMetadata(colliding)
+		if got["region"] != baseline["region"] || got["aws_service"] != baseline["aws_service"] {
+			t.Fatalf("non-deterministic colliding metadata keys on iter %d: got=%+v baseline=%+v", i, got, baseline)
+		}
+	}
+}
+
 func TestTrustedAdvisorStableKeysDeterministicAndClaimIndependent(t *testing.T) {
 	t.Parallel()
 

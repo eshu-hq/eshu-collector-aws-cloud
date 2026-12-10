@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	securityhubtypes "github.com/aws/aws-sdk-go-v2/service/securityhub/types"
 	tatypes "github.com/aws/aws-sdk-go-v2/service/trustedadvisor/types"
+	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 	"github.com/eshu-hq/eshu-collector-aws-cloud/catalog"
 	securityfindingv1 "github.com/eshu-hq/eshu-sdk/factschema/securityfinding/v1"
 )
@@ -234,7 +236,10 @@ func TestTrustedAdvisorSecurityHubDedupKeyParityAndMetadataSanitization(t *testi
 			"owner_name":          "Alice Example",
 		},
 	}
-	mappedWithARN := mapTrustedAdvisorResource(resWithFindingARN, checkObs, "us-east-1", id)
+	mappedWithARN, ok := mapTrustedAdvisorResource(resWithFindingARN, checkObs, "us-east-1", id)
+	if !ok {
+		t.Fatal("mapTrustedAdvisorResource(resWithFindingARN) returned ok=false")
+	}
 	if mappedWithARN.DedupKey != shFindingARN {
 		t.Fatalf("resource DedupKey with finding ARN = %q, want %q", mappedWithARN.DedupKey, shFindingARN)
 	}
@@ -255,12 +260,159 @@ func TestTrustedAdvisorSecurityHubDedupKeyParityAndMetadataSanitization(t *testi
 	resNoFindingARN.Id = aws.String("ta-res-2")
 	resNoFindingARN.ExclusionStatus = tatypes.ExclusionStatusExcluded
 	resNoFindingARN.Metadata = map[string]string{"encryption_status": "DISABLED", "email": "drop@example.com"}
-	mappedCanonical := mapTrustedAdvisorResource(resNoFindingARN, checkObs, "us-east-1", id)
+	mappedCanonical, ok := mapTrustedAdvisorResource(resNoFindingARN, checkObs, "us-east-1", id)
+	if !ok {
+		t.Fatal("mapTrustedAdvisorResource(resNoFindingARN) returned ok=false")
+	}
 	wantCanonical := "aws:securityhub:123456789012:us-east-1:control:S3.8:arn:aws:s3:::public-bucket-1"
 	if mappedCanonical.DedupKey != wantCanonical {
 		t.Fatalf("canonical security_hub resource DedupKey = %q, want %q", mappedCanonical.DedupKey, wantCanonical)
 	}
 	if mappedCanonical.ExclusionStatus != "EXCLUDED" || mappedCanonical.IsExcluded == nil || !*mappedCanonical.IsExcluded {
 		t.Fatalf("excluded fields = (%q, %v), want (EXCLUDED, true)", mappedCanonical.ExclusionStatus, mappedCanonical.IsExcluded)
+	}
+}
+
+func TestTrustedAdvisorMapperControlCharsAndSecurityHubCrossMapperParity(t *testing.T) {
+	t.Parallel()
+
+	id := VerifiedIdentity{AccountID: "123456789012", Partition: "aws"}
+	updatedAt := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+	// 1) Control-char-only rec.Name must fall back to checkID instead of producing empty Name.
+	ctrlNameRec := tatypes.RecommendationSummary{
+		Id:       aws.String("rec-ctrl-name"),
+		Arn:      aws.String("arn:aws:trustedadvisor::123456789012:recommendation/rec-ctrl-name"),
+		CheckArn: aws.String("arn:aws:trustedadvisor:::check/check-ctrl-1"),
+		Name:     aws.String("\x00\x01\t"),
+		Source:   tatypes.RecommendationSourceTaCheck,
+		Status:   tatypes.RecommendationStatusWarning,
+	}
+	ctrlCheckObs := mapTrustedAdvisorCheck(ctrlNameRec, "us-east-1", id)
+	if ctrlCheckObs.Name != "check-ctrl-1" {
+		t.Fatalf("control-char-only rec.Name mapped to %q, want fallback checkID %q", ctrlCheckObs.Name, "check-ctrl-1")
+	}
+	ctrlCheckObs.Boundary.ScopeID = "scope-1"
+	ctrlCheckObs.Boundary.GenerationID = "gen-1"
+	ctrlCheckObs.Boundary.CollectorInstanceID = "inst-1"
+	ctrlCheckObs.Boundary.ClaimToken = "fence-1"
+	ctrlCheckObs.Boundary.ObservedAt = updatedAt
+	ctrlCheckObs.SourceURI = "aws://123456789012"
+	if _, err := collector.NewTrustedAdvisorCheckFact(ctrlCheckObs); err != nil {
+		t.Fatalf("NewTrustedAdvisorCheckFact(control-char rec.Name fallback) error = %v", err)
+	}
+
+	// 2) Real cross-mapper parity: invoke BOTH mapSecurityHubFinding AND mapTrustedAdvisorResource
+	// with both named "finding_arn" and positional "0"/"1" TA metadata.
+	const shFindingARN = "arn:aws:securityhub:us-east-1:123456789012:security-control/S3.8/finding/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	shFinding := securityhubtypes.AwsSecurityFinding{
+		Id:           aws.String(shFindingARN),
+		ProductArn:   aws.String("arn:aws:securityhub:us-east-1::product/aws/securityhub"),
+		AwsAccountId: aws.String("123456789012"),
+		Region:       aws.String("us-east-1"),
+		GeneratorId:  aws.String("security-control/S3.8"),
+		Types:        []string{"Software and Configuration Checks/Industry and Regulatory Standards"},
+		Title:        aws.String("[S3.8] S3 Block Public Access setting should be enabled at the bucket level"),
+		RecordState:  securityhubtypes.RecordStateActive,
+		Severity:     &securityhubtypes.Severity{Label: securityhubtypes.SeverityLabelHigh, Normalized: aws.Int32(70)},
+		Resources: []securityhubtypes.Resource{{
+			Type: aws.String("AwsS3Bucket"),
+			Id:   aws.String("arn:aws:s3:::public-bucket-parity"),
+		}},
+	}
+	shObs, shOK := mapSecurityHubFinding(shFinding, "securityhub", "us-east-1", id)
+	if !shOK {
+		t.Fatal("mapSecurityHubFinding() returned ok=false")
+	}
+
+	shCheckObs := mapTrustedAdvisorCheck(tatypes.RecommendationSummary{
+		Id:          aws.String("rec-sh-parity"),
+		Arn:         aws.String("arn:aws:trustedadvisor::123456789012:recommendation/rec-sh-parity"),
+		CheckArn:    aws.String("arn:aws:trustedadvisor:::check/security-hub-S3.8"),
+		Name:        aws.String("[S3.8] S3 Block Public Access"),
+		Source:      tatypes.RecommendationSourceSecurityHub,
+		Status:      tatypes.RecommendationStatusError,
+		AwsServices: []string{"s3"},
+	}, "us-east-1", id)
+
+	namedRes := tatypes.RecommendationResourceSummary{
+		Id:                aws.String("ta-parity-named"),
+		RecommendationArn: aws.String(shCheckObs.RecommendationARN),
+		AwsResourceId:     aws.String("arn:aws:s3:::public-bucket-parity"),
+		RegionCode:        aws.String("us-east-1"),
+		Status:            tatypes.ResourceStatusError,
+		Metadata:          map[string]string{"finding_arn": shFindingARN},
+	}
+	mappedNamed, ok := mapTrustedAdvisorResource(namedRes, shCheckObs, "us-east-1", id)
+	if !ok {
+		t.Fatal("mapTrustedAdvisorResource(namedRes) returned ok=false")
+	}
+	if mappedNamed.DedupKey != shObs.DedupKey {
+		t.Fatalf("named finding_arn DedupKey parity mismatch: TA=%q SH=%q", mappedNamed.DedupKey, shObs.DedupKey)
+	}
+
+	posRes := namedRes
+	posRes.Id = aws.String("ta-parity-pos")
+	posRes.Metadata = map[string]string{
+		"0": "us-east-1",
+		"1": shFindingARN,
+		"2": "arn:aws:s3:::public-bucket-parity",
+	}
+	mappedPos, ok := mapTrustedAdvisorResource(posRes, shCheckObs, "us-east-1", id)
+	if !ok {
+		t.Fatal("mapTrustedAdvisorResource(posRes) returned ok=false")
+	}
+	if mappedPos.DedupKey != shObs.DedupKey {
+		t.Fatalf("positional metadata DedupKey parity mismatch: TA=%q SH=%q", mappedPos.DedupKey, shObs.DedupKey)
+	}
+	if len(mappedPos.Metadata) != 0 {
+		t.Fatalf("positional metadata leaked into sanitized Metadata: %+v", mappedPos.Metadata)
+	}
+
+	// 3) Control-char-poisoned finding ARN in metadata must be rejected and fall back cleanly.
+	poisonedRes := namedRes
+	poisonedRes.Id = aws.String("ta-poisoned-arn")
+	poisonedRes.Metadata = map[string]string{
+		"finding_arn": shFindingARN + "\ninjected",
+		"0":           shFindingARN + "\x7f",
+	}
+	mappedPoisoned, ok := mapTrustedAdvisorResource(poisonedRes, shCheckObs, "us-east-1", id)
+	if !ok {
+		t.Fatal("mapTrustedAdvisorResource(poisonedRes) returned ok=false")
+	}
+	wantFallback := "aws:securityhub:123456789012:us-east-1:control:S3.8:arn:aws:s3:::public-bucket-parity"
+	if mappedPoisoned.DedupKey != wantFallback {
+		t.Fatalf("control-char poisoned finding ARN DedupKey = %q, want fallback %q", mappedPoisoned.DedupKey, wantFallback)
+	}
+	mappedPoisoned.Boundary.ScopeID = "scope-1"
+	mappedPoisoned.Boundary.GenerationID = "gen-1"
+	mappedPoisoned.Boundary.CollectorInstanceID = "inst-1"
+	mappedPoisoned.Boundary.ClaimToken = "fence-1"
+	mappedPoisoned.Boundary.ObservedAt = updatedAt
+	mappedPoisoned.SourceURI = "aws://123456789012"
+	if _, err := collector.NewTrustedAdvisorResourceFact(mappedPoisoned); err != nil {
+		t.Fatalf("NewTrustedAdvisorResourceFact(poisoned finding ARN fallback) error = %v", err)
+	}
+
+	// 4) Blank or control-char-only resource identifiers skip cleanly (ok == false).
+	for _, blankCase := range []tatypes.RecommendationResourceSummary{
+		{Id: aws.String(""), Arn: aws.String(""), AwsResourceId: aws.String("")},
+		{Id: aws.String("\x00\x01\x7f"), Arn: aws.String(" \t\n "), AwsResourceId: aws.String("\x1f")},
+	} {
+		if _, gotOK := mapTrustedAdvisorResource(blankCase, shCheckObs, "us-east-1", id); gotOK {
+			t.Fatalf("mapTrustedAdvisorResource(%+v) returned ok=true, want false", blankCase)
+		}
+	}
+
+	// 5) Sorted key iteration makes extractSecurityHubFindingARN deterministic across runs.
+	multiMeta := map[string]string{
+		"finding_id":  "arn:aws:securityhub:us-east-1:123456789012:security-control/S3.8/finding/22222222-2222-2222-2222-222222222222",
+		"finding_arn": "arn:aws:securityhub:us-east-1:123456789012:security-control/S3.8/finding/11111111-1111-1111-1111-111111111111",
+	}
+	wantFirst := "arn:aws:securityhub:us-east-1:123456789012:security-control/S3.8/finding/11111111-1111-1111-1111-111111111111"
+	for i := 0; i < 50; i++ {
+		if got := extractSecurityHubFindingARN(multiMeta); got != wantFirst {
+			t.Fatalf("iter %d extractSecurityHubFindingARN = %q, want deterministic %q", i, got, wantFirst)
+		}
 	}
 }

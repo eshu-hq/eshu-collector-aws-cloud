@@ -5,7 +5,9 @@ package collector
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -17,7 +19,7 @@ import (
 const maxTrustedAdvisorMetadataValueRunes = 256
 
 var (
-	taAWSAccessKeyPattern = regexp.MustCompile(`\b(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b`)
+	taAWSAccessKeyPattern = regexp.MustCompile(`(?:^|[^A-Za-z0-9])(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}(?:$|[^A-Za-z0-9])`)
 	taEmailValuePattern   = regexp.MustCompile(`[^\s@]+@[^\s@]+\.[^\s@]+`)
 )
 
@@ -122,13 +124,13 @@ func SanitizeTrustedAdvisorMetadata(raw map[string]string) map[string]string {
 		return nil
 	}
 	sanitized := make(map[string]string)
-	for rawKey, rawVal := range raw {
+	for _, rawKey := range slices.Sorted(maps.Keys(raw)) {
 		key := canonicalTrustedAdvisorMetadataKey(rawKey)
 		if _, allowed := trustedAdvisorAllowedMetadataKeys[key]; !allowed {
 			continue
 		}
-		val := sanitizeMetadataScalar(rawVal)
-		if val == "" || isUnsafeTrustedAdvisorMetadataValue(val) {
+		val := sanitizeMetadataScalar(raw[rawKey])
+		if val == "" || isUnsafeTrustedAdvisorMetadataValue(key, val) {
 			continue
 		}
 		sanitized[key] = val
@@ -182,8 +184,26 @@ func sanitizeMetadataScalar(raw string) string {
 	return cleaned
 }
 
-func isUnsafeTrustedAdvisorMetadataValue(val string) bool {
+func isSafeTrustedAdvisorStructuralValue(key, val string) bool {
+	lower := strings.ToLower(val)
+	switch key {
+	case "aws_service":
+		return lower == "secretsmanager"
+	case "resource_type":
+		return lower == "aws_secretsmanager_secret"
+	default:
+		return false
+	}
+}
+
+func isUnsafeTrustedAdvisorMetadataValue(key, val string) bool {
+	if isSafeTrustedAdvisorStructuralValue(key, val) {
+		return false
+	}
+	lower := strings.ToLower(val)
 	return ContainsCredentialText(val) ||
+		strings.Contains(lower, "private key") ||
+		strings.Contains(lower, "-----begin ") ||
 		taAWSAccessKeyPattern.MatchString(val) ||
 		taEmailValuePattern.MatchString(val)
 }

@@ -5,8 +5,10 @@ package live
 
 import (
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -28,7 +30,10 @@ func mapTrustedAdvisorCheck(rec tatypes.RecommendationSummary, controlRegion str
 	checkARN := strings.TrimSpace(aws.ToString(rec.CheckArn))
 
 	checkID := firstNonBlankString(trustedAdvisorCheckIDFromARN(checkARN), recID, recARN)
-	name := sanitizeBoundedText(firstNonBlankString(aws.ToString(rec.Name), checkID), trustedAdvisorMaxNameRunes)
+	name := firstNonBlankString(
+		sanitizeBoundedText(aws.ToString(rec.Name), trustedAdvisorMaxNameRunes),
+		sanitizeBoundedText(checkID, trustedAdvisorMaxNameRunes),
+	)
 	source := normalizeTrustedAdvisorSource(rec.Source)
 
 	var errCount, warnCount, okCount, suppressedCount int64
@@ -75,11 +80,18 @@ func mapTrustedAdvisorResource(
 	check collector.TrustedAdvisorCheckObservation,
 	controlRegion string,
 	identity VerifiedIdentity,
-) collector.TrustedAdvisorResourceObservation {
+) (collector.TrustedAdvisorResourceObservation, bool) {
 	accountID := firstNonBlankString(check.Boundary.AccountID, identity.AccountID)
-	resID := firstNonBlankString(aws.ToString(res.Id), aws.ToString(res.Arn), aws.ToString(res.AwsResourceId))
-	resRegion := strings.TrimSpace(aws.ToString(res.RegionCode))
-	rawTarget := strings.TrimSpace(aws.ToString(res.AwsResourceId))
+	resID := firstNonBlankString(
+		stripControlChars(aws.ToString(res.Id)),
+		stripControlChars(aws.ToString(res.Arn)),
+		stripControlChars(aws.ToString(res.AwsResourceId)),
+	)
+	if resID == "" {
+		return collector.TrustedAdvisorResourceObservation{}, false
+	}
+	resRegion := stripControlChars(aws.ToString(res.RegionCode))
+	rawTarget := stripControlChars(aws.ToString(res.AwsResourceId))
 
 	norm := normalizeTrustedAdvisorTargetResource(rawTarget, check.AWSService, resRegion, identity)
 	effectiveRegion := firstNonBlankString(norm.region, resRegion)
@@ -116,7 +128,7 @@ func mapTrustedAdvisorResource(
 		DedupKey:           dedupKey,
 		Status:             normalizeTrustedAdvisorResourceStatus(res.Status),
 		Region:             effectiveRegion,
-		RecommendationARN:  firstNonBlankString(aws.ToString(res.RecommendationArn), check.RecommendationARN),
+		RecommendationARN:  firstNonBlankString(stripControlChars(aws.ToString(res.RecommendationArn)), check.RecommendationARN),
 		Source:             check.Source,
 		AWSService:         check.AWSService,
 		ResourceType:       norm.resourceType,
@@ -128,7 +140,7 @@ func mapTrustedAdvisorResource(
 		Metadata:           sanitizedMeta,
 		LastUpdatedAt:      formatInspector2Timestamp(res.LastUpdatedAt),
 		SourceRecordID:     resID,
-	}
+	}, true
 }
 
 func normalizeTrustedAdvisorSource(raw tatypes.RecommendationSource) string {
@@ -284,17 +296,75 @@ func trustedAdvisorResourceDedupKey(
 }
 
 func extractSecurityHubFindingARN(rawMetadata map[string]string) string {
-	for k, v := range rawMetadata {
+	if len(rawMetadata) == 0 {
+		return ""
+	}
+	keys := slices.Sorted(maps.Keys(rawMetadata))
+	for _, k := range keys {
 		normKey := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(k), " ", "_"), "-", "_"))
 		switch normKey {
 		case "finding_arn", "findingarn", "security_hub_finding_arn", "finding_id":
-			val := strings.TrimSpace(v)
-			if parsed, ok := parseOptionalARN(val); ok && parsed.Service == "securityhub" {
+			rawVal := rawMetadata[k]
+			if hasASCIIControlChar(rawVal) {
+				continue
+			}
+			val := strings.TrimSpace(rawVal)
+			if isSecurityHubFindingARN(val) {
 				return val
 			}
 		}
 	}
+	for _, k := range keys {
+		rawVal := rawMetadata[k]
+		if hasASCIIControlChar(rawVal) {
+			continue
+		}
+		val := strings.TrimSpace(rawVal)
+		if isSecurityHubFindingARN(val) {
+			return val
+		}
+	}
 	return ""
+}
+
+func isSecurityHubFindingARN(val string) bool {
+	if val == "" || hasASCIIControlChar(val) || strings.ContainsAny(val, " \t") {
+		return false
+	}
+	parsed, ok := parseOptionalARN(val)
+	if !ok || parsed.Partition == "" || parsed.Service != "securityhub" || parsed.Region == "" || parsed.AccountID == "" {
+		return false
+	}
+	if after, found := strings.CutPrefix(parsed.Resource, "finding/"); found {
+		return after != ""
+	}
+	prefix, findingID, found := strings.Cut(parsed.Resource, "/finding/")
+	return found && prefix != "" && findingID != ""
+}
+
+func hasASCIIControlChar(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func stripControlChars(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(trimmed))
+	for _, r := range trimmed {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
 }
 
 func trustedAdvisorConsoleURL(partition, region, recID string) string {

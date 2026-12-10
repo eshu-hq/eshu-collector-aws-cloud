@@ -226,6 +226,7 @@ func listTrustedAdvisorRecommendationResources(
 	resScope := "recommendation:" + firstNonBlankString(check.CheckID, recommendationIdentifier)
 	var outList []collector.TrustedAdvisorResourceObservation
 	var denials []optionalDenial
+	seenIDs := make(map[string]struct{})
 	seenTokens := make(map[string]struct{})
 	var nextToken *string
 
@@ -235,8 +236,10 @@ func listTrustedAdvisorRecommendationResources(
 			break
 		}
 		pageSize := int32(trustedAdvisorResourcesPageSize)
-		if remaining := limit - len(outList); remaining < trustedAdvisorResourcesPageSize {
-			pageSize = int32(remaining + 1)
+		if taCfg.IncludeOKResources {
+			if remaining := limit - len(outList); remaining > 0 && remaining < trustedAdvisorResourcesPageSize {
+				pageSize = int32(remaining + 1)
+			}
 		}
 		out, err := client.ListRecommendationResources(ctx, &awsta.ListRecommendationResourcesInput{
 			RecommendationIdentifier: aws.String(recommendationIdentifier),
@@ -249,6 +252,7 @@ func listTrustedAdvisorRecommendationResources(
 				return outList, denials, true, nil
 			}
 			if isTrustedAdvisorResourceNotFound(err) {
+				denials = append(denials, trustedAdvisorResourceNotFoundDenial(resScope))
 				return outList, denials, false, nil
 			}
 			return nil, nil, false, fmt.Errorf("trustedadvisor list recommendation resources (%s): %w", check.CheckID, err)
@@ -258,14 +262,34 @@ func listTrustedAdvisorRecommendationResources(
 			if !taCfg.IncludeOKResources && normalizeTrustedAdvisorResourceStatus(item.Status) == securityfindingv1.TrustedAdvisorStatusOK {
 				continue
 			}
+			if firstNonBlankString(aws.ToString(item.Id), aws.ToString(item.Arn), aws.ToString(item.AwsResourceId)) == "" {
+				continue
+			}
+			mapped, ok := mapTrustedAdvisorResource(item, check, controlRegion, identity)
+			if !ok {
+				continue
+			}
+			if _, dup := seenIDs[mapped.ResourceID]; dup {
+				continue
+			}
 			if len(outList) >= limit {
 				denials = append(denials, trustedAdvisorResourceCapDenial(resScope, limit))
 				return outList, denials, false, nil
 			}
-			outList = append(outList, mapTrustedAdvisorResource(item, check, controlRegion, identity))
+			seenIDs[mapped.ResourceID] = struct{}{}
+			outList = append(outList, mapped)
 		}
 
 		token := strings.TrimSpace(aws.ToString(out.NextToken))
+		if len(outList) >= limit {
+			if token == "" {
+				break
+			}
+			if taCfg.IncludeOKResources || check.ErrorCount+check.WarningCount > int64(limit) {
+				denials = append(denials, trustedAdvisorResourceCapDenial(resScope, limit))
+				return outList, denials, false, nil
+			}
+		}
 		if token == "" {
 			break
 		}
@@ -367,6 +391,18 @@ func trustedAdvisorCheckCapDenial(resource string, limit int) optionalDenial {
 		attributes:  map[string]any{"check_limit": limit},
 		warningKind: awsv1.WarningKindLoaderFailed,
 		errorClass:  awsv1.ErrorClassLoaderError,
+	}
+}
+
+func trustedAdvisorResourceNotFoundDenial(resource string) optionalDenial {
+	return optionalDenial{
+		operation:   "ListRecommendationResources",
+		resource:    resource,
+		effect:      "trustedadvisor-recommendation-not-found",
+		message:     fmt.Sprintf("ListRecommendationResources returned ResourceNotFoundException for %s; remaining resources omitted", resource),
+		attributes:  map[string]any{"error_code": "ResourceNotFoundException"},
+		warningKind: awsv1.WarningKindServiceSkipped,
+		errorClass:  awsv1.ErrorClassNotFound,
 	}
 }
 
