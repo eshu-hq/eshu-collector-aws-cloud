@@ -319,3 +319,53 @@ func TestParseConfigRejectsMalformedInspector2ResourceTypesAndExploitAvailable(t
 		}
 	}
 }
+
+// TestParseConfigRejectsExplicitNullInspector2ResourceTypesAndExploitAvailable
+// proves an explicit null for either new key, in every alias form, fails
+// closed instead of being read as unset: unset means "no filter", so a null
+// that silently widened emission would hide a broken override.
+func TestParseConfigRejectsExplicitNullInspector2ResourceTypesAndExploitAvailable(t *testing.T) {
+	t.Parallel()
+
+	type form struct {
+		name   string
+		mutate func(c map[string]any, key string, flatKey string)
+	}
+	forms := []form{
+		{"findings", func(c map[string]any, key, _ string) {
+			c["inspector2"] = map[string]any{"findings": map[string]any{key: nil}}
+		}},
+		{"inspector2", func(c map[string]any, key, _ string) {
+			c["inspector2"] = map[string]any{key: nil}
+		}},
+		{"source", func(c map[string]any, _, flatKey string) {
+			c["source"] = map[string]any{flatKey: nil}
+		}},
+		{"flat", func(c map[string]any, _, flatKey string) {
+			c[flatKey] = nil
+		}},
+	}
+	keys := []struct{ snake, camel, flat string }{
+		{"resource_types", "resourceTypes", "inspector2_resource_types"},
+		{"exploit_available", "exploitAvailable", "inspector2_exploit_available"},
+	}
+	for _, k := range keys {
+		for _, f := range forms {
+			for _, spelling := range []string{k.snake, k.camel} {
+				if (f.name == "source" || f.name == "flat") && spelling == k.camel {
+					continue
+				}
+				k, f, spelling := k, f, spelling
+				t.Run(f.name+"/"+spelling, func(t *testing.T) {
+					t.Parallel()
+					cfg := hostConfig()
+					f.mutate(cfg, spelling, k.flat)
+					_, err := ParseConfig(cfg)
+					if err == nil || !strings.Contains(err.Error(), spelling) && !strings.Contains(err.Error(), k.flat) || !strings.Contains(err.Error(), "null") {
+						t.Fatalf("ParseConfig(null %s) error = %v, want an inspector2 error naming the key and null", spelling, err)
+					}
+				})
+			}
+		}
+	}
+}

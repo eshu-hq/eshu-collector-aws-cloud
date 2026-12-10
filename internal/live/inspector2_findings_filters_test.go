@@ -129,9 +129,21 @@ type inspector2FilterRun struct {
 	posture      any
 	accountAttrs map[string]any
 	requestBody  string
+	effects      []string
 }
 
 func runInspector2WithFixture(t *testing.T, findingsCfg Inspector2FindingsConfig) inspector2FilterRun {
+	t.Helper()
+	return runInspector2WithFindingsHandler(t, findingsCfg, func(w http.ResponseWriter, r *http.Request, _ map[string]any) {
+		serveJSON(t, inspector2PostureFixtureFindingsJSON())(w, r)
+	})
+}
+
+// runInspector2WithFindingsHandler runs listInspector2WithConfig against the
+// shared status, aggregation, and coverage stubs with findings served by
+// findingsHandler, so tests can drive multi-page ListFindings streams. The
+// request body is decoded once by the stub and passed to the handler.
+func runInspector2WithFindingsHandler(t *testing.T, findingsCfg Inspector2FindingsConfig, findingsHandler func(http.ResponseWriter, *http.Request, map[string]any)) inspector2FilterRun {
 	t.Helper()
 
 	var (
@@ -147,11 +159,12 @@ func runInspector2WithFixture(t *testing.T, findingsCfg Inspector2FindingsConfig
 		case "/coverage/list":
 			serveJSON(t, inspector2PostureFixtureCoverageJSON())(w, r)
 		case "/findings/list":
+			body := map[string]any{}
+			mustDecodeJSON(t, r, &body)
 			mu.Lock()
-			listBody = map[string]any{}
-			mustDecodeJSON(t, r, &listBody)
+			listBody = body
 			mu.Unlock()
-			serveJSON(t, inspector2PostureFixtureFindingsJSON())(w, r)
+			findingsHandler(w, r, body)
 		default:
 			w.WriteHeader(http.StatusBadRequest)
 		}
@@ -160,6 +173,12 @@ func runInspector2WithFixture(t *testing.T, findingsCfg Inspector2FindingsConfig
 	var denied *optionalReadDenied
 	if err != nil && !errors.As(err, &denied) {
 		t.Fatalf("listInspector2WithConfig() error = %v", err)
+	}
+	var effects []string
+	if denied != nil {
+		for _, denial := range denied.denials {
+			effects = append(effects, denial.effect)
+		}
 	}
 	if len(rows) != 1 || rows[0].Resource == nil {
 		t.Fatalf("rows = %+v, want exactly one aws_inspector2_account row", rows)
@@ -173,6 +192,7 @@ func runInspector2WithFixture(t *testing.T, findingsCfg Inspector2FindingsConfig
 		posture:      rows[0].VulnerabilityPostures,
 		accountAttrs: rows[0].Resource.Attributes,
 		requestBody:  string(raw),
+		effects:      effects,
 	}
 }
 
@@ -255,10 +275,12 @@ func TestInspector2ResourceTypeAndExploitFiltersNarrowEmissionOnly(t *testing.T)
 	}
 }
 
-// TestInspector2ResourceTypesLetLiveFindingsSurviveTheCap shows the operator
-// outcome the filter exists for: with a tight cap, higher-scored image
-// findings no longer starve the EC2 and Lambda findings.
-func TestInspector2ResourceTypesLetLiveFindingsSurviveTheCap(t *testing.T) {
+// TestInspector2ResourceTypesSelectTheTypeUnderTheCap shows resource_types
+// picks the named type when the cap is tight: with cap=1 the unfiltered run
+// keeps the top-scored finding (EC2) and a Lambda filter keeps the Lambda
+// finding instead. It does not show starvation relief; the multi-page test in
+// inspector2_findings_filters_pages_test.go covers that.
+func TestInspector2ResourceTypesSelectTheTypeUnderTheCap(t *testing.T) {
 	t.Parallel()
 
 	unfiltered := runInspector2WithFixture(t, Inspector2FindingsConfig{MaxFindings: 1})

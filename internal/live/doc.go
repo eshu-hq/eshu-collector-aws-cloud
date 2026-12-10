@@ -29,9 +29,14 @@
 //
 // Inspector v2 emission filters (min_severity, lookback_days, fix_available,
 // exploit_available, resource_types) narrow only the raw cloud_security_finding
-// rows. They are enforced locally and never added to the ListFindings
-// FilterCriteria, because that single paginated stream also feeds the
-// per-resource cloud_resource_vulnerability_posture fold; ListFindingAggregations
-// account totals use a separate call. Filtering the request would silently
-// shrink posture rollups, so correctness wins over saving response volume.
+// rows. resource_types and exploit_available are applied locally and are not
+// sent in the ListFindings FilterCriteria, because that single paginated
+// stream also feeds the per-resource cloud_resource_vulnerability_posture
+// fold; ListFindingAggregations account totals use a separate call. API page
+// volume is therefore unchanged and max_finding_pages still bounds how far the
+// stream is read: a matching finding beyond that page bound is not seen and
+// the pagination-cap-truncated warning is raised. Filtering the request would
+// silently shrink posture rollups, so correctness wins over saving response
+// volume. An explicit null for either key fails closed rather than meaning
+// unset.
 package live

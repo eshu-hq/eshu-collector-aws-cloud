@@ -22,8 +22,9 @@ var inspector2AllowedResourceTypes = []string{
 
 // resolveInspector2ResourceTypes returns the first configured
 // resource_types list, trimmed and deduplicated in first-seen order. Unknown
-// names, empty or blank lists, blank or non-string entries, and non-list
-// values fail closed so a typo never widens emission to every resource type.
+// names, an explicit null, empty or blank lists, blank or non-string entries,
+// and non-list values fail closed so a typo never widens emission to every
+// resource type. Only an absent key means unset.
 func resolveInspector2ResourceTypes(lookups []findingIntLookup) ([]string, error) {
 	allowed := strings.Join(inspector2AllowedResourceTypes, ", ")
 	for _, entry := range lookups {
@@ -31,8 +32,11 @@ func resolveInspector2ResourceTypes(lookups []findingIntLookup) ([]string, error
 			continue
 		}
 		raw, ok := entry.m[entry.key]
-		if !ok || raw == nil {
+		if !ok {
 			continue
+		}
+		if raw == nil {
+			return nil, fmt.Errorf("config %s must not be null; omit the key or give a non-empty list of resource types (%s)", entry.label, allowed)
 		}
 		items, err := stringListEntries(raw)
 		if err != nil || len(items) == 0 {
@@ -52,6 +56,31 @@ func resolveInspector2ResourceTypes(lookups []findingIntLookup) ([]string, error
 			resolved = append(resolved, name)
 		}
 		return resolved, nil
+	}
+	return nil, nil
+}
+
+// resolveInspector2ExploitAvailable returns the first configured
+// exploit_available boolean. Unlike the shared optional-bool resolver, an
+// explicit null or a non-boolean fails closed: only an absent key means
+// unset, so a null cannot silently drop the filter.
+func resolveInspector2ExploitAvailable(lookups []findingIntLookup) (*bool, error) {
+	for _, entry := range lookups {
+		if entry.m == nil {
+			continue
+		}
+		raw, ok := entry.m[entry.key]
+		if !ok {
+			continue
+		}
+		if raw == nil {
+			return nil, fmt.Errorf("config %s must not be null; omit the key or give a boolean", entry.label)
+		}
+		b, ok := raw.(bool)
+		if !ok {
+			return nil, fmt.Errorf("config %s must be a boolean", entry.label)
+		}
+		return &b, nil
 	}
 	return nil, nil
 }

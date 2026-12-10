@@ -329,3 +329,27 @@ func TestParseConfigSecurityHubProductsUnsetKeepsFiveDefaults(t *testing.T) {
 		t.Fatalf("Products = %v, want %v", parsed.SecurityHubFindings.Products, want)
 	}
 }
+
+// TestSecurityHubKnownProductSetIsExplicit pins the accepted product names and
+// the defaults as two separate, exact lists, so widening the defaults can never
+// silently widen what an operator may configure, and the reverse.
+func TestSecurityHubKnownProductSetIsExplicit(t *testing.T) {
+	t.Parallel()
+
+	wantKnown := []string{"GuardDuty", "Security Hub", "Health", "Inspector", "Config"}
+	if !reflect.DeepEqual(securityHubKnownProducts, wantKnown) {
+		t.Fatalf("securityHubKnownProducts = %v, want %v", securityHubKnownProducts, wantKnown)
+	}
+	wantDefaults := []string{"GuardDuty", "Security Hub", "Health", "Inspector", "Config"}
+	if !reflect.DeepEqual(defaultSecurityHubProducts, wantDefaults) {
+		t.Fatalf("defaultSecurityHubProducts = %v, want %v", defaultSecurityHubProducts, wantDefaults)
+	}
+	for _, name := range defaultSecurityHubProducts {
+		if !securityHubProductKnown(name) {
+			t.Fatalf("default product %q is not in the known set", name)
+		}
+	}
+	if len(securityHubKnownProducts) > 0 && &securityHubKnownProducts[0] == &defaultSecurityHubProducts[0] {
+		t.Fatal("known set aliases the defaults slice; they must be independent")
+	}
+}

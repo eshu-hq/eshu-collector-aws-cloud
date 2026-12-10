@@ -176,7 +176,7 @@ func parseInspector2FindingsConfig(config map[string]any) (Inspector2FindingsCon
 	}
 	parsed.ResourceTypes = resourceTypes
 
-	exploitAvail, err := resolveFindingBool(
+	exploitAvail, err := resolveInspector2ExploitAvailable(
 		[]findingIntLookup{
 			{findingsMap, "exploit_available", "inspector2.findings.exploit_available"},
 			{findingsMap, "exploitAvailable", "inspector2.findings.exploitAvailable"},
