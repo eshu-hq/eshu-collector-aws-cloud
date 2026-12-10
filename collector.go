@@ -67,6 +67,8 @@ const (
 	AWSKindS3ExternalPrincipalGrant       = "s3_external_principal_grant"
 	CloudKindSecurityFinding              = factschema.FactKindCloudSecurityFinding
 	CloudKindResourceVulnerabilityPosture = factschema.FactKindCloudResourceVulnerabilityPosture
+	CloudKindTrustedAdvisorCheck          = factschema.FactKindCloudTrustedAdvisorCheck
+	CloudKindTrustedAdvisorResource       = factschema.FactKindCloudTrustedAdvisorResource
 )
 
 // AWSKinds lists the core-owned AWS fact kinds for the logic port. Resource,
@@ -87,6 +89,8 @@ var AWSKinds = []string{
 	AWSKindS3ExternalPrincipalGrant,
 	CloudKindSecurityFinding,
 	CloudKindResourceVulnerabilityPosture,
+	CloudKindTrustedAdvisorCheck,
+	CloudKindTrustedAdvisorResource,
 }
 
 // Contract returns the Wave 0 emission contract: typed AWS resource,
@@ -141,6 +145,16 @@ func Contract() sdk.Contract {
 			},
 			{
 				Kind:             CloudKindResourceVulnerabilityPosture,
+				SchemaVersions:   []string{"1.0.0"},
+				SourceConfidence: []sdk.SourceConfidence{sdk.SourceConfidenceReported},
+			},
+			{
+				Kind:             CloudKindTrustedAdvisorCheck,
+				SchemaVersions:   []string{"1.0.0"},
+				SourceConfidence: []sdk.SourceConfidence{sdk.SourceConfidenceReported},
+			},
+			{
+				Kind:             CloudKindTrustedAdvisorResource,
 				SchemaVersions:   []string{"1.0.0"},
 				SourceConfidence: []sdk.SourceConfidence{sdk.SourceConfidenceReported},
 			},

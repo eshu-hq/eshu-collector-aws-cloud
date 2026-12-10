@@ -64,6 +64,14 @@ type Record struct {
 	// and severity/remediation rollups (such as Inspector v2). Collect fans
 	// them out through AppendLiveVulnerabilityPostures.
 	VulnerabilityPostures []VulnerabilityPostureObservation `json:"-"`
+	// TrustedAdvisorChecks carries sanitized cloud_trusted_advisor_check
+	// summaries from the live Trusted Advisor reader. Collect fans them out
+	// through AppendLiveTrustedAdvisorChecks.
+	TrustedAdvisorChecks []TrustedAdvisorCheckObservation `json:"-"`
+	// TrustedAdvisorResources carries sanitized cloud_trusted_advisor_resource
+	// evaluations from the live Trusted Advisor reader. Collect fans them out
+	// through AppendLiveTrustedAdvisorResources.
+	TrustedAdvisorResources []TrustedAdvisorResourceObservation `json:"-"`
 	// ImageReference carries a typed image digest and tag from DescribeImages.
 	ImageReference *LiveImageReference `json:"-"`
 	// Relationship carries one typed edge from a live AWS read.

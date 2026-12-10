@@ -1,7 +1,7 @@
 # Fact kinds
 
 This page mirrors `spec.emittedFacts` in
-[manifest.yaml](../../manifest.yaml): 17 kinds, all at
+[manifest.yaml](../../manifest.yaml): 19 kinds, all at
 schema `1.0.0`. Confidence is `reported` unless noted.
 Update this page whenever you change `manifest.yaml`. They
 have to move together.
@@ -22,6 +22,8 @@ have to move together.
 | `s3_external_principal_grant` | One bucket-policy grant to an outside account |
 | `cloud_security_finding` | One sanitized security finding summary (for example GuardDuty, Security Hub, or Inspector v2 active finding) |
 | `cloud_resource_vulnerability_posture` | One per-resource vulnerability scan coverage and severity/remediation rollup (for example Inspector v2 EC2, ECR image, Lambda, and AMI posture) |
+| `cloud_trusted_advisor_check` | One AWS Trusted Advisor v2 recommendation/check summary with status and resource counts |
+| `cloud_trusted_advisor_resource` | One evaluated AWS resource under a Trusted Advisor check with normalized target identity and allowlisted metadata |
 | `collector-aws-cloud.snapshot` | Temporary placeholder: file-mode snapshot marker |
 | `collector-aws-cloud.record` | Temporary placeholder: one file-mode record (`observed`) |
 | `collector-aws-cloud.warning` | Temporary placeholder: one file-mode warning |

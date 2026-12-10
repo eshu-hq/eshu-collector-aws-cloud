@@ -33,5 +33,10 @@
 // EPSS, exploit/fix flags, and concise sanitized remediation action) and
 // per-resource cloud_resource_vulnerability_posture rollups, while raw
 // descriptions, vulnerable package paths, exploit prose, and code snippets stay
-// outside the contract.
+// outside the contract. Trusted Advisor v2 may emit sanitized
+// cloud_trusted_advisor_check and cloud_trusted_advisor_resource summaries via
+// ListRecommendations and ListRecommendationResources only; mutating
+// lifecycle/exclusion APIs stay excluded and resource metadata is filtered
+// through an explicit structural key allowlist so PII (email, phone,
+// owner_name) and free-form columns are never persisted.
 package collector

@@ -86,7 +86,9 @@ type Outcome struct {
 	SecurityFindings []collector.SecurityFindingObservation
 	// VulnerabilityPostures carries per-resource vulnerability scan coverage
 	// and severity/remediation rollups (such as Inspector v2).
-	VulnerabilityPostures []collector.VulnerabilityPostureObservation
+	VulnerabilityPostures   []collector.VulnerabilityPostureObservation
+	TrustedAdvisorChecks    []collector.TrustedAdvisorCheckObservation
+	TrustedAdvisorResources []collector.TrustedAdvisorResourceObservation
 }
 
 func (c Collector) now() time.Time {
@@ -135,23 +137,9 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 		registry = configureGuardDutyLoader(registry, config, c.now)
 		registry = configureSecurityHubLoader(registry, config, c.now)
 		registry = configureInspector2Loader(registry, config, c.now)
+		registry = configureTrustedAdvisorLoader(registry, config)
 	}
-	records := []collector.Record{}
-	warnings := []string{}
-	resources := []collector.ResourceObservation{}
-	relationships := []collector.RelationshipObservation{}
-	imageReferences := []collector.ImageReferenceObservation{}
-	s3Postures := []collector.S3BucketPostureObservation{}
-	s3Grants := []collector.S3ExternalPrincipalGrantObservation{}
-	resourcePolicyPermissions := []collector.ResourcePolicyPermissionObservation{}
-	iamPermissions := []collector.IAMPermissionObservation{}
-	sgPostures := []collector.SecurityGroupRuleObservation{}
-	ec2Postures := []collector.EC2InstancePostureObservation{}
-	rdsPostures := []collector.RDSPostureObservation{}
-	dnsRecords := []collector.DNSRecordObservation{}
-	securityFindings := []collector.SecurityFindingObservation{}
-	vulnerabilityPostures := []collector.VulnerabilityPostureObservation{}
-	warningObservations := []collector.WarningObservation{}
+	outcome := newEmptyOutcome()
 	ordinaryFailure := false
 	for i, region := range config.Regions {
 		cfg, err := c.loadConfig(ctx, region)
@@ -195,9 +183,9 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 			if err != nil {
 				var denied *optionalReadDenied
 				if errors.As(err, &denied) && len(denied.denials) > 0 {
-					warnings = append(warnings, fmt.Sprintf("%s/%s: %s", service, region, denied.Error()))
+					outcome.Warnings = append(outcome.Warnings, fmt.Sprintf("%s/%s: %s", service, region, denied.Error()))
 					for _, entry := range denied.denials {
-						warningObservations = append(warningObservations, collector.WarningObservation{
+						outcome.WarningObservations = append(outcome.WarningObservations, collector.WarningObservation{
 							Boundary:    collector.Boundary{AccountID: config.AccountID, Region: region, ServiceKind: service},
 							WarningKind: optionalDenialWarningKind(entry), ErrorClass: optionalDenialErrorClass(entry),
 							Message:        optionalDenialMessage(entry),
@@ -207,103 +195,24 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 					}
 				} else {
 					ordinaryFailure = true
-					warnings = append(warnings, fmt.Sprintf("%s/%s: %s", service, region, firstLine(err.Error())))
+					outcome.Warnings = append(outcome.Warnings, fmt.Sprintf("%s/%s: %s", service, region, firstLine(err.Error())))
 					observation := loaderFailedObservation(service, region, err)
 					observation.Boundary.AccountID = config.AccountID
-					warningObservations = append(warningObservations, observation)
+					outcome.WarningObservations = append(outcome.WarningObservations, observation)
 					continue
 				}
 			}
 			for _, item := range listed {
-				if item.S3Posture != nil {
-					posture := *item.S3Posture
-					posture.Boundary.AccountID = config.AccountID
-					s3Postures = append(s3Postures, posture)
-				}
-				for _, grant := range item.S3Grants {
-					grant.Boundary.AccountID = config.AccountID
-					s3Grants = append(s3Grants, grant)
-				}
-				for _, statement := range item.ResourcePolicyStatements {
-					statement.Boundary.AccountID = config.AccountID
-					resourcePolicyPermissions = append(resourcePolicyPermissions, statement)
-				}
-				for _, statement := range item.IAMPermissionStatements {
-					statement.Boundary.AccountID = config.AccountID
-					iamPermissions = append(iamPermissions, statement)
-				}
-				if item.SGPosture != nil {
-					posture := *item.SGPosture
-					posture.Boundary.AccountID = config.AccountID
-					sgPostures = append(sgPostures, posture)
-				}
-				if item.EC2Posture != nil {
-					posture := *item.EC2Posture
-					posture.Boundary.AccountID = config.AccountID
-					ec2Postures = append(ec2Postures, posture)
-				}
-				if item.RDSPosture != nil {
-					posture := *item.RDSPosture
-					posture.Boundary.AccountID = config.AccountID
-					rdsPostures = append(rdsPostures, posture)
-				}
-				if item.DNSRecord != nil {
-					dnsRecord := *item.DNSRecord
-					dnsRecord.Boundary.AccountID = config.AccountID
-					dnsRecords = append(dnsRecords, dnsRecord)
-				}
-				securityFindings = appendRecordSecurityFindings(securityFindings, item.SecurityFindings, config.AccountID)
-				vulnerabilityPostures = appendRecordVulnerabilityPostures(vulnerabilityPostures, item.VulnerabilityPostures, config.AccountID)
-				if !item.TypedOnly {
-					records = append(records, item)
-				}
-				if edge := item.Relationship; edge != nil {
-					relationships = append(relationships, relationshipObservation(config.AccountID, *edge))
-				}
-				for _, edge := range item.Relationships {
-					relationships = append(relationships, relationshipObservation(config.AccountID, edge))
-				}
-				if image := item.ImageReference; image != nil {
-					imageReferences = append(imageReferences, collector.ImageReferenceObservation{
-						Boundary:      collector.Boundary{AccountID: config.AccountID, Region: image.Region, ServiceKind: image.ServiceKind},
-						RepositoryARN: image.RepositoryARN, RepositoryName: image.RepositoryName, RegistryID: image.RegistryID,
-						ImageDigest: image.ImageDigest, ManifestDigest: image.ManifestDigest, Tag: image.Tag,
-						PushedAt: image.PushedAt, ImageSizeInBytes: image.ImageSizeInBytes,
-						ManifestMediaType: image.ManifestMediaType, ArtifactMediaType: image.ArtifactMediaType,
-					})
-				}
-				if item.Resource == nil {
-					continue
-				}
-				resources = append(resources, resourceObservation(config.AccountID, item.Resource))
+				outcome.appendRecordObservations(item, config.AccountID)
 			}
 		}
 	}
-	if len(records) == 0 && len(resources) == 0 && len(securityFindings) == 0 && len(vulnerabilityPostures) == 0 && len(warnings) > 0 && (ordinaryFailure || len(warningObservations) == 0) {
-		return Outcome{}, fmt.Errorf("live collection read nothing: %s", strings.Join(warnings, "; "))
+	if outcome.readNothing() && len(outcome.Warnings) > 0 && (ordinaryFailure || len(outcome.WarningObservations) == 0) {
+		return Outcome{}, fmt.Errorf("live collection read nothing: %s", strings.Join(outcome.Warnings, "; "))
 	}
-	return Outcome{
-		Report: collector.Report{
-			GeneratedAt: c.now(),
-			Source:      "aws-live:" + config.AccountID + "/" + strings.Join(config.Regions, ","),
-			Records:     records,
-		},
-		Warnings:                  warnings,
-		WarningObservations:       warningObservations,
-		Resources:                 resources,
-		Relationships:             relationships,
-		ImageReferences:           imageReferences,
-		S3Postures:                s3Postures,
-		S3Grants:                  s3Grants,
-		ResourcePolicyPermissions: resourcePolicyPermissions,
-		IAMPermissions:            iamPermissions,
-		SGPostures:                sgPostures,
-		EC2Postures:               ec2Postures,
-		RDSPostures:               rdsPostures,
-		DNSRecords:                dnsRecords,
-		SecurityFindings:          securityFindings,
-		VulnerabilityPostures:     vulnerabilityPostures,
-	}, nil
+	outcome.Report.GeneratedAt = c.now()
+	outcome.Report.Source = "aws-live:" + config.AccountID + "/" + strings.Join(config.Regions, ",")
+	return outcome, nil
 }
 
 // optionalDenial identifies one reviewed API read whose denial leaves the

@@ -117,6 +117,7 @@ func TestSecurityConstantsMatchAWSCloudValues(t *testing.T) {
 		{name: "ServiceGuardDuty", got: ServiceGuardDuty, want: "guardduty"},
 		{name: "ServiceIAM", got: ServiceIAM, want: "iam"},
 		{name: "ServiceInspector2", got: ServiceInspector2, want: "inspector2"},
+		{name: "ServiceTrustedAdvisor", got: ServiceTrustedAdvisor, want: "trustedadvisor"},
 		{name: "ServiceKMS", got: ServiceKMS, want: "kms"},
 		{name: "ServiceMacie", got: ServiceMacie, want: "macie2"},
 		{name: "ServiceSSOAdmin", got: ServiceSSOAdmin, want: "ssoadmin"},

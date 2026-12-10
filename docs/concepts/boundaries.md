@@ -16,9 +16,10 @@ Environment values from ECS and Lambda, plus some account
 contact fields, are redacted before any fact is built. GuardDuty
 threat intel set lists, IP set lists, and filter criteria, Security Hub
 raw descriptions, remediation text, notes, user-defined fields, product-field
-dumps, and network/process payloads, and Inspector v2 raw descriptions,
-vulnerable package file paths, exploit prose, and code
-snippets stay outside the contract.
+dumps, and network/process payloads, Inspector v2 raw descriptions,
+vulnerable package file paths, exploit prose, and code snippets, and
+non-allowlisted Trusted Advisor resource metadata keys (such as `email`,
+`phone`, `owner_name`, and raw positional columns) stay outside the contract.
 Source URIs that embed credentials are refused outright.
 Access is bounded by three allowlists: one account, named
 regions, named services. Credentials come from the ambient

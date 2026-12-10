@@ -1,6 +1,6 @@
 # IAM Read-Only Policy Reference
 
-The AWS Cloud collector uses read-only AWS APIs across the 28 supported services
+The AWS Cloud collector uses read-only AWS APIs across the 29 supported services
 listed in `internal/live/config.go` (`SupportedServices`), plus STS caller
 verification (`sts:GetCallerIdentity`) and optional cross-account `sts:AssumeRole`.
 It never calls write, mutation, or data-plane secret retrieval APIs.
@@ -22,8 +22,9 @@ attack-surface collectors, add these actions:
 - **GuardDuty (`guardduty`)**: `guardduty:ListDetectors`, `guardduty:GetDetector`, `guardduty:ListPublishingDestinations`, `guardduty:DescribePublishingDestination`, `guardduty:ListFindings`, `guardduty:GetFindings`, `guardduty:GetFindingsStatistics` (if findings or statistics permissions are denied, detector resources still emit alongside a `permission_denied` `aws_warning`)
 - **Security Hub (`securityhub`)**: `securityhub:DescribeHub`, `securityhub:GetEnabledStandards`, `securityhub:ListEnabledProductsForImport`, `securityhub:GetFindings` (if Security Hub is not subscribed in a region, `InvalidAccessException` degrades cleanly to a `service_skipped` `aws_warning`; if standards, products, or findings permissions are denied, `aws_securityhub_hub` still emits alongside a `permission_denied` `aws_warning`)
 - **Inspector v2 (`inspector2`)**: `inspector2:BatchGetAccountStatus`, `inspector2:ListCoverage`, `inspector2:ListFindingAggregations`, `inspector2:ListFindings` (disabled accounts emit `aws_inspector2_account` with `state: "DISABLED"` and skip `ListCoverage`/`ListFindings`; unsubscribed errors degrade cleanly to `service_skipped` `aws_warning`; `AccessDenied` on status, coverage, aggregations, or findings degrades cleanly to `permission_denied` `aws_warning` while preserving any emitted `aws_inspector2_account` and marking truncated posture facts `TRUNCATED`)
+- **Trusted Advisor (`trustedadvisor`)**: `trustedadvisor:ListRecommendations`, `trustedadvisor:ListRecommendationResources` (account-global read in the control-plane region `us-east-1`; accounts without Business/Enterprise Support returning `SubscriptionRequiredException` or `OptInRequired` degrade cleanly to `service_skipped` `aws_warning`; `AccessDeniedException` degrades cleanly to `permission_denied` `aws_warning` while preserving any emitted `cloud_trusted_advisor_check` facts)
 
-## Least-Privilege Read-Only JSON Policy (All 28 Services)
+## Least-Privilege Read-Only JSON Policy (All 29 Services)
 
 ```json
 {
@@ -187,7 +188,9 @@ attack-surface collectors, add these actions:
         "ssm:DescribeInstanceInformation",
         "ssm:DescribeParameters",
         "ssm:ListInventoryEntries",
-        "tag:GetResources"
+        "tag:GetResources",
+        "trustedadvisor:ListRecommendationResources",
+        "trustedadvisor:ListRecommendations"
       ],
       "Resource": "*"
     }
@@ -225,6 +228,7 @@ attack-surface collectors, add these actions:
 | `sns` | `sns:ListTopics`, `sns:GetTopicAttributes`, `sns:ListSubscriptionsByTopic` | Topic attributes and subscription targets. |
 | `sqs` | `sqs:ListQueues` | Queue URLs and metadata. |
 | `ssm` | `ssm:DescribeParameters`, `tag:GetResources`, `ssm:DescribeInstanceInformation`, `ssm:ListInventoryEntries` | Parameter metadata and host inventory; never calls `ssm:GetParameter*` for values. |
+| `trustedadvisor` | `trustedadvisor:ListRecommendations`, `trustedadvisor:ListRecommendationResources` | **New.** Global service (read once per claim in control-plane region `us-east-1`). Emits `cloud_trusted_advisor_check` and `cloud_trusted_advisor_resource` v1 facts with normalized resource ARNs/anchors, canonical Security Hub `dedup_key` parity, and explicit metadata key allowlisting (never persists PII keys such as `email`, `phone`, `owner_name`, or calls mutating `Update*`/`BatchUpdate*` APIs). Accounts lacking Business/Enterprise Support (`SubscriptionRequiredException`, `OptInRequired`) emit `service_skipped`; `AccessDeniedException` degrades via `permission_denied` `aws_warning`. |
 | `vpc` | `ec2:DescribeVpcEndpoints`, `ec2:DescribeVpcPeeringConnections`, `ec2:DescribeTransitGateways`, `ec2:DescribeTransitGatewayAttachments`, `ec2:DescribeRouteTables`, `ec2:DescribeFlowLogs` | **New.** Each `Describe*` call degrades individually on denial via `aws_warning`. Flow log payloads are never read. |
 | `wafv2` | `wafv2:ListWebACLs`, `wafv2:GetWebACL`, `wafv2:ListResourcesForWebACL`, `wafv2:GetLoggingConfiguration` | **New.** Scans `REGIONAL` per region and `CLOUDFRONT` in `us-east-1`. Rule summaries only; raw expressions/IP sets stay excluded. |
 

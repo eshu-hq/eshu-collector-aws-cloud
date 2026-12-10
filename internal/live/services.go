@@ -55,6 +55,7 @@ var loaders = map[string]Loader{
 	"sns":            withoutIdentity(listSNS),
 	"sqs":            withoutIdentity(listSQS),
 	"ssm":            withoutIdentity(listSSM),
+	"trustedadvisor": listTrustedAdvisor,
 	"vpc":            listVPC,
 	"wafv2":          withoutIdentity(listWAFv2),
 }
@@ -63,9 +64,10 @@ var loaders = map[string]Loader{
 // configured region) covers the account, and repeating them per region would
 // only duplicate records the Collect dedup would collapse anyway.
 var globalServices = map[string]bool{
-	"cloudfront": true,
-	"iam":        true,
-	"route53":    true,
+	"cloudfront":     true,
+	"iam":            true,
+	"route53":        true,
+	"trustedadvisor": true,
 }
 
 func partitionForRegion(region string) string {

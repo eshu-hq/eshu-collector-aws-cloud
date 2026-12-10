@@ -21,7 +21,7 @@ import (
 	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
 )
 
-// TestAttackSurfaceAcceptanceSupportedServices pins the 28-service sorted
+// TestAttackSurfaceAcceptanceSupportedServices pins the 29-service sorted
 // inventory and verifies ParseConfig + the live loader registry accept all
 // attack-surface and security-finding services.
 func TestAttackSurfaceAcceptanceSupportedServices(t *testing.T) {
@@ -34,11 +34,12 @@ func TestAttackSurfaceAcceptanceSupportedServices(t *testing.T) {
 		"inspector2",
 		"opensearch",
 		"securityhub",
+		"trustedadvisor",
 		"vpc",
 		"wafv2",
 	}
-	if len(SupportedServices) != 28 {
-		t.Fatalf("len(SupportedServices) = %d, want 28 (%v)", len(SupportedServices), SupportedServices)
+	if len(SupportedServices) != 29 {
+		t.Fatalf("len(SupportedServices) = %d, want 29 (%v)", len(SupportedServices), SupportedServices)
 	}
 	if !slices.IsSorted(SupportedServices) {
 		t.Fatalf("SupportedServices is not sorted: %v", SupportedServices)
@@ -59,10 +60,10 @@ func TestAttackSurfaceAcceptanceSupportedServices(t *testing.T) {
 	cfg["allowed_services"] = allowed
 	parsed, err := ParseConfig(cfg)
 	if err != nil {
-		t.Fatalf("ParseConfig(28 services) error = %v", err)
+		t.Fatalf("ParseConfig(29 services) error = %v", err)
 	}
-	if len(parsed.Services) != 28 {
-		t.Fatalf("len(parsed.Services) = %d, want 28", len(parsed.Services))
+	if len(parsed.Services) != 29 {
+		t.Fatalf("len(parsed.Services) = %d, want 29", len(parsed.Services))
 	}
 }
 
@@ -321,6 +322,24 @@ func TestHomeInspector2Account(t *testing.T) {
 	}))
 	rows, err := listInspector2(context.Background(), cfg, VerifiedIdentity{AccountID: "123456789012", Partition: "aws"})
 	if err != nil || len(rows) != 1 || rows[0].Resource == nil || rows[0].Resource.ResourceType != catalog.ResourceTypeInspector2Account || !rows[0].TypedOnly {
+		t.Fatalf("rows=%+v err=%v", rows, err)
+	}
+}
+
+func TestHomeTrustedAdvisorRecommendation(t *testing.T) {
+	t.Parallel()
+	cfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/recommendations":
+			serveJSON(t, `{"recommendationSummaries":[{"id":"rec-home","arn":"arn:aws:trustedadvisor::123456789012:recommendation/rec-home","name":"Home Check","source":"ta_check","status":"warning","type":"standard","pillars":["security"],"awsServices":["s3"],"resourcesAggregates":{"errorCount":0,"warningCount":1,"okCount":0}}]}`)(w, r)
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/resources"):
+			serveJSON(t, `{"recommendationResourceSummaries":[{"id":"res-home","arn":"arn:aws:trustedadvisor::123456789012:recommendation-resource/rec-home/res-home","recommendationArn":"arn:aws:trustedadvisor::123456789012:recommendation/rec-home","awsResourceId":"home-bucket","regionCode":"us-east-1","status":"warning","exclusionStatus":"included","metadata":{"region":"us-east-1"}}]}`)(w, r)
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	rows, err := listTrustedAdvisor(context.Background(), cfg, VerifiedIdentity{AccountID: "123456789012", Partition: "aws"})
+	if err != nil || len(rows) != 1 || len(rows[0].TrustedAdvisorChecks) != 1 || len(rows[0].TrustedAdvisorResources) != 1 || !rows[0].TypedOnly {
 		t.Fatalf("rows=%+v err=%v", rows, err)
 	}
 }
