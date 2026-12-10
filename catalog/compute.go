@@ -215,6 +215,10 @@ const (
 	// RelationshipECSTaskUsesNetworkInterface records an ECS task ENI
 	// attachment reported by DescribeTasks.
 	RelationshipECSTaskUsesNetworkInterface = "ecs_task_uses_network_interface"
+	// RelationshipECSTaskRunsOnEC2Instance records the EC2 container instance
+	// hosting an ECS task, resolved from ContainerInstanceArn via
+	// ListContainerInstances and DescribeContainerInstances.
+	RelationshipECSTaskRunsOnEC2Instance = "ecs_task_runs_on_ec2_instance"
 )
 
 // Compute-category constants consolidated from constants_eks.go (#6696).

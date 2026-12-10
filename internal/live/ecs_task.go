@@ -13,6 +13,12 @@ import (
 
 // ecsTaskRecord carries reported DescribeTasks metadata into a typed resource.
 func ecsTaskRecord(task awsecstypes.Task, region string) collector.Record {
+	return ecsTaskRecordWithHost(task, region, nil, VerifiedIdentity{})
+}
+
+// ecsTaskRecordWithHost carries reported DescribeTasks metadata plus optional
+// container-instance -> EC2 instance placement into a typed resource.
+func ecsTaskRecordWithHost(task awsecstypes.Task, region string, ec2ByContainerInstance map[string]string, identity VerifiedIdentity) collector.Record {
 	arn := strings.TrimSpace(aws.ToString(task.TaskArn))
 	row := record(arn, "ecs", region, lastSegment(arn, "/"), "task")
 	if arn == "" {
@@ -24,22 +30,33 @@ func ecsTaskRecord(task awsecstypes.Task, region string) collector.Record {
 	if task.StartedAt != nil && !task.StartedAt.IsZero() {
 		startedAt = task.StartedAt.UTC()
 	}
+	attrs := map[string]any{
+		"cluster_arn":         strings.TrimSpace(aws.ToString(task.ClusterArn)),
+		"containers":          ecsTaskContainers(task.Containers),
+		"desired_status":      strings.TrimSpace(aws.ToString(task.DesiredStatus)),
+		"group":               strings.TrimSpace(aws.ToString(task.Group)),
+		"launch_type":         strings.TrimSpace(string(task.LaunchType)),
+		"network_interfaces":  interfaces,
+		"started_at":          startedAt,
+		"task_definition_arn": definitionARN,
+	}
+	relationships := ecsTaskNetworkInterfaceRelationships(arn, region, interfaces, interfaceIDs)
+	if ciARN := strings.TrimSpace(aws.ToString(task.ContainerInstanceArn)); ciARN != "" {
+		attrs["container_instance_arn"] = ciARN
+		if ec2ID := strings.TrimSpace(ec2ByContainerInstance[ciARN]); ec2ID != "" {
+			attrs["ec2_instance_id"] = ec2ID
+			if edge, ok := ecsTaskEC2InstanceRelationship(arn, ciARN, ec2ID, region, identity); ok {
+				relationships = append(relationships, edge)
+			}
+		}
+	}
 	row.Resource = &collector.LiveResource{
 		Region: region, ServiceKind: "ecs", ResourceType: "aws_ecs_task",
 		ResourceID: arn, ARN: arn, Name: arn, State: aws.ToString(task.LastStatus),
-		Attributes: map[string]any{
-			"cluster_arn":         strings.TrimSpace(aws.ToString(task.ClusterArn)),
-			"containers":          ecsTaskContainers(task.Containers),
-			"desired_status":      strings.TrimSpace(aws.ToString(task.DesiredStatus)),
-			"group":               strings.TrimSpace(aws.ToString(task.Group)),
-			"launch_type":         strings.TrimSpace(string(task.LaunchType)),
-			"network_interfaces":  interfaces,
-			"started_at":          startedAt,
-			"task_definition_arn": definitionARN,
-		},
+		Attributes:         attrs,
 		CorrelationAnchors: append([]string{arn, definitionARN}, interfaceIDs...), SourceRecordID: arn,
 	}
-	row.Relationships = ecsTaskNetworkInterfaceRelationships(arn, region, interfaces, interfaceIDs)
+	row.Relationships = relationships
 	return row
 }
 

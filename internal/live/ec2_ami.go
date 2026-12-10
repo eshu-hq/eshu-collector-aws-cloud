@@ -20,9 +20,13 @@ import (
 )
 
 // maxAMIImagesPerScan bounds one regional EC2 scan's DescribeImages lookup to
-// a single batched call. A scan that references more distinct AMI ids keeps
+// a bounded batch. A scan that references more distinct AMI ids keeps
 // the first ids in sorted order and warns with the dropped count.
-const maxAMIImagesPerScan = 100
+// describeImagesBatchSize bounds each DescribeImages call's ImageIds slice.
+const (
+	maxAMIImagesPerScan     = 100
+	describeImagesBatchSize = 200
+)
 
 // amiImageDetail is the scanner-owned projection of the EC2 Image fields the
 // #9301 contract admits, plus the conditionally admitted Name under
@@ -141,29 +145,44 @@ func appendAMIDetails(ctx context.Context, client *awsec2.Client, region string,
 	}
 	// Deprecated AMIs stay included: hosts routinely run on them, and without
 	// this flag a deprecated image would read back as unresolved.
-	output, err := client.DescribeImages(ctx, &awsec2.DescribeImagesInput{
-		ImageIds:          ids,
-		IncludeDeprecated: aws.Bool(true),
-	})
-	if err != nil {
-		if isAMIDescribeDenial(err) {
-			denials = append(denials, optionalDenial{
-				operation: "DescribeImages",
-				resource:  "region:" + region,
-				effect:    "ami-details-unavailable",
-			})
-			return &optionalReadDenied{denials: denials}, nil
+	var images []ec2types.Image
+	for _, batch := range chunks(ids, describeImagesBatchSize) {
+		output, err := client.DescribeImages(ctx, &awsec2.DescribeImagesInput{
+			ImageIds:          batch,
+			IncludeDeprecated: aws.Bool(true),
+		})
+		if err != nil {
+			if isAMIDescribeDenial(err) {
+				denials = append(denials, optionalDenial{
+					operation: "DescribeImages",
+					resource:  "region:" + region,
+					effect:    "ami-details-unavailable",
+				})
+				return &optionalReadDenied{denials: denials}, nil
+			}
+			if isAMIImageNotFound(err) {
+				singleImages, singleDenied, singleErr := describeAMIImagesSingles(ctx, client, batch)
+				if singleErr != nil {
+					return nil, singleErr
+				}
+				if singleDenied {
+					denials = append(denials, optionalDenial{
+						operation: "DescribeImages",
+						resource:  "region:" + region,
+						effect:    "ami-details-unavailable",
+					})
+					return &optionalReadDenied{denials: denials}, nil
+				}
+				images = append(images, singleImages...)
+				continue
+			}
+			return nil, fmt.Errorf("ec2 describe images: %w", err)
 		}
-		if isAMIImageNotFound(err) {
-			return appendAMIDetailsSingles(ctx, client, region, records, ids, denials)
+		if output != nil {
+			images = append(images, output.Images...)
 		}
-		return nil, fmt.Errorf("ec2 describe images: %w", err)
 	}
 	byID := indexAMIRecords(records, len(ids))
-	var images []ec2types.Image
-	if output != nil {
-		images = output.Images
-	}
 	resolved, nameDropped := stampAMIDetails(byID, images)
 	unresolved := 0
 	for _, id := range ids {
@@ -244,14 +263,12 @@ func appendAMINameDroppedDenial(denials []optionalDenial, region string, dropped
 	})
 }
 
-// appendAMIDetailsSingles isolates unknown or invisible AMI ids after the
+// describeAMIImagesSingles isolates unknown or invisible AMI ids after a
 // batched call failed with InvalidAMIID.NotFound or InvalidAMIID.Unavailable.
-// Each id resolves alone: survivors stamp the admitted typed fields and the
-// unresolvable ids count toward one ami-image-unresolved warning. A denial on
-// a single degrades the whole enrichment to ami-details-unavailable; any other
-// single failure stays fatal. This path only runs after a whole-batch failure,
-// so the extra calls stay off the healthy path.
-func appendAMIDetailsSingles(ctx context.Context, client *awsec2.Client, region string, records []collector.Record, ids []string, denials []optionalDenial) (*optionalReadDenied, error) {
+// Each id resolves alone: survivors are returned and unresolvable ids are
+// omitted for the caller's unresolved tally. A denial signals the caller to
+// degrade to ami-details-unavailable; any other single failure stays fatal.
+func describeAMIImagesSingles(ctx context.Context, client *awsec2.Client, ids []string) ([]ec2types.Image, bool, error) {
 	var images []ec2types.Image
 	for _, id := range ids {
 		output, err := client.DescribeImages(ctx, &awsec2.DescribeImagesInput{
@@ -260,44 +277,18 @@ func appendAMIDetailsSingles(ctx context.Context, client *awsec2.Client, region 
 		})
 		if err != nil {
 			if isAMIDescribeDenial(err) {
-				denials = append(denials, optionalDenial{
-					operation: "DescribeImages",
-					resource:  "region:" + region,
-					effect:    "ami-details-unavailable",
-				})
-				return &optionalReadDenied{denials: denials}, nil
+				return nil, true, nil
 			}
 			if isAMIImageNotFound(err) {
 				continue
 			}
-			return nil, fmt.Errorf("ec2 describe images: %w", err)
+			return nil, false, fmt.Errorf("ec2 describe images: %w", err)
 		}
 		if output != nil {
 			images = append(images, output.Images...)
 		}
 	}
-	resolved, nameDropped := stampAMIDetails(indexAMIRecords(records, len(ids)), images)
-	unresolved := 0
-	for _, id := range ids {
-		if _, ok := resolved[id]; !ok {
-			unresolved++
-		}
-	}
-	if unresolved > 0 {
-		denials = append(denials, optionalDenial{
-			operation: "DescribeImages",
-			resource:  "region:" + region,
-			effect:    "ami-image-unresolved",
-			message: fmt.Sprintf("DescribeImages left %d AMI image(s) unresolved for region:%s; ami-image-unresolved",
-				unresolved, region),
-			attributes: map[string]any{"unresolved_count": unresolved},
-		})
-	}
-	denials = appendAMINameDroppedDenial(denials, region, nameDropped)
-	if len(denials) == 0 {
-		return nil, nil
-	}
-	return &optionalReadDenied{denials: denials}, nil
+	return images, false, nil
 }
 
 // isAMIImageNotFound recognizes the EC2 unknown-or-invisible-image errors for

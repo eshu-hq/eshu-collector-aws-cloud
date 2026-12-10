@@ -31,7 +31,7 @@ func TestInstanceRecordRetainsLegacyIdentityObservation(t *testing.T) {
 	if resource.ResourceID != "i-123" || resource.Name != "i-123" || resource.State != "running" || resource.ARN != "arn:aws:ec2:us-east-1:123456789012:instance/i-123" {
 		t.Fatalf("instance identity = %+v", resource)
 	}
-	if resource.Attributes["ami_id"] != "ami-123" || len(resource.Attributes) != 1 {
+	if resource.Attributes["ami_id"] != "ami-123" || resource.Attributes["display_name"] != "display name" || len(resource.Attributes) != 2 {
 		t.Fatalf("instance identity attributes = %#v", resource.Attributes)
 	}
 	if edge := got.Relationship; edge == nil || edge.RelationshipType != "ec2_instance_uses_ami" ||

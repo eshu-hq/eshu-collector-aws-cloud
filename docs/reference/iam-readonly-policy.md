@@ -18,7 +18,8 @@ attack-surface collectors, add these actions:
 - **OpenSearch (`opensearch`)**: `es:ListDomainNames`, `es:DescribeDomains`
 - **VPC Topology & Flow Logs (`vpc`)**: `ec2:DescribeVpcEndpoints`, `ec2:DescribeVpcPeeringConnections`, `ec2:DescribeTransitGateways`, `ec2:DescribeTransitGatewayAttachments`, `ec2:DescribeRouteTables`, `ec2:DescribeFlowLogs`
 - **CloudTrail (`cloudtrail`)**: `cloudtrail:DescribeTrails`, `cloudtrail:GetTrailStatus`
-- **GuardDuty (`guardduty`)**: `guardduty:ListDetectors`, `guardduty:GetDetector`, `guardduty:ListPublishingDestinations`, `guardduty:DescribePublishingDestination`, `guardduty:ListFindings`, `guardduty:GetFindings` (if findings permissions are denied, detector resources still emit alongside a `permission_denied` `aws_warning`)
+- **ECS Container Instance Placement (`ecs`)**: `ecs:ListContainerInstances`, `ecs:DescribeContainerInstances` (resolves `aws_ecs_task -> aws_ec2_instance` placement on EC2-backed clusters; degrades cleanly to a `permission_denied` `aws_warning` on denial)
+- **GuardDuty (`guardduty`)**: `guardduty:ListDetectors`, `guardduty:GetDetector`, `guardduty:ListPublishingDestinations`, `guardduty:DescribePublishingDestination`, `guardduty:ListFindings`, `guardduty:GetFindings`, `guardduty:GetFindingsStatistics` (if findings or statistics permissions are denied, detector resources still emit alongside a `permission_denied` `aws_warning`)
 - **Security Hub (`securityhub`)**: `securityhub:DescribeHub`, `securityhub:GetEnabledStandards`, `securityhub:ListEnabledProductsForImport`, `securityhub:GetFindings` (if Security Hub is not subscribed in a region, `InvalidAccessException` degrades cleanly to a `service_skipped` `aws_warning`; if standards, products, or findings permissions are denied, `aws_securityhub_hub` still emits alongside a `permission_denied` `aws_warning`)
 - **Inspector v2 (`inspector2`)**: `inspector2:BatchGetAccountStatus`, `inspector2:ListFindingAggregations`, `inspector2:ListFindings` (disabled accounts emit `aws_inspector2_account` with `state: "DISABLED"` and skip `ListFindings`; unsubscribed errors degrade cleanly to `service_skipped` `aws_warning`; `AccessDenied` on status, aggregations, or findings degrades cleanly to `permission_denied` `aws_warning` while preserving any emitted `aws_inspector2_account`)
 
@@ -56,10 +57,12 @@ attack-surface collectors, add these actions:
         "ecr:GetLifecyclePolicy",
         "ecr:ListTagsForResource",
         "ecs:DescribeClusters",
+        "ecs:DescribeContainerInstances",
         "ecs:DescribeServices",
         "ecs:DescribeTaskDefinition",
         "ecs:DescribeTasks",
         "ecs:ListClusters",
+        "ecs:ListContainerInstances",
         "ecs:ListServices",
         "ecs:ListTasks",
         "eks:DescribeAddon",
@@ -145,6 +148,7 @@ attack-surface collectors, add these actions:
         "guardduty:DescribePublishingDestination",
         "guardduty:GetDetector",
         "guardduty:GetFindings",
+        "guardduty:GetFindingsStatistics",
         "guardduty:ListDetectors",
         "guardduty:ListFindings",
         "guardduty:ListPublishingDestinations",
@@ -202,11 +206,11 @@ attack-surface collectors, add these actions:
 | `dynamodb` | `dynamodb:ListTables`, `dynamodb:DescribeTable` | Metadata and encryption config only; item data stays unread. |
 | `ec2` | `ec2:DescribeVpcs`, `ec2:DescribeSubnets`, `ec2:DescribeSecurityGroups`, `ec2:DescribeSecurityGroupRules`, `ec2:DescribeNetworkInterfaces`, `ec2:DescribeInstances`, `ec2:DescribeImages`, `ec2:DescribeVolumes`, `ec2:DescribeLaunchTemplates`, `ec2:DescribeLaunchTemplateVersions` | **Updated.** `DescribeSecurityGroupRules`, `DescribeImages`, `DescribeLaunchTemplates`, and `DescribeLaunchTemplateVersions` degrade gracefully on denial. `UserData` is never emitted. |
 | `ecr` | `ecr:DescribeRepositories`, `ecr:ListTagsForResource`, `ecr:DescribeImages`, `ecr:GetLifecyclePolicy` | Repository, image digest/tag, and policy metadata. |
-| `ecs` | `ecs:ListClusters`, `ecs:DescribeClusters`, `ecs:ListServices`, `ecs:DescribeServices`, `ecs:ListTasks`, `ecs:DescribeTasks`, `ecs:DescribeTaskDefinition` | Requires `source.redactionKeyEnv: ESHU_AWS_REDACTION_KEY` for container env redaction. |
+| `ecs` | `ecs:ListClusters`, `ecs:DescribeClusters`, `ecs:ListServices`, `ecs:DescribeServices`, `ecs:ListTasks`, `ecs:DescribeTasks`, `ecs:DescribeTaskDefinition`, `ecs:ListContainerInstances`, `ecs:DescribeContainerInstances` | **Updated.** `ListContainerInstances` and `DescribeContainerInstances` resolve EC2 host placement for EC2-backed tasks and degrade cleanly on denial. Requires `source.redactionKeyEnv: ESHU_AWS_REDACTION_KEY` for container env redaction. |
 | `eks` | `eks:ListClusters`, `eks:DescribeCluster`, `eks:ListNodegroups`, `eks:DescribeNodegroup`, `eks:ListAddons`, `eks:DescribeAddon`, plus `iam:ListOpenIDConnectProviders`, `iam:GetOpenIDConnectProvider` | Optional OIDC calls degrade cleanly on denial. |
 | `elbv2` | `elasticloadbalancing:DescribeLoadBalancers`, `elasticloadbalancing:DescribeLoadBalancerAttributes`, `elasticloadbalancing:DescribeListeners`, `elasticloadbalancing:DescribeRules`, `elasticloadbalancing:DescribeTargetGroups`, `elasticloadbalancing:DescribeTargetHealth` | **Updated.** `DescribeLoadBalancerAttributes` and `DescribeTargetHealth` degrade cleanly on denial. |
 | `eventbridge` | `events:ListEventBuses`, `events:ListRules` | Bus and rule metadata only. |
-| `guardduty` | `guardduty:ListDetectors`, `guardduty:GetDetector`, `guardduty:ListPublishingDestinations`, `guardduty:DescribePublishingDestination`, `guardduty:ListFindings`, `guardduty:GetFindings` | Collects detector configuration, publishing destinations, and bounded active findings as sanitized `cloud_security_finding` summaries (never raw finding descriptions, request parameters, credentials, filter criteria, threat intel sets, or IP sets). If `ListFindings` or `GetFindings` returns `AccessDenied`, `aws_guardduty_detector` is still emitted with a `permission_denied` `aws_warning`. |
+| `guardduty` | `guardduty:ListDetectors`, `guardduty:GetDetector`, `guardduty:ListPublishingDestinations`, `guardduty:DescribePublishingDestination`, `guardduty:ListFindings`, `guardduty:GetFindings`, `guardduty:GetFindingsStatistics` | **Updated.** Collects detector configuration, publishing destinations, bounded active findings (including multi-resource `AttackSequence` findings) as sanitized `cloud_security_finding` summaries, and archived finding counts via `GetFindingsStatistics` (never raw finding descriptions, request parameters, credentials, filter criteria, threat intel sets, or IP sets). If `ListFindings`, `GetFindings`, or `GetFindingsStatistics` returns `AccessDenied`, `aws_guardduty_detector` is still emitted with a `permission_denied` `aws_warning`. |
 | `iam` | `iam:ListRoles`, `iam:GetRole`, `iam:ListAttachedRolePolicies`, `iam:ListRolePolicies`, `iam:GetRolePolicy`, `iam:ListUsers`, `iam:GetUser`, `iam:ListAttachedUserPolicies`, `iam:ListUserPolicies`, `iam:GetUserPolicy`, `iam:ListPolicies`, `iam:ListInstanceProfiles`, `iam:ListOpenIDConnectProviders`, `iam:GetOpenIDConnectProvider`, `iam:GetPolicy`, `iam:GetPolicyVersion` | Global service (read once per claim). Reads normalized statements only. |
 | `inspector2` | `inspector2:BatchGetAccountStatus`, `inspector2:ListFindingAggregations`, `inspector2:ListFindings` | **New.** Collects account scan feature status, fleet finding severity counts via `ListFindingAggregations` (`ACCOUNT`), and bounded `HIGH`+`CRITICAL` active findings sorted by `INSPECTOR_SCORE` descending as sanitized `cloud_security_finding` summaries (with Security Hub `dedup_key` parity; never persists raw `Description`, `Remediation`, `VulnerablePackages`, exploit prose, or code snippets). Disabled accounts skip `ListFindings`; unsubscribed accounts emit `service_skipped`; `AccessDenied` degrades via `permission_denied` `aws_warning`. |
 | `kms` | `kms:ListKeys`, `kms:DescribeKey`, `kms:ListAliases`, `kms:ListGrants`, `kms:ListResourceTags`, `kms:ListKeyPolicies`, `kms:GetKeyRotationStatus` | Key metadata, rotation status, grants, tags, and policy names; never calls `GetKeyPolicy`, `Decrypt`, or `GenerateDataKey`. |

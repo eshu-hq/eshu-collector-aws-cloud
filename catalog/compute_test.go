@@ -46,6 +46,7 @@ func TestComputeConstantsMatchAWSCloudValues(t *testing.T) {
 		{name: "RelationshipECSServiceTargetsLoadBalancer", got: RelationshipECSServiceTargetsLoadBalancer, want: "ecs_service_targets_load_balancer"},
 		{name: "RelationshipECSServiceUsesTaskDefinition", got: RelationshipECSServiceUsesTaskDefinition, want: "ecs_service_uses_task_definition"},
 		{name: "RelationshipECSTaskDefinitionUsesImage", got: RelationshipECSTaskDefinitionUsesImage, want: "ecs_task_definition_uses_image"},
+		{name: "RelationshipECSTaskRunsOnEC2Instance", got: RelationshipECSTaskRunsOnEC2Instance, want: "ecs_task_runs_on_ec2_instance"},
 		{name: "RelationshipECSTaskUsesNetworkInterface", got: RelationshipECSTaskUsesNetworkInterface, want: "ecs_task_uses_network_interface"},
 		{name: "RelationshipEKSAddonUsesIAMRole", got: RelationshipEKSAddonUsesIAMRole, want: "eks_addon_uses_iam_role"},
 		{name: "RelationshipEKSClusterHasAddon", got: RelationshipEKSClusterHasAddon, want: "eks_cluster_has_addon"},

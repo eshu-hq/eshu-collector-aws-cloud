@@ -33,6 +33,7 @@ type SecurityFindingObservation struct {
 	FirstSeenAt       string
 	LastSeenAt        string
 	EventCount        *int64
+	ArchivedCount     *int64
 	ActionType        string
 	ActionSummary     *securityfindingv1.ActionSummary
 	ActorSummary      *securityfindingv1.ActorSummary
@@ -127,6 +128,7 @@ func NewSecurityFindingFact(observation SecurityFindingObservation) (sdk.Fact, e
 		FirstSeenAt:         nonEmptyStringPtr(observation.FirstSeenAt),
 		LastSeenAt:          nonEmptyStringPtr(observation.LastSeenAt),
 		EventCount:          cloneInt64Ptr(observation.EventCount),
+		ArchivedCount:       cloneInt64Ptr(observation.ArchivedCount),
 		ActionType:          nonEmptyStringPtr(observation.ActionType),
 		ActionSummary:       cloneActionSummary(observation.ActionSummary),
 		ActorSummary:        cloneActorSummary(observation.ActorSummary),
@@ -251,13 +253,23 @@ func cloneAffectedResources(in []securityfindingv1.AffectedResource) []securityf
 		if len(anchors) == 0 {
 			anchors = nil
 		}
+		imageTags := specialtyAnchors(res.ImageTags)
+		if len(imageTags) == 0 {
+			imageTags = nil
+		}
 		item := securityfindingv1.AffectedResource{
 			ResourceType:       cloneTrimmedStringPtr(res.ResourceType),
 			ResourceID:         cloneTrimmedStringPtr(res.ResourceID),
 			ResourceARN:        cloneTrimmedStringPtr(res.ResourceARN),
 			CorrelationAnchors: anchors,
+			Platform:           cloneTrimmedStringPtr(res.Platform),
+			ImageDigest:        cloneTrimmedStringPtr(res.ImageDigest),
+			ImageTags:          imageTags,
+			RepositoryName:     cloneTrimmedStringPtr(res.RepositoryName),
 		}
-		if item.ResourceType == nil && item.ResourceID == nil && item.ResourceARN == nil && len(item.CorrelationAnchors) == 0 {
+		if item.ResourceType == nil && item.ResourceID == nil && item.ResourceARN == nil &&
+			len(item.CorrelationAnchors) == 0 && item.Platform == nil &&
+			item.ImageDigest == nil && len(item.ImageTags) == 0 && item.RepositoryName == nil {
 			continue
 		}
 		out = append(out, item)

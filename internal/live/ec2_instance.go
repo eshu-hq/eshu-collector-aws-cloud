@@ -4,18 +4,34 @@
 package live
 
 import (
+	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 )
 
+const ec2MaxDisplayNameRunes = 128
+
+var (
+	ec2AccessKeyPattern = regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`)
+	ec2URLCredPattern   = regexp.MustCompile(`://[^\s/@]+:[^\s/@]+@`)
+)
+
 // instanceRecord retains the identity observation reported by the legacy EC2
-// scanner from DescribeInstances. Instance posture is a separate fact kind.
+// scanner from DescribeInstances, enriched with zero-extra-call metadata
+// (platform, platform_details, architecture, and sanitized display_name).
+// Instance posture is a separate fact kind.
 func instanceRecord(instance ec2types.Instance, region string, identity VerifiedIdentity) collector.Record {
 	id := strings.TrimSpace(aws.ToString(instance.InstanceId))
-	result := record(id, "ec2", region, ec2Name(instance.Tags, id), "instance")
+	displayName := sanitizeEC2DisplayName(instance.Tags)
+	recordName := id
+	if displayName != "" {
+		recordName = displayName
+	}
+	result := record(id, "ec2", region, recordName, "instance")
 	if result.Resource == nil {
 		return result
 	}
@@ -28,7 +44,20 @@ func instanceRecord(instance ec2types.Instance, region string, identity Verified
 	// (resource id first, ARN second): the seam would otherwise fall back to
 	// (arn, resource_id) and emit a byte-different twin of the same fact.
 	resource.CorrelationAnchors = []string{id, resource.ARN}
-	resource.Attributes = map[string]any{"ami_id": strings.TrimSpace(aws.ToString(instance.ImageId))}
+	attrs := map[string]any{"ami_id": strings.TrimSpace(aws.ToString(instance.ImageId))}
+	if platform := strings.TrimSpace(string(instance.Platform)); platform != "" {
+		attrs["platform"] = platform
+	}
+	if details := strings.TrimSpace(aws.ToString(instance.PlatformDetails)); details != "" {
+		attrs["platform_details"] = details
+	}
+	if arch := strings.TrimSpace(string(instance.Architecture)); arch != "" {
+		attrs["architecture"] = arch
+	}
+	if displayName != "" {
+		attrs["display_name"] = displayName
+	}
+	resource.Attributes = attrs
 	if amiID := strings.TrimSpace(aws.ToString(instance.ImageId)); amiID != "" {
 		result.Relationship = &collector.LiveRelationship{
 			Region: region, ServiceKind: "ec2", RelationshipType: "ec2_instance_uses_ami",
@@ -37,6 +66,68 @@ func instanceRecord(instance ec2types.Instance, region string, identity Verified
 		}
 	}
 	return result
+}
+
+// sanitizeEC2DisplayName extracts and sanitizes the EC2 Name tag: trims and
+// collapses whitespace, strips control characters, rejects secret-shaped or
+// credential-bearing text, and bounds length to ec2MaxDisplayNameRunes.
+func sanitizeEC2DisplayName(tags []ec2types.Tag) string {
+	for _, tag := range tags {
+		if aws.ToString(tag.Key) != "Name" {
+			continue
+		}
+		raw := aws.ToString(tag.Value)
+		if strings.TrimSpace(raw) == "" {
+			return ""
+		}
+		if ec2DisplayNameUnsafe(raw) {
+			return ""
+		}
+		stripped := strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) && !unicode.IsSpace(r) {
+				return -1
+			}
+			return r
+		}, raw)
+		cleaned := strings.Join(strings.Fields(stripped), " ")
+		if cleaned == "" || ec2DisplayNameUnsafe(cleaned) {
+			return ""
+		}
+		runes := []rune(cleaned)
+		if len(runes) > ec2MaxDisplayNameRunes {
+			cleaned = strings.TrimSpace(string(runes[:ec2MaxDisplayNameRunes]))
+		}
+		return cleaned
+	}
+	return ""
+}
+
+func ec2DisplayNameUnsafe(value string) bool {
+	return collector.ContainsCredentialText(value) ||
+		amiNamePairSensitive(value) ||
+		ec2AccessKeyPattern.MatchString(value) ||
+		ec2URLCredPattern.MatchString(value)
+}
+
+// appendAMIIdentityRecord appends one deduplicated bare-ID aws_ec2_ami record
+// for amiID if it has not already been recorded in seenAMIIDs.
+func appendAMIIdentityRecord(records []collector.Record, amiID, region string, seenAMIIDs map[string]struct{}) ([]collector.Record, error) {
+	amiID = strings.TrimSpace(amiID)
+	if amiID == "" || seenAMIIDs == nil {
+		return records, nil
+	}
+	if _, exists := seenAMIIDs[amiID]; exists {
+		return records, nil
+	}
+	ami := record(amiID, "ec2", region, amiID, "ami")
+	ami.TypedOnly = true
+	var err error
+	records, err = appendEC2Record(records, ami)
+	if err != nil {
+		return nil, err
+	}
+	seenAMIIDs[amiID] = struct{}{}
+	return records, nil
 }
 
 // appendInstanceRecords retains the instance, its AMI edge, and one bare-ID
@@ -49,21 +140,7 @@ func appendInstanceRecords(records []collector.Record, instance ec2types.Instanc
 	if err != nil {
 		return nil, err
 	}
-	amiID := strings.TrimSpace(aws.ToString(instance.ImageId))
-	if amiID == "" {
-		return records, nil
-	}
-	if _, exists := seenAMIIDs[amiID]; exists {
-		return records, nil
-	}
-	ami := record(amiID, "ec2", region, amiID, "ami")
-	ami.TypedOnly = true
-	records, err = appendEC2Record(records, ami)
-	if err != nil {
-		return nil, err
-	}
-	seenAMIIDs[amiID] = struct{}{}
-	return records, nil
+	return appendAMIIdentityRecord(records, aws.ToString(instance.ImageId), region, seenAMIIDs)
 }
 
 // instancePostureObservation maps the DescribeInstances row already fetched

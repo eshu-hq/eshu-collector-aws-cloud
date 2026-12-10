@@ -156,121 +156,119 @@ func iamPrincipalARNFromParts(rawUserName, rawPrincipalID, rawUserType, partitio
 }
 
 func guardDutyAffectedResources(f guarddutytypes.Finding, partition, region, accountID string) []securityfindingv1.AffectedResource {
-	if f.Resource == nil {
-		return nil
-	}
-	res := f.Resource
 	var out []securityfindingv1.AffectedResource
-
-	if res.InstanceDetails != nil {
-		if id := strings.TrimSpace(aws.ToString(res.InstanceDetails.InstanceId)); id != "" {
-			arn := ""
-			if partition != "" && region != "" && accountID != "" {
-				arn = fmt.Sprintf("arn:%s:ec2:%s:%s:instance/%s", partition, region, accountID, id)
-			}
-			out = appendAffectedResource(out, catalog.ResourceTypeEC2Instance, id, arn, id, arn)
-		}
-	}
-	if res.AccessKeyDetails != nil {
-		ak := res.AccessKeyDetails
-		userName := strings.TrimSpace(aws.ToString(ak.UserName))
-		principalID := strings.TrimSpace(aws.ToString(ak.PrincipalId))
-		accessKeyID := strings.TrimSpace(aws.ToString(ak.AccessKeyId))
-		principalARN := guardDutyIAMPrincipalARN(ak, partition, accountID)
-		resType := catalog.ResourceTypeIAMPrincipal
-		switch strings.TrimSpace(aws.ToString(ak.UserType)) {
-		case "IAMUser":
-			resType = catalog.ResourceTypeIAMUser
-		case "AssumedRole", "Role":
-			resType = catalog.ResourceTypeIAMRole
-		}
-		if resID := firstNonBlankString(principalARN, principalID, userName); resID != "" {
-			out = appendAffectedResource(out, resType, resID, principalARN, principalARN, userName, principalID, accessKeyID)
-		}
-	}
-	for _, b := range res.S3BucketDetails {
-		name := strings.TrimSpace(aws.ToString(b.Name))
-		arn := strings.TrimSpace(aws.ToString(b.Arn))
-		if arn == "" && name != "" && partition != "" {
-			arn = fmt.Sprintf("arn:%s:s3:::%s", partition, name)
-		}
-		if resID := firstNonBlankString(arn, name); resID != "" {
-			s3URI := ""
-			if name != "" {
-				s3URI = "s3://" + name
-			}
-			out = appendAffectedResource(out, catalog.ResourceTypeS3Bucket, resID, arn, arn, name, s3URI)
-		}
-	}
-	if res.EksClusterDetails != nil {
-		arn := strings.TrimSpace(aws.ToString(res.EksClusterDetails.Arn))
-		name := strings.TrimSpace(aws.ToString(res.EksClusterDetails.Name))
-		if arn == "" && name != "" && partition != "" && region != "" && accountID != "" {
-			arn = fmt.Sprintf("arn:%s:eks:%s:%s:cluster/%s", partition, region, accountID, name)
-		}
-		if resID := firstNonBlankString(arn, name); resID != "" {
-			out = appendAffectedResource(out, catalog.ResourceTypeEKSCluster, resID, arn, arn, name)
-		}
-	}
-	if res.EcsClusterDetails != nil {
-		arn := strings.TrimSpace(aws.ToString(res.EcsClusterDetails.Arn))
-		name := strings.TrimSpace(aws.ToString(res.EcsClusterDetails.Name))
-		if arn == "" && name != "" && partition != "" && region != "" && accountID != "" {
-			arn = fmt.Sprintf("arn:%s:ecs:%s:%s:cluster/%s", partition, region, accountID, name)
-		}
-		if resID := firstNonBlankString(arn, name); resID != "" {
-			out = appendAffectedResource(out, catalog.ResourceTypeECSCluster, resID, arn, arn, name)
-		}
-		if res.EcsClusterDetails.TaskDetails != nil {
-			taskARN := strings.TrimSpace(aws.ToString(res.EcsClusterDetails.TaskDetails.Arn))
-			defARN := strings.TrimSpace(aws.ToString(res.EcsClusterDetails.TaskDetails.DefinitionArn))
-			if taskARN != "" {
-				out = appendAffectedResource(out, catalog.ResourceTypeECSTask, taskARN, taskARN, taskARN, defARN)
+	if res := f.Resource; res != nil {
+		if res.InstanceDetails != nil {
+			if id := strings.TrimSpace(aws.ToString(res.InstanceDetails.InstanceId)); id != "" {
+				arn := ""
+				if partition != "" && region != "" && accountID != "" {
+					arn = fmt.Sprintf("arn:%s:ec2:%s:%s:instance/%s", partition, region, accountID, id)
+				}
+				out = appendAffectedResource(out, catalog.ResourceTypeEC2Instance, id, arn, id, arn)
 			}
 		}
-	}
-	if res.RdsDbInstanceDetails != nil {
-		rds := res.RdsDbInstanceDetails
-		dbARN := strings.TrimSpace(aws.ToString(rds.DbInstanceArn))
-		dbID := strings.TrimSpace(aws.ToString(rds.DbInstanceIdentifier))
-		dbiResID := strings.TrimSpace(aws.ToString(rds.DbiResourceId))
-		clusterID := strings.TrimSpace(aws.ToString(rds.DbClusterIdentifier))
-		if dbARN == "" && dbID != "" && partition != "" && region != "" && accountID != "" {
-			dbARN = fmt.Sprintf("arn:%s:rds:%s:%s:db:%s", partition, region, accountID, dbID)
-		}
-		if resID := firstNonBlankString(dbARN, dbiResID, dbID); resID != "" {
-			out = appendAffectedResource(out, catalog.ResourceTypeRDSDBInstance, resID, dbARN, dbARN, dbID, dbiResID)
-		}
-		if clusterID != "" {
-			clusterARN := ""
-			if partition != "" && region != "" && accountID != "" {
-				clusterARN = fmt.Sprintf("arn:%s:rds:%s:%s:cluster:%s", partition, region, accountID, clusterID)
+		if res.AccessKeyDetails != nil {
+			ak := res.AccessKeyDetails
+			userName := strings.TrimSpace(aws.ToString(ak.UserName))
+			principalID := strings.TrimSpace(aws.ToString(ak.PrincipalId))
+			accessKeyID := strings.TrimSpace(aws.ToString(ak.AccessKeyId))
+			principalARN := guardDutyIAMPrincipalARN(ak, partition, accountID)
+			resType := catalog.ResourceTypeIAMPrincipal
+			switch strings.TrimSpace(aws.ToString(ak.UserType)) {
+			case "IAMUser":
+				resType = catalog.ResourceTypeIAMUser
+			case "AssumedRole", "Role":
+				resType = catalog.ResourceTypeIAMRole
 			}
-			if resID := firstNonBlankString(clusterARN, clusterID); resID != "" {
-				out = appendAffectedResource(out, catalog.ResourceTypeRDSDBCluster, resID, clusterARN, clusterARN, clusterID)
+			if resID := firstNonBlankString(principalARN, principalID, userName); resID != "" {
+				out = appendAffectedResource(out, resType, resID, principalARN, principalARN, userName, principalID, accessKeyID)
 			}
 		}
-	}
-	if res.LambdaDetails != nil {
-		fnARN := strings.TrimSpace(aws.ToString(res.LambdaDetails.FunctionArn))
-		fnName := strings.TrimSpace(aws.ToString(res.LambdaDetails.FunctionName))
-		if fnARN == "" && fnName != "" && partition != "" && region != "" && accountID != "" {
-			fnARN = fmt.Sprintf("arn:%s:lambda:%s:%s:function:%s", partition, region, accountID, fnName)
+		for _, b := range res.S3BucketDetails {
+			name := strings.TrimSpace(aws.ToString(b.Name))
+			arn := strings.TrimSpace(aws.ToString(b.Arn))
+			if arn == "" && name != "" && partition != "" {
+				arn = fmt.Sprintf("arn:%s:s3:::%s", partition, name)
+			}
+			if resID := firstNonBlankString(arn, name); resID != "" {
+				s3URI := ""
+				if name != "" {
+					s3URI = "s3://" + name
+				}
+				out = appendAffectedResource(out, catalog.ResourceTypeS3Bucket, resID, arn, arn, name, s3URI)
+			}
 		}
-		if resID := firstNonBlankString(fnARN, fnName); resID != "" {
-			out = appendAffectedResource(out, catalog.ResourceTypeLambdaFunction, resID, fnARN, fnARN, fnName)
+		if res.EksClusterDetails != nil {
+			arn := strings.TrimSpace(aws.ToString(res.EksClusterDetails.Arn))
+			name := strings.TrimSpace(aws.ToString(res.EksClusterDetails.Name))
+			if arn == "" && name != "" && partition != "" && region != "" && accountID != "" {
+				arn = fmt.Sprintf("arn:%s:eks:%s:%s:cluster/%s", partition, region, accountID, name)
+			}
+			if resID := firstNonBlankString(arn, name); resID != "" {
+				out = appendAffectedResource(out, catalog.ResourceTypeEKSCluster, resID, arn, arn, name)
+			}
 		}
-	}
-	if res.EbsVolumeDetails != nil {
-		for _, vol := range res.EbsVolumeDetails.ScannedVolumeDetails {
-			volARN := strings.TrimSpace(aws.ToString(vol.VolumeArn))
-			volID := volumeIDFromARN(volARN)
-			if resID := firstNonBlankString(volID, volARN); resID != "" {
-				out = appendAffectedResource(out, catalog.ResourceTypeEC2Volume, resID, volARN, volID, volARN)
+		if res.EcsClusterDetails != nil {
+			arn := strings.TrimSpace(aws.ToString(res.EcsClusterDetails.Arn))
+			name := strings.TrimSpace(aws.ToString(res.EcsClusterDetails.Name))
+			if arn == "" && name != "" && partition != "" && region != "" && accountID != "" {
+				arn = fmt.Sprintf("arn:%s:ecs:%s:%s:cluster/%s", partition, region, accountID, name)
+			}
+			if resID := firstNonBlankString(arn, name); resID != "" {
+				out = appendAffectedResource(out, catalog.ResourceTypeECSCluster, resID, arn, arn, name)
+			}
+			if res.EcsClusterDetails.TaskDetails != nil {
+				taskARN := strings.TrimSpace(aws.ToString(res.EcsClusterDetails.TaskDetails.Arn))
+				defARN := strings.TrimSpace(aws.ToString(res.EcsClusterDetails.TaskDetails.DefinitionArn))
+				if taskARN != "" {
+					out = appendAffectedResource(out, catalog.ResourceTypeECSTask, taskARN, taskARN, taskARN, defARN)
+				}
+			}
+		}
+		if res.RdsDbInstanceDetails != nil {
+			rds := res.RdsDbInstanceDetails
+			dbARN := strings.TrimSpace(aws.ToString(rds.DbInstanceArn))
+			dbID := strings.TrimSpace(aws.ToString(rds.DbInstanceIdentifier))
+			dbiResID := strings.TrimSpace(aws.ToString(rds.DbiResourceId))
+			clusterID := strings.TrimSpace(aws.ToString(rds.DbClusterIdentifier))
+			if dbARN == "" && dbID != "" && partition != "" && region != "" && accountID != "" {
+				dbARN = fmt.Sprintf("arn:%s:rds:%s:%s:db:%s", partition, region, accountID, dbID)
+			}
+			if resID := firstNonBlankString(dbARN, dbiResID, dbID); resID != "" {
+				out = appendAffectedResource(out, catalog.ResourceTypeRDSDBInstance, resID, dbARN, dbARN, dbID, dbiResID)
+			}
+			if clusterID != "" {
+				clusterARN := ""
+				if partition != "" && region != "" && accountID != "" {
+					clusterARN = fmt.Sprintf("arn:%s:rds:%s:%s:cluster:%s", partition, region, accountID, clusterID)
+				}
+				if resID := firstNonBlankString(clusterARN, clusterID); resID != "" {
+					out = appendAffectedResource(out, catalog.ResourceTypeRDSDBCluster, resID, clusterARN, clusterARN, clusterID)
+				}
+			}
+		}
+		if res.LambdaDetails != nil {
+			fnARN := strings.TrimSpace(aws.ToString(res.LambdaDetails.FunctionArn))
+			fnName := strings.TrimSpace(aws.ToString(res.LambdaDetails.FunctionName))
+			if fnARN == "" && fnName != "" && partition != "" && region != "" && accountID != "" {
+				fnARN = fmt.Sprintf("arn:%s:lambda:%s:%s:function:%s", partition, region, accountID, fnName)
+			}
+			if resID := firstNonBlankString(fnARN, fnName); resID != "" {
+				out = appendAffectedResource(out, catalog.ResourceTypeLambdaFunction, resID, fnARN, fnARN, fnName)
+			}
+		}
+		if res.EbsVolumeDetails != nil {
+			for _, vol := range res.EbsVolumeDetails.ScannedVolumeDetails {
+				volARN := strings.TrimSpace(aws.ToString(vol.VolumeArn))
+				volID := volumeIDFromARN(volARN)
+				if resID := firstNonBlankString(volID, volARN); resID != "" {
+					out = appendAffectedResource(out, catalog.ResourceTypeEC2Volume, resID, volARN, volID, volARN)
+				}
 			}
 		}
 	}
-	return out
+	out = append(out, guardDutySequenceAffectedResources(f, partition, region, accountID)...)
+	return dedupeAndSortAffectedResources(out)
 }
 
 func appendAffectedResource(dst []securityfindingv1.AffectedResource, resType, resID, resARN string, anchors ...string) []securityfindingv1.AffectedResource {

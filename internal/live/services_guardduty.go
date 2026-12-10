@@ -109,6 +109,24 @@ func listGuardDutyWithBudget(ctx context.Context, cfg aws.Config, identity Verif
 				return nil, err
 			}
 			denials = append(denials, findingDenials...)
+
+			archivedByType, totalArchived, hasArchivedStats, statsDenials, statsErr := guardDutyArchivedFindingCounts(ctx, client, detectorID)
+			if statsErr != nil {
+				return nil, statsErr
+			}
+			denials = append(denials, statsDenials...)
+			if hasArchivedStats {
+				attrs["archived_finding_count"] = totalArchived
+				if len(archivedByType) > 0 {
+					attrs["archived_counts_by_type"] = archivedByType
+				}
+				for i := range findings {
+					if count, ok := archivedByType[findings[i].FindingType]; ok {
+						c := count
+						findings[i].ArchivedCount = &c
+					}
+				}
+			}
 		}
 
 		row := record(detectorID, "guardduty", region, detectorID, "detector")

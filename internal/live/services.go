@@ -34,9 +34,9 @@ var loaders = map[string]Loader{
 	"ecr":            withoutIdentity(listECR),
 	// ecs runs unkeyed here and fails closed: CollectReport replaces this
 	// entry with the keyed listECS reader before source acquisition.
-	"ecs": withoutIdentity(func(ctx context.Context, cfg aws.Config) ([]collector.Record, error) {
-		return listECS(ctx, cfg, marker.Key{})
-	}),
+	"ecs": func(ctx context.Context, cfg aws.Config, identity VerifiedIdentity) ([]collector.Record, error) {
+		return listECSWithIdentity(ctx, cfg, identity, marker.Key{})
+	},
 	"eks":            listEKS,
 	"elbv2":          withoutIdentity(listELBV2),
 	"eventbridge":    withoutIdentity(listEventBridge),

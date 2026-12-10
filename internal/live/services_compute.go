@@ -125,6 +125,11 @@ func listEC2(ctx context.Context, cfg aws.Config, identity VerifiedIdentity) ([]
 			}
 		}
 	}
+	ltRecords, ltDenial, err := listEC2LaunchTemplatesWithAMIs(ctx, client, region, identity, seenAMIIDs)
+	if err != nil {
+		return nil, err
+	}
+	records = append(records, ltRecords...)
 	amiDenial, err := appendAMIDetails(ctx, client, region, records, seenAMIIDs)
 	if err != nil {
 		var denied *optionalReadDenied
@@ -147,11 +152,6 @@ func listEC2(ctx context.Context, cfg aws.Config, identity VerifiedIdentity) ([]
 			}
 		}
 	}
-	ltRecords, ltDenial, err := listEC2LaunchTemplates(ctx, client, region, identity)
-	if err != nil {
-		return nil, err
-	}
-	records = append(records, ltRecords...)
 	return records, combineOptionalDenials(ruleDenial, amiDenial, ltDenial)
 }
 

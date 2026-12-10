@@ -399,6 +399,8 @@ func TestGuardDutyLiveCollectReportAndConformanceEndToEnd(t *testing.T) {
 			serveJSON(t, `{"findingIds":["gd-e2e-1"]}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/detector/det-e2e/findings/get":
 			serveJSON(t, `{"findings":[{"id":"gd-e2e-1","arn":"arn:aws:guardduty:us-east-1:123456789012:detector/det-e2e/finding/gd-e2e-1","accountId":"123456789012","region":"us-east-1","type":"Recon:IAMUser/UserPermissions","title":"Unusual IAM user permissions enumeration","severity":5.0,"createdAt":"2026-12-08T17:00:00Z","updatedAt":"2026-12-08T17:10:00Z","service":{"archived":false,"count":2}}]}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/detector/det-e2e/findings/statistics":
+			serveJSON(t, `{"findingStatistics":{"groupedByFindingType":[]}}`)(w, r)
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusBadRequest)
