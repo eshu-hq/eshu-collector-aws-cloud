@@ -1,7 +1,7 @@
 # Standalone AWS Cloud collector image: pure-Go binary plus manifest and
 # fixture, built reproducibly with -trimpath. Module path is github.com/eshu-hq/eshu-collector-aws-cloud; keep the
 # COPY roots when this directory becomes a new repository root.
-FROM golang:1.26.11-alpine@sha256:ae52b5bc6ed045a9ed26ab03dc19327a802a9cc9aa8b27ed57f5c6b60579b0bb AS build
+FROM golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 AS build
 RUN apk add --no-cache ca-certificates
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -12,7 +12,7 @@ COPY . .
 # image that failed with "exec format error" on ops-qa (#8852).
 RUN CGO_ENABLED=0 GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o /out/collector ./cmd/collector
 
-# Base digests: Go base resolved 2026-10-28 against the registry index digest
+# Base digests: Go base (1.26.12) resolved 2026-12-10 against the registry index digest
 # (multi-arch; the builder selects amd64); distroless pin from 2026-09-17 is
 # unchanged and still resolves. Re-pin with scripts/pin-digest.sh flow when
 # bumping either base, and keep the Go base in sync with go.mod.

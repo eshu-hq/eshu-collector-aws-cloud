@@ -24,7 +24,7 @@ diagram.
   results on `v1alpha3`).
 - Manifest compatibility with core `>=0.0.5 <0.2.0`
   ([manifest.yaml](../../manifest.yaml)).
-- Go `1.26.10` pinned in `go.mod` (module
+- Go `1.26.12` pinned in `go.mod` (module
   `github.com/eshu-hq/eshu-collector-aws-cloud`); SDK pins
   `eshu-sdk/collector v0.1.0-rc.4` and
   `eshu-sdk/factschema v0.1.0-rc.7`.
