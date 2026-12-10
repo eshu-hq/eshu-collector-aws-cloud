@@ -101,8 +101,17 @@ When the deadline passes, the claim returns a partial result. The
 service that was mid-read gets a `loader_failed` warning with
 `error_class: "network_timeout"` and `error_code: "DeadlineExceeded"`.
 Services never started get the same warning with
-`error_code: "ClaimBudgetExhausted"`. If nothing was read, the claim
-still fails.
+`error_code: "ClaimBudgetExhausted"`. Both warnings carry
+`attributes.effect: "loader-failed"`, the effect core's carry-forward
+looks for, so a service that went unread this cycle keeps its previous
+facts. If nothing was read, the claim still fails.
+
+Keep `limits.claimTimeoutSeconds` well above the reserve. A timeout of
+10 seconds or less leaves no collection budget at all, so the claim
+reads nothing and fails. A timeout of 20 seconds leaves 10 seconds. The
+end-of-pass retry needs twice `retry.max_backoff_seconds` (40 seconds by
+default) of budget left, so a timeout under roughly 50 seconds never
+gets a retry.
 
 Context deadlines, transport timeouts, and AWS server faults (5xx)
 are all classed `network_timeout`, with the real AWS code kept in

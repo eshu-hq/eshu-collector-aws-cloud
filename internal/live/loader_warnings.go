@@ -49,13 +49,19 @@ const (
 )
 
 // loaderErrorClass bounds any loader failure to one reviewed error class and
-// the real error code. API codes are classified first: access denial,
-// throttling (even on a 5xx status), not-found, and timeout codes keep their
-// classes. Remaining AWS server faults (fault=server or HTTP 5xx), context
-// deadlines, and transport timeouts bound to network_timeout, keeping the
-// real code (or a reserved one when AWS sent none). Everything else stays
-// loader_error with an unknown code.
+// the real error code. A context deadline anywhere in the chain wins first.
+// Then API codes classify: access denial, throttling (even on a 5xx status),
+// not-found, and timeout codes keep their classes. Remaining AWS server
+// faults (fault=server or HTTP 5xx) and transport timeouts bound to
+// network_timeout, keeping the real code (or a reserved one when AWS sent
+// none). Everything else stays loader_error with an unknown code.
 func loaderErrorClass(err error) (class, code string) {
+	// A call cut off by the claim deadline is a timeout even when the chain
+	// also carries the API error of an earlier attempt: retrying it as
+	// throttled would spend budget that is already gone.
+	if errors.Is(err, context.DeadlineExceeded) {
+		return awsv1.ErrorClassNetworkTimeout, errorCodeDeadlineExceeded
+	}
 	var apiErr smithy.APIError
 	if errors.As(err, &apiErr) {
 		code = strings.TrimSpace(apiErr.ErrorCode())
@@ -76,8 +82,6 @@ func loaderErrorClass(err error) (class, code string) {
 		}
 	}
 	switch {
-	case errors.Is(err, context.DeadlineExceeded):
-		return awsv1.ErrorClassNetworkTimeout, errorCodeDeadlineExceeded
 	case isTransportTimeout(err):
 		return awsv1.ErrorClassNetworkTimeout, errorCodeNetworkTimeout
 	}

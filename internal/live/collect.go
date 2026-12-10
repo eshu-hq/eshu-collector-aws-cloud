@@ -45,8 +45,8 @@ type Collector struct {
 	// Config carries one; nil fails closed on such scopes. Production wires
 	// AssumeScopeRole (STS AssumeRole with the scope external ID).
 	AssumeRole func(ctx context.Context, base aws.Config, roleARN, externalID string) (aws.Config, error)
-	// Now supplies the report timestamp and the clock for the claim-budget
-	// check; nil selects time.Now.
+	// Now supplies the report and finding-window timestamps; nil selects
+	// time.Now. The claim budget always uses the real clock.
 	Now func() time.Time
 	// Backoff overrides the SDK's jittered exponential backoff between
 	// attempts; nil selects it, capped at Config.Retry's max backoff. Tests

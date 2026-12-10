@@ -28,6 +28,14 @@ func listGuardDutyWithBudget(ctx context.Context, cfg aws.Config, identity Verif
 	region := cfg.Region
 	var denials []optionalDenial
 	var detectorIDs []string
+	if budget == nil {
+		budget = newGuardDutyFindingBudget(findingsCfg)
+	}
+	// Spend from a fork and commit only after every detector read succeeds: a
+	// throttle on a later detector fails the loader, and the end-of-pass retry
+	// must start from the budget this attempt began with.
+	claim := budget
+	budget = claim.fork()
 
 	var nextToken *string
 	seenTokens := make(map[string]struct{})
@@ -141,6 +149,7 @@ func listGuardDutyWithBudget(ctx context.Context, cfg aws.Config, identity Verif
 		row.TypedOnly = true
 		records = append(records, row)
 	}
+	claim.commit(budget)
 	return records, optionalReadDeniedFromSlice(denials)
 }
 

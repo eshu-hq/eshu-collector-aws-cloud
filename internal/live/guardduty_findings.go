@@ -69,6 +69,23 @@ func (b *findingBudget) consume(n int) {
 	}
 }
 
+// fork returns a private copy of the budget for one loader invocation. The
+// invocation spends from the copy and commits it only when the whole read
+// succeeds, so a failed attempt that the end-of-pass retry repeats never
+// leaves the claim-wide budget partly consumed.
+func (b *findingBudget) fork() *findingBudget {
+	limit, remaining := b.snapshot()
+	return &findingBudget{limit: limit, remaining: remaining}
+}
+
+// commit charges the claim-wide budget for everything a forked invocation
+// spent.
+func (b *findingBudget) commit(child *findingBudget) {
+	_, spentTo := child.snapshot()
+	_, before := b.snapshot()
+	b.consume(before - spentTo)
+}
+
 func configureFindingLoader(registry map[string]Loader, services []string, service string, load Loader) map[string]Loader {
 	if !slices.Contains(services, service) {
 		return registry

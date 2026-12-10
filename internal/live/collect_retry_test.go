@@ -253,6 +253,9 @@ func TestCollectReportBudgetExhaustionReturnsPartialResult(t *testing.T) {
 		if warning.WarningKind != "loader_failed" || warning.ErrorClass != "network_timeout" {
 			t.Fatalf("warning = %+v, want loader_failed/network_timeout", warning)
 		}
+		if warning.Attributes["effect"] != "loader-failed" {
+			t.Fatalf("warning effect = %v, want loader-failed so core carry-forward sees it", warning.Attributes["effect"])
+		}
 		code, ok := warning.Attributes["error_code"].(string)
 		if !ok {
 			t.Fatalf("warning = %+v, want a string error_code", warning)
@@ -300,6 +303,7 @@ func TestCollectReportBudgetExhaustionSkipsLaterRegions(t *testing.T) {
 	}
 	if len(outcome.WarningObservations) != 1 || outcome.WarningObservations[0].Boundary.Region != "us-west-2" ||
 		outcome.WarningObservations[0].Boundary.ServiceKind != "sqs" ||
+		outcome.WarningObservations[0].Attributes["effect"] != "loader-failed" ||
 		outcome.WarningObservations[0].Attributes["error_code"] != "ClaimBudgetExhausted" {
 		t.Fatalf("observations = %+v, want sqs/us-west-2 ClaimBudgetExhausted (iam is global, read once)", outcome.WarningObservations)
 	}

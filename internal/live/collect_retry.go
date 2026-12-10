@@ -123,7 +123,7 @@ func (o *Outcome) recordBudgetExhausted(accountID, service, region string) {
 		SourceRecordID: service + ":" + region,
 		Attributes: map[string]any{
 			"operation": "Load", "resource": "region:" + region,
-			"effect": "claim-budget-exhausted", "error_code": errorCodeClaimBudgetExhausted,
+			"effect": "loader-failed", "error_code": errorCodeClaimBudgetExhausted,
 		},
 	})
 }
@@ -141,13 +141,15 @@ func isThrottledFailure(err error) bool {
 }
 
 // remainingBudget reports the wall time left before the collection context
-// expires. bounded is false when the context carries no deadline.
+// expires. bounded is false when the context carries no deadline. It reads
+// the real clock, never Collector.Now: that field stamps the report and may be
+// fixed or skewed, while the context deadline is an absolute wall-clock time.
 func (c Collector) remainingBudget(ctx context.Context) (remaining time.Duration, bounded bool) {
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		return 0, false
 	}
-	return deadline.Sub(c.now()), true
+	return time.Until(deadline), true
 }
 
 // retryThrottled gives each throttled service-region pair one more read, in
