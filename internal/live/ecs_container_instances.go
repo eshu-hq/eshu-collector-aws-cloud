@@ -81,6 +81,8 @@ func resolveECSClusterContainerInstances(
 	sort.Strings(allARNs)
 
 	ec2ByCI := make(map[string]string, len(allARNs))
+	undescribed := 0
+	undescribedReasons := make(map[string]int)
 	for _, batch := range chunks(allARNs, ecsContainerInstancesBatchSize) {
 		described, err := client.DescribeContainerInstances(ctx, &awsecs.DescribeContainerInstancesInput{
 			Cluster:            aws.String(clusterARN),
@@ -93,6 +95,13 @@ func resolveECSClusterContainerInstances(
 			}
 			return nil, nil, fmt.Errorf("ecs describe container instances: %w", err)
 		}
+		if missing := len(batch) - len(described.ContainerInstances); missing > 0 {
+			undescribed += missing
+			tallyGapReasons(undescribedReasons, described.Failures, missing)
+		} else if len(described.Failures) > 0 {
+			undescribed += len(described.Failures)
+			tallyGapReasons(undescribedReasons, described.Failures, len(described.Failures))
+		}
 		for _, ci := range described.ContainerInstances {
 			ciARN := strings.TrimSpace(aws.ToString(ci.ContainerInstanceArn))
 			ec2ID := strings.TrimSpace(aws.ToString(ci.Ec2InstanceId))
@@ -101,5 +110,34 @@ func resolveECSClusterContainerInstances(
 			}
 		}
 	}
+	if undescribed > 0 {
+		denials = append(denials, ecsContainerInstanceGapDenial(clusterARN, len(allARNs), undescribed, undescribedReasons))
+	}
 	return ec2ByCI, denials, nil
+}
+
+func ecsContainerInstanceGapDenial(clusterARN string, listed, undescribed int, reasons map[string]int) optionalDenial {
+	summaries := make([]string, 0, len(reasons))
+	for reason, count := range reasons {
+		summaries = append(summaries, fmt.Sprintf("%sx%d", reason, count))
+	}
+	sort.Strings(summaries)
+	summary := strings.Join(summaries, ",")
+	if summary == "" {
+		summary = "no-failure-detail"
+	}
+	return optionalDenial{
+		operation: "DescribeContainerInstances",
+		resource:  clusterARN,
+		effect:    "container-instances-undescribed",
+		message: fmt.Sprintf("DescribeContainerInstances described %d of %d listed container_instances (%s)",
+			listed-undescribed, listed, summary),
+		attributes: map[string]any{
+			"listed_container_instances":      listed,
+			"undescribed_container_instances": undescribed,
+			"reasons":                         summary,
+		},
+		warningKind: "container_instances_undescribed",
+		errorClass:  "container_instances_undescribed",
+	}
 }

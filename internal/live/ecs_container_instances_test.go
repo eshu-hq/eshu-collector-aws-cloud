@@ -440,3 +440,54 @@ func TestListECSSkipsContainerInstanceLookupWhenClusterHasNoTasks(t *testing.T) 
 		t.Fatalf("idle cluster records = %d, want 1", len(records))
 	}
 }
+
+func TestECSDescribeContainerInstancesFailuresEmitGapWarning(t *testing.T) {
+	t.Parallel()
+
+	const (
+		clusterARN = "arn:aws:ecs:us-east-1:123456789012:cluster/prod"
+		ciARN      = "arn:aws:ecs:us-east-1:123456789012:container-instance/prod/ci-missing"
+		taskARN    = "arn:aws:ecs:us-east-1:123456789012:task/prod/task-1"
+	)
+	transport := ecsRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		target := request.Header.Get("X-Amz-Target")
+		operation := target[strings.LastIndex(target, ".")+1:]
+		var payload any
+		switch operation {
+		case "ListClusters":
+			payload = map[string]any{"clusterArns": []string{clusterARN}}
+		case "DescribeClusters":
+			payload = map[string]any{"clusters": []map[string]any{{"clusterArn": clusterARN, "clusterName": "prod", "registeredContainerInstancesCount": 1}}}
+		case "ListServices":
+			payload = map[string]any{"serviceArns": []string{}}
+		case "ListTasks":
+			payload = map[string]any{"taskArns": []string{taskARN}}
+		case "DescribeTasks":
+			payload = map[string]any{"tasks": []map[string]any{{"taskArn": taskARN, "clusterArn": clusterARN, "containerInstanceArn": ciARN, "launchType": "EC2"}}}
+		case "ListContainerInstances":
+			payload = map[string]any{"containerInstanceArns": []string{ciARN}}
+		case "DescribeContainerInstances":
+			payload = map[string]any{"containerInstances": []any{}, "failures": []map[string]any{{"arn": ciARN, "reason": "MISSING"}}}
+		default:
+			return nil, fmt.Errorf("unexpected ECS operation %q", target)
+		}
+		body, err := json.Marshal(payload)
+		if err != nil {
+			return nil, err
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/x-amz-json-1.1"}}, Body: io.NopCloser(strings.NewReader(string(body))), Request: request}, nil
+	})
+	cfg := aws.Config{Region: "us-east-1", Credentials: aws.AnonymousCredentials{}, HTTPClient: &http.Client{Transport: transport}, RetryMaxAttempts: 1}
+	key, err := marker.NewKey([]byte("ecs-ci-gap-test-key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, err := listECSWithIdentity(context.Background(), cfg, VerifiedIdentity{AccountID: "123456789012", Partition: "aws"}, key)
+	if len(records) != 2 {
+		t.Fatalf("records = %d, want 2 (cluster + task)", len(records))
+	}
+	var denied *optionalReadDenied
+	if !errors.As(err, &denied) || len(denied.denials) != 1 || denied.denials[0].effect != "container-instances-undescribed" || denied.denials[0].attributes["reasons"] != "MISSINGx1" {
+		t.Fatalf("listECSWithIdentity(CI failure) err = %v, want container-instances-undescribed with MISSINGx1", err)
+	}
+}
