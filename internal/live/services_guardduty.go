@@ -36,6 +36,7 @@ func listGuardDutyWithBudget(ctx context.Context, cfg aws.Config, identity Verif
 	// must start from the budget this attempt began with.
 	claim := budget
 	budget = claim.fork()
+	tally := &foreignAccountTally{}
 
 	var nextToken *string
 	seenTokens := make(map[string]struct{})
@@ -112,7 +113,7 @@ func listGuardDutyWithBudget(ctx context.Context, cfg aws.Config, identity Verif
 		var findings []collector.SecurityFindingObservation
 		if !findingsCfg.FindingsDisabled {
 			var findingDenials []optionalDenial
-			findings, findingDenials, err = guardDutyDetectorFindings(ctx, client, detectorID, region, identity, findingsCfg, budget, now)
+			findings, findingDenials, err = guardDutyDetectorFindings(ctx, client, detectorID, region, identity, findingsCfg, budget, now, tally)
 			if err != nil {
 				return nil, err
 			}
@@ -150,6 +151,9 @@ func listGuardDutyWithBudget(ctx context.Context, cfg aws.Config, identity Verif
 		records = append(records, row)
 	}
 	claim.commit(budget)
+	if !findingsCfg.FindingsDisabled {
+		logForeignAccountSkips(ctx, "guardduty", region, identity.AccountID, tally)
+	}
 	return records, optionalReadDeniedFromSlice(denials)
 }
 

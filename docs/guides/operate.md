@@ -35,6 +35,16 @@ Each run leaves you three things:
   `aws_warning` facts means "read what we could, these calls
   were denied." Treat partial as information, not failure.
 
+Loaders for GuardDuty, Security Hub, and Inspector v2 also write one
+JSON log line per service and region to stderr, with `account_id`,
+`region`, `service`, and `skipped_foreign_account`: how many findings
+from other accounts were dropped (see
+[delegated administrators](../reference/configuration.md#delegated-administrator-accounts)).
+A non-zero count on a scope you did not expect to be a delegated
+administrator is worth a look. A `fan-out rejected foreign-account
+observations` warning means a loader let one through, and the guard
+caught it.
+
 The manifest declares a metrics prefix
 (`eshu_dp_aws_cloud_collector_`), but let's be clear: this
 one-shot binary serves no metrics endpoint. Don't go looking

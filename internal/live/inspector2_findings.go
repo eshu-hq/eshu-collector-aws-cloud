@@ -64,6 +64,7 @@ func inspector2StreamFindings(
 	budget *findingBudget,
 	acc *inspector2PostureAccumulator,
 	now time.Time,
+	tally *foreignAccountTally,
 ) ([]collector.SecurityFindingObservation, []optionalDenial, error) {
 	if budget == nil {
 		budget = newInspector2FindingBudget(cfg)
@@ -116,7 +117,8 @@ func inspector2StreamFindings(
 		}
 
 		for _, item := range out.Findings {
-			if findingAcct := strings.TrimSpace(aws.ToString(item.AwsAccountId)); findingAcct != "" && accountID != "" && findingAcct != accountID {
+			if findingAccountIsForeign(aws.ToString(item.AwsAccountId), accountID) {
+				tally.skip()
 				continue
 			}
 			findingKey := strings.TrimSpace(aws.ToString(item.FindingArn))

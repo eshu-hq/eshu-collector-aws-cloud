@@ -44,4 +44,10 @@
 // truncated. fix_available, exploit_available, and lookback_days are always
 // applied locally. An explicit null for resource_types or exploit_available
 // fails closed rather than meaning unset.
+//
+// The GuardDuty, Security Hub, and Inspector v2 finding loaders read the claim
+// account only. Each asks AWS for that account server side, drops any finding
+// whose non-blank account differs, and logs one record per service-region
+// with the skipped count. The fan-out into Outcome never rewrites a boundary
+// account: a mismatch is skipped and counted in Outcome.SkippedForeignAccount.
 package live

@@ -91,11 +91,13 @@ func listSecurityHubWithBudget(ctx context.Context, cfg aws.Config, identity Ver
 	var findings []collector.SecurityFindingObservation
 	if !findingsCfg.FindingsDisabled {
 		var findingDenials []optionalDenial
-		findings, findingDenials, err = securityHubAllProductFindings(ctx, client, region, identity, findingsCfg, budget, now)
+		tally := &foreignAccountTally{}
+		findings, findingDenials, err = securityHubAllProductFindings(ctx, client, region, identity, findingsCfg, budget, now, tally)
 		if err != nil {
 			return nil, err
 		}
 		denials = append(denials, findingDenials...)
+		logForeignAccountSkips(ctx, "securityhub", region, identity.AccountID, tally)
 	}
 
 	row := record(hubARN, catalog.ServiceSecurityHub, region, hubName, "hub")

@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"time"
@@ -22,7 +23,7 @@ import (
 // facts instead of the transitional snapshot fact; a previous digest that
 // matches short-circuits to unchanged with no facts.
 func collectLivePlan(ctx context.Context, plan stdioPlan) (sdk.Result, string, error) {
-	return collectLiveWith(ctx, plan, os.LookupEnv, live.Collector{AssumeRole: live.AssumeScopeRole})
+	return collectLiveWith(ctx, plan, os.LookupEnv, live.Collector{AssumeRole: live.AssumeScopeRole, Logger: slog.New(slog.NewJSONHandler(os.Stderr, nil))})
 }
 
 // liveCollectionDeadline bounds AWS reads so fact building and emission

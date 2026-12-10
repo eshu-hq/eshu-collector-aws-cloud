@@ -44,6 +44,7 @@ func securityHubAllProductFindings(
 	cfg SecurityHubFindingsConfig,
 	budget *findingBudget,
 	now time.Time,
+	tally *foreignAccountTally,
 ) ([]collector.SecurityFindingObservation, []optionalDenial, error) {
 	if cfg.FindingsDisabled {
 		return nil, nil, nil
@@ -64,7 +65,7 @@ func securityHubAllProductFindings(
 
 	for _, product := range products {
 		prodFindings, prodDenials, accessDenied, err := securityHubProductFindings(
-			ctx, client, product, region, identity, cfg, perProductCap, budget, seenDedup, now,
+			ctx, client, product, region, identity, cfg, perProductCap, budget, seenDedup, now, tally,
 		)
 		if err != nil {
 			return nil, nil, err
@@ -89,14 +90,15 @@ func securityHubProductFindings(
 	budget *findingBudget,
 	seenDedup map[string]struct{},
 	now time.Time,
+	tally *foreignAccountTally,
 ) ([]collector.SecurityFindingObservation, []optionalDenial, bool, error) {
 	claimLimit, remainingClaim := budget.snapshot()
-	filters := securityHubFindingFilters(product, cfg, now)
+	filters := securityHubFindingFilters(product, identity.AccountID, cfg, now)
 	sortCriteria := securityHubSortCriteria()
 	productResource := "product:" + product
 
 	if remainingClaim <= 0 {
-		hasMore, denials, denied, err := securityHubProductHasAdditionalFindings(ctx, client, product, productResource, filters, sortCriteria, cfg.MinSeverity)
+		hasMore, denials, denied, err := securityHubProductHasAdditionalFindings(ctx, client, product, productResource, identity.AccountID, filters, sortCriteria, cfg.MinSeverity)
 		if err != nil {
 			return nil, nil, false, err
 		}
@@ -143,6 +145,10 @@ func securityHubProductFindings(
 		}
 
 		for _, item := range out.Findings {
+			if findingAccountIsForeign(aws.ToString(item.AwsAccountId), identity.AccountID) {
+				tally.skip()
+				continue
+			}
 			if !securityHubFindingMeetsMinSeverity(item, cfg.MinSeverity) {
 				continue
 			}
@@ -192,7 +198,7 @@ func securityHubProductFindings(
 func securityHubProductHasAdditionalFindings(
 	ctx context.Context,
 	client *awssecurityhub.Client,
-	product, productResource string,
+	product, productResource, accountID string,
 	filters *securityhubtypes.AwsSecurityFindingFilters,
 	sortCriteria []securityhubtypes.SortCriterion,
 	minSeverity string,
@@ -209,6 +215,9 @@ func securityHubProductHasAdditionalFindings(
 		return false, nil, false, fmt.Errorf("securityhub get findings (%s): %w", product, err)
 	}
 	for _, item := range out.Findings {
+		if findingAccountIsForeign(aws.ToString(item.AwsAccountId), accountID) {
+			continue
+		}
 		if !securityHubFindingMeetsMinSeverity(item, minSeverity) {
 			continue
 		}
@@ -238,7 +247,7 @@ func securityHubSortCriteria() []securityhubtypes.SortCriterion {
 	}
 }
 
-func securityHubFindingFilters(product string, cfg SecurityHubFindingsConfig, now time.Time) *securityhubtypes.AwsSecurityFindingFilters {
+func securityHubFindingFilters(product, accountID string, cfg SecurityHubFindingsConfig, now time.Time) *securityhubtypes.AwsSecurityFindingFilters {
 	filters := &securityhubtypes.AwsSecurityFindingFilters{
 		RecordState: []securityhubtypes.StringFilter{{
 			Comparison: securityhubtypes.StringFilterComparisonEquals,
@@ -252,6 +261,7 @@ func securityHubFindingFilters(product string, cfg SecurityHubFindingsConfig, no
 			Comparison: securityhubtypes.StringFilterComparisonEquals,
 			Value:      aws.String(product),
 		}},
+		AwsAccountId: securityHubAccountFilter(accountID),
 	}
 	if labels := securityHubMinSeverityFilterLabels(cfg.MinSeverity); len(labels) > 0 {
 		sevFilters := make([]securityhubtypes.StringFilter, 0, len(labels))

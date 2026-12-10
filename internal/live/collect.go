@@ -52,7 +52,8 @@ type Collector struct {
 	// attempts; nil selects it, capped at Config.Retry's max backoff. Tests
 	// inject a zero-delay backoff so retries run without real sleeps.
 	Backoff retry.BackoffDelayer
-	// Logger receives the end-of-pass retry and claim-budget signals; nil
+	// Logger receives the end-of-pass retry and claim-budget signals and one
+	// record per service-region for the foreign-account findings skipped; nil
 	// selects slog.Default.
 	Logger *slog.Logger
 }
@@ -98,6 +99,11 @@ type Outcome struct {
 	VulnerabilityPostures   []collector.VulnerabilityPostureObservation
 	TrustedAdvisorChecks    []collector.TrustedAdvisorCheckObservation
 	TrustedAdvisorResources []collector.TrustedAdvisorResourceObservation
+	// SkippedForeignAccount counts security findings and vulnerability
+	// postures the fan-out rejected because their boundary account differs
+	// from the claim account. Loaders filter foreign accounts first, so a
+	// non-zero count means a loader let one through.
+	SkippedForeignAccount int
 }
 
 func (c Collector) now() time.Time {
@@ -144,6 +150,7 @@ func (c Collector) loaders() map[string]Loader {
 // and once ctx expires the remaining pairs degrade to warnings instead of
 // failing the claim.
 func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, error) {
+	ctx = contextWithLogger(ctx, c.Logger)
 	registry := c.loaders()
 	if c.Loaders == nil {
 		if slices.Contains(config.Services, "ecs") {
@@ -201,7 +208,7 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 				deferred = append(deferred, deferredService{service: service, load: load, err: err})
 				continue
 			}
-			if outcome.recordServiceResult(config.AccountID, service, region, listed, err) {
+			if outcome.recordServiceResult(ctx, config.AccountID, service, region, listed, err) {
 				ordinaryFailure = true
 			}
 		}

@@ -54,6 +54,30 @@ The supported service names are listed in
 `allowed_services` is rejected, so a typo fails loudly instead of
 silently collecting less than you asked for.
 
+## Delegated administrator accounts
+
+A claim reads one account. For GuardDuty, Security Hub, and Inspector v2
+that means the scope account's own findings, even when the account is the
+delegated administrator and AWS would happily return member-account
+findings through the same API.
+
+The collector asks AWS for the claim account only (a Security Hub
+`AwsAccountId` filter, a GuardDuty `accountId` criterion, an Inspector v2
+`awsAccountId` filter). It also drops any finding whose account differs
+from the claim account, and logs the count (see
+[operate](../guides/operate.md)). Caps and page budgets therefore count
+the scope account's own findings only. A finding with no account of its
+own falls back to the claim account. `scope_id` stays the claim scope.
+
+What this means in practice:
+
+- A member account's findings come only from that member's own
+  activation. A member with no activation is not covered.
+- Delegated-administrator, organization-wide collection is not
+  supported. Treat it as a follow-up, not a setting you can turn on.
+- `affected_resources` is unchanged: a finding in the claim account can
+  still point at a resource that lives in another account.
+
 ## Time and size budgets
 
 One claim must finish within `claimTimeoutSeconds`, 300 seconds by

@@ -79,7 +79,7 @@ func (c Collector) openRegion(ctx context.Context, config Config, region string)
 // recordServiceResult folds one service read into the outcome and reports
 // whether it was an ordinary failure (no usable records). Optional denials
 // keep the surviving records beside their warnings.
-func (o *Outcome) recordServiceResult(accountID, service, region string, listed []collector.Record, err error) (failed bool) {
+func (o *Outcome) recordServiceResult(ctx context.Context, accountID, service, region string, listed []collector.Record, err error) (failed bool) {
 	if err != nil {
 		var denied *optionalReadDenied
 		if errors.As(err, &denied) && len(denied.denials) > 0 {
@@ -101,8 +101,12 @@ func (o *Outcome) recordServiceResult(accountID, service, region string, listed 
 			return true
 		}
 	}
+	skippedBefore := o.SkippedForeignAccount
 	for _, item := range listed {
 		o.appendRecordObservations(item, accountID)
+	}
+	if n := o.SkippedForeignAccount - skippedBefore; n > 0 {
+		logFanOutForeignAccountSkips(ctx, service, region, accountID, n)
 	}
 	return false
 }
@@ -162,7 +166,7 @@ func (c Collector) retryThrottled(ctx context.Context, outcome *Outcome, account
 		if ctx.Err() != nil || (bounded && remaining < 2*reader.retry.maxBackoff) {
 			log.Warn("throttled service retry skipped: claim budget too small",
 				append(remainingBudgetAttrs(remaining, bounded), "required_budget_ms", (2*reader.retry.maxBackoff).Milliseconds())...)
-			ordinaryFailure = outcome.recordServiceResult(accountID, d.service, region, nil, d.err) || ordinaryFailure
+			ordinaryFailure = outcome.recordServiceResult(ctx, accountID, d.service, region, nil, d.err) || ordinaryFailure
 			continue
 		}
 		log.Info("throttled service retry attempted", remainingBudgetAttrs(remaining, bounded)...)
@@ -170,7 +174,7 @@ func (c Collector) retryThrottled(ctx context.Context, outcome *Outcome, account
 		if deadlineHit && inFlight == "" {
 			inFlight = d.service
 		}
-		if outcome.recordServiceResult(accountID, d.service, region, listed, err) {
+		if outcome.recordServiceResult(ctx, accountID, d.service, region, listed, err) {
 			_, code := loaderErrorClass(err)
 			log.Warn("throttled service retry exhausted", "error_code", code)
 			ordinaryFailure = true

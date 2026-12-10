@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2025-2026 eshu-hq
+
+package live
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	guarddutytypes "github.com/aws/aws-sdk-go-v2/service/guardduty/types"
+	securityhubtypes "github.com/aws/aws-sdk-go-v2/service/securityhub/types"
+)
+
+// A delegated-administrator account reads member-account findings through its
+// own GuardDuty, Security Hub, and Inspector v2 APIs. A claim scope is one
+// account, and a member's findings belong to that member's own activation, so
+// every finding loader asks AWS for the claim account only (server side) and
+// also drops any finding whose non-blank account differs (local check). The
+// helpers here are shared by those three loaders and by the fan-out guard.
+
+type loggerContextKey struct{}
+
+// contextWithLogger attaches the collector logger so loaders deep in the call
+// tree can emit one operator-facing record per service-region without every
+// loader signature carrying a logger. A nil logger leaves ctx unchanged.
+func contextWithLogger(ctx context.Context, logger *slog.Logger) context.Context {
+	if logger == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, loggerContextKey{}, logger)
+}
+
+// loggerFromContext returns the collector logger, or slog.Default when the
+// caller attached none.
+func loggerFromContext(ctx context.Context) *slog.Logger {
+	if logger, ok := ctx.Value(loggerContextKey{}).(*slog.Logger); ok {
+		return logger
+	}
+	return slog.Default()
+}
+
+// foreignAccountTally counts findings a loader skipped because they belong to
+// an account other than the claim account. One tally covers one service-region
+// read; a nil tally discards counts.
+type foreignAccountTally struct{ skipped int }
+
+func (t *foreignAccountTally) skip() {
+	if t != nil {
+		t.skipped++
+	}
+}
+
+func (t *foreignAccountTally) count() int {
+	if t == nil {
+		return 0
+	}
+	return t.skipped
+}
+
+// findingAccountIsForeign reports whether a finding names an account other
+// than the claim account. A blank finding account is not foreign: the mappers
+// fall back to the claim account for it.
+func findingAccountIsForeign(findingAccount, claimAccount string) bool {
+	finding := strings.TrimSpace(findingAccount)
+	claim := strings.TrimSpace(claimAccount)
+	return finding != "" && claim != "" && finding != claim
+}
+
+// logForeignAccountSkips emits the one structured record per service-region
+// that tells an operator how many foreign-account findings the loader dropped.
+func logForeignAccountSkips(ctx context.Context, service, region, accountID string, tally *foreignAccountTally) {
+	loggerFromContext(ctx).LogAttrs(ctx, slog.LevelInfo, "skipped foreign-account findings",
+		slog.String("account_id", accountID),
+		slog.String("region", region),
+		slog.String("service", service),
+		slog.Int("skipped_foreign_account", tally.count()),
+	)
+}
+
+// logFanOutForeignAccountSkips reports observations the fan-out guard rejected
+// after a loader returned them. Loaders filter foreign accounts first, so this
+// record signals a loader that let one through.
+func logFanOutForeignAccountSkips(ctx context.Context, service, region, accountID string, skipped int) {
+	loggerFromContext(ctx).LogAttrs(ctx, slog.LevelWarn, "fan-out rejected foreign-account observations",
+		slog.String("account_id", accountID),
+		slog.String("region", region),
+		slog.String("service", service),
+		slog.Int("skipped_foreign_account", skipped),
+	)
+}
+
+// securityHubAccountFilter restricts GetFindings to the claim account, or
+// returns nil when the claim account is blank.
+func securityHubAccountFilter(accountID string) []securityhubtypes.StringFilter {
+	acct := strings.TrimSpace(accountID)
+	if acct == "" {
+		return nil
+	}
+	return []securityhubtypes.StringFilter{{
+		Comparison: securityhubtypes.StringFilterComparisonEquals,
+		Value:      aws.String(acct),
+	}}
+}
+
+// guardDutyAccountCondition restricts ListFindings to the claim account.
+func guardDutyAccountCondition(accountID string) guarddutytypes.Condition {
+	return guarddutytypes.Condition{Equals: []string{strings.TrimSpace(accountID)}}
+}

@@ -106,12 +106,22 @@ func configureGuardDutyLoader(registry map[string]Loader, cfg Config, now func()
 	})
 }
 
-func appendRecordSecurityFindings(dst []collector.SecurityFindingObservation, src []collector.SecurityFindingObservation, accountID string) []collector.SecurityFindingObservation {
+// appendRecordSecurityFindings fans loader findings into dst under the claim
+// account. A blank boundary account takes the claim account. A boundary
+// account that differs from the claim account is skipped and counted, never
+// rewritten: stamping the claim account onto a member account's finding would
+// attribute it to the wrong account.
+func appendRecordSecurityFindings(dst []collector.SecurityFindingObservation, src []collector.SecurityFindingObservation, accountID string) ([]collector.SecurityFindingObservation, int) {
+	var skipped int
 	for _, finding := range src {
+		if findingAccountIsForeign(finding.Boundary.AccountID, accountID) {
+			skipped++
+			continue
+		}
 		finding.Boundary.AccountID = accountID
 		dst = append(dst, finding)
 	}
-	return dst
+	return dst, skipped
 }
 
 func guardDutyDetectorFindings(
@@ -122,6 +132,7 @@ func guardDutyDetectorFindings(
 	cfg GuardDutyFindingsConfig,
 	budget *findingBudget,
 	now time.Time,
+	tally *foreignAccountTally,
 ) ([]collector.SecurityFindingObservation, []optionalDenial, error) {
 	if cfg.FindingsDisabled {
 		return nil, nil, nil
@@ -130,7 +141,7 @@ func guardDutyDetectorFindings(
 		budget = newGuardDutyFindingBudget(cfg)
 	}
 	claimLimit, detectorCap := budget.snapshot()
-	criteria := guardDutyFindingCriteria(cfg, now)
+	criteria := guardDutyFindingCriteria(cfg, identity.AccountID, now)
 	sortCriteria := &guarddutytypes.SortCriteria{
 		AttributeName: aws.String("updatedAt"),
 		OrderBy:       guarddutytypes.OrderByDesc,
@@ -237,6 +248,10 @@ func guardDutyDetectorFindings(
 			return nil, nil, fmt.Errorf("guardduty get findings: %w", err)
 		}
 		for _, item := range out.Findings {
+			if findingAccountIsForeign(aws.ToString(item.AccountId), identity.AccountID) {
+				tally.skip()
+				continue
+			}
 			if cfg.MinSeverity != nil && !guardDutyFindingMeetsMinSeverity(item.Severity, *cfg.MinSeverity) {
 				continue
 			}
@@ -304,9 +319,12 @@ func guardDutyFindingMeetsMinSeverity(severity *float64, minSeverity float64) bo
 	return *severity >= minSeverity
 }
 
-func guardDutyFindingCriteria(cfg GuardDutyFindingsConfig, now time.Time) *guarddutytypes.FindingCriteria {
+func guardDutyFindingCriteria(cfg GuardDutyFindingsConfig, accountID string, now time.Time) *guarddutytypes.FindingCriteria {
 	criterion := map[string]guarddutytypes.Condition{
 		"service.archived": {Equals: []string{"false"}},
+	}
+	if strings.TrimSpace(accountID) != "" {
+		criterion["accountId"] = guardDutyAccountCondition(accountID)
 	}
 	if cfg.MinSeverity != nil && *cfg.MinSeverity > 0 {
 		floor := int64(math.Floor(*cfg.MinSeverity))

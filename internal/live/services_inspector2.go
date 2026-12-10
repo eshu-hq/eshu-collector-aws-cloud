@@ -126,11 +126,13 @@ func listInspector2WithBudget(ctx context.Context, cfg aws.Config, identity Veri
 		denials = append(denials, covDenials...)
 
 		var findingDenials []optionalDenial
-		findings, findingDenials, err = inspector2StreamFindings(ctx, client, region, identity, findingsCfg, budget, acc, now)
+		tally := &foreignAccountTally{}
+		findings, findingDenials, err = inspector2StreamFindings(ctx, client, region, identity, findingsCfg, budget, acc, now, tally)
 		if err != nil {
 			return nil, err
 		}
 		denials = append(denials, findingDenials...)
+		logForeignAccountSkips(ctx, "inspector2", region, identity.AccountID, tally)
 		postures = acc.observations(now)
 	}
 
