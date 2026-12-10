@@ -117,7 +117,7 @@ func inspector2StreamFindings(
 		}
 
 		for _, item := range out.Findings {
-			if findingAccountIsForeign(aws.ToString(item.AwsAccountId), accountID) {
+			if findingAccountIsForeign(inspector2FindingAccount(item, identity), accountID) {
 				tally.skip()
 				continue
 			}

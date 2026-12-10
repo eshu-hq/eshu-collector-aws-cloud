@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -324,6 +325,11 @@ func TestInspector2LogsSkippedForeignAccountFindingCount(t *testing.T) {
 	}
 	if len(outcome.SecurityFindings) != 1 || outcome.SecurityFindings[0].Boundary.AccountID != claimAccount {
 		t.Fatalf("findings = %+v, want exactly the own-account finding", outcome.SecurityFindings)
+	}
+	for _, posture := range outcome.VulnerabilityPostures {
+		if strings.Contains(posture.ResourceID, "i-m1") || strings.Contains(posture.ResourceID, "i-m2") {
+			t.Fatalf("posture %q belongs to a skipped foreign-account finding's resource", posture.ResourceID)
+		}
 	}
 	requireSkipRecord(t, sink, "inspector2", 2)
 }

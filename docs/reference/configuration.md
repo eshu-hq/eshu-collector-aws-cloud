@@ -64,7 +64,7 @@ findings through the same API.
 The collector asks AWS for the claim account only (a Security Hub
 `AwsAccountId` filter, a GuardDuty `accountId` criterion, an Inspector v2
 `awsAccountId` filter). It also drops any finding whose account differs
-from the claim account, and logs the count (see
+from the claim account, and logs the counts (see
 [operate](../guides/operate.md)). Caps and page budgets therefore count
 the scope account's own findings only. A finding with no account of its
 own falls back to the claim account. `scope_id` stays the claim scope.
@@ -72,11 +72,12 @@ own falls back to the claim account. `scope_id` stays the claim scope.
 What this means in practice:
 
 - Inspector v2 vulnerability posture rows whose resource account differs
-  from the claim account are skipped and counted, never re-attributed to
-  the claim account. The skip count shows up in the
-  `fan-out rejected foreign-account observations` warning for that
-  service and region. The `skipped foreign-account findings` record counts
-  findings only.
+  from the claim account are dropped and counted, never re-attributed to
+  the claim account. The count is `skipped_foreign_account_postures` on the
+  per-service-region `skipped foreign-account findings` log record, next to
+  `skipped_foreign_account`, the findings count.
+- An Inspector v2 finding with no `awsAccountId` is judged by the account in
+  its finding ARN, the same account it would be stamped with.
 - The GuardDuty archived-findings count on the detector resource covers the
   claim account only, like the findings.
 - A member account's findings come only from that member's own

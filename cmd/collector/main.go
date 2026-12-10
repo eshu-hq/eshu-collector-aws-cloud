@@ -99,7 +99,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) err
 			snapshotWalk, snapshotResume = snapshotMode(plan.protocol, plan.continuation)
 			if !snapshotResume {
 				result, outcomeDigest, err = runCollectWithTimeout(func(ctx context.Context) (sdk.Result, string, error) {
-					return collectStdioPlan(ctx, plan)
+					return collectStdioPlan(ctx, plan, stderr)
 				}, limits)
 			}
 		}
@@ -323,9 +323,9 @@ func parseSDKStdio(stdin io.Reader) (stdioPlan, error) {
 // collectStdioPlan runs the file read and Collect for a parsed request
 // under the caller's wall-time bound. Live-mode plans list live AWS
 // resources and Collect the built report instead.
-func collectStdioPlan(ctx context.Context, plan stdioPlan) (sdk.Result, string, error) {
+func collectStdioPlan(ctx context.Context, plan stdioPlan, stderr io.Writer) (sdk.Result, string, error) {
 	if plan.liveMode {
-		return collectLivePlan(ctx, plan)
+		return collectLivePlan(ctx, plan, stderr)
 	}
 	file, err := os.Open(plan.inputPath)
 	if err != nil {

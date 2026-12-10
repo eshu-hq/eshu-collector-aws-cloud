@@ -27,6 +27,15 @@ const (
 	inspector2MaxRemediationRunes = 256
 )
 
+// inspector2FindingAccount resolves the account a finding is stamped with: its
+// own AwsAccountId, else the account in its finding ARN, else the claim
+// account. The loader's foreign-account check uses this same resolution so a
+// finding is skipped exactly when the mapper would stamp a different account.
+func inspector2FindingAccount(f inspectortypes.Finding, identity VerifiedIdentity) string {
+	parsedARN, _ := parseOptionalARN(strings.TrimSpace(aws.ToString(f.FindingArn)))
+	return firstNonBlankString(aws.ToString(f.AwsAccountId), parsedARN.AccountID, identity.AccountID)
+}
+
 func mapInspector2Finding(f inspectortypes.Finding, region string, identity VerifiedIdentity) (collector.SecurityFindingObservation, bool) {
 	findingID := strings.TrimSpace(aws.ToString(f.FindingArn))
 	if findingID == "" {
@@ -40,7 +49,7 @@ func mapInspector2Finding(f inspectortypes.Finding, region string, identity Veri
 	}
 
 	findingRegion := firstNonBlankString(inspector2FirstResourceRegion(f.Resources), parsedARN.Region, region)
-	findingAccount := firstNonBlankString(aws.ToString(f.AwsAccountId), parsedARN.AccountID, identity.AccountID)
+	findingAccount := inspector2FindingAccount(f, identity)
 	partition := firstNonBlankString(inspector2FirstResourcePartition(f.Resources), parsedARN.Partition, identity.Partition, partitionForRegion(findingRegion))
 
 	sevLabel, sevScore := inspector2SeverityLabelAndScore(f.Severity, f.InspectorScore)

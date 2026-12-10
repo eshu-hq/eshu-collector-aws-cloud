@@ -101,8 +101,9 @@ type Outcome struct {
 	TrustedAdvisorResources []collector.TrustedAdvisorResourceObservation
 	// SkippedForeignAccount counts security findings and vulnerability
 	// postures the fan-out rejected because their boundary account differs
-	// from the claim account. Loaders filter foreign accounts first, so a
-	// non-zero count means a loader let one through.
+	// from the claim account. Every loader filters foreign accounts first
+	// (findings by their resolved account, Inspector v2 postures by their
+	// resource account), so a non-zero count means a loader let one through.
 	SkippedForeignAccount int
 }
 

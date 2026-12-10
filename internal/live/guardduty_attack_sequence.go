@@ -365,6 +365,10 @@ func guardDutyArchivedFindingCounts(
 	criterion := map[string]guarddutytypes.Condition{
 		"service.archived": {Equals: []string{"true"}},
 	}
+	// AWS documents the accountId criterion under ListFindings;
+	// GetFindingsStatistics shares the same FindingCriteria type, so the
+	// criterion is sent here too. Live acceptance of it by
+	// GetFindingsStatistics is checked after the next QA deploy.
 	if strings.TrimSpace(accountID) != "" {
 		criterion["accountId"] = guardDutyAccountCondition(accountID)
 	}

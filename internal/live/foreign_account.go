@@ -11,6 +11,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	guarddutytypes "github.com/aws/aws-sdk-go-v2/service/guardduty/types"
 	securityhubtypes "github.com/aws/aws-sdk-go-v2/service/securityhub/types"
+	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 )
 
 // A delegated-administrator account reads member-account findings through its
@@ -41,14 +42,21 @@ func loggerFromContext(ctx context.Context) *slog.Logger {
 	return slog.Default()
 }
 
-// foreignAccountTally counts findings a loader skipped because they belong to
-// an account other than the claim account. One tally covers one service-region
-// read; a nil tally discards counts.
-type foreignAccountTally struct{ skipped int }
+// foreignAccountTally counts what a loader skipped because it belongs to an
+// account other than the claim account: findings, and for Inspector v2 the
+// vulnerability postures whose resource lives in another account. One tally
+// covers one service-region read; a nil tally discards counts.
+type foreignAccountTally struct{ skipped, skippedPostures int }
 
 func (t *foreignAccountTally) skip() {
 	if t != nil {
 		t.skipped++
+	}
+}
+
+func (t *foreignAccountTally) skipPosture() {
+	if t != nil {
+		t.skippedPostures++
 	}
 }
 
@@ -57,6 +65,13 @@ func (t *foreignAccountTally) count() int {
 		return 0
 	}
 	return t.skipped
+}
+
+func (t *foreignAccountTally) postureCount() int {
+	if t == nil {
+		return 0
+	}
+	return t.skippedPostures
 }
 
 // findingAccountIsForeign reports whether a finding names an account other
@@ -69,14 +84,37 @@ func findingAccountIsForeign(findingAccount, claimAccount string) bool {
 }
 
 // logForeignAccountSkips emits the one structured record per service-region
-// that tells an operator how many foreign-account findings the loader dropped.
+// that tells an operator how many foreign-account findings and postures the
+// loader dropped. Loaders defer it at entry, so the record appears whenever the
+// loader runs, on every exit path, with zero counts when nothing was skipped.
 func logForeignAccountSkips(ctx context.Context, service, region, accountID string, tally *foreignAccountTally) {
 	loggerFromContext(ctx).LogAttrs(ctx, slog.LevelInfo, "skipped foreign-account findings",
 		slog.String("account_id", accountID),
 		slog.String("region", region),
 		slog.String("service", service),
 		slog.Int("skipped_foreign_account", tally.count()),
+		slog.Int("skipped_foreign_account_postures", tally.postureCount()),
 	)
+}
+
+// dropForeignAccountPostures removes vulnerability postures whose boundary
+// account differs from the claim account, counting each in the tally. A posture
+// is keyed by its resource's account, which can differ from the claim account
+// when a finding or coverage row names a resource owned elsewhere.
+func dropForeignAccountPostures(
+	postures []collector.VulnerabilityPostureObservation,
+	claimAccount string,
+	tally *foreignAccountTally,
+) []collector.VulnerabilityPostureObservation {
+	kept := postures[:0:0]
+	for _, posture := range postures {
+		if findingAccountIsForeign(posture.Boundary.AccountID, claimAccount) {
+			tally.skipPosture()
+			continue
+		}
+		kept = append(kept, posture)
+	}
+	return kept
 }
 
 // logFanOutForeignAccountSkips reports observations the fan-out guard rejected

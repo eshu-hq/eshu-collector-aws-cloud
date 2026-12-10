@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"strings"
@@ -22,8 +23,18 @@ import (
 // It also reports the typed-evidence digest so freshness keys off typed
 // facts instead of the transitional snapshot fact; a previous digest that
 // matches short-circuits to unchanged with no facts.
-func collectLivePlan(ctx context.Context, plan stdioPlan) (sdk.Result, string, error) {
-	return collectLiveWith(ctx, plan, os.LookupEnv, live.Collector{AssumeRole: live.AssumeScopeRole, Logger: slog.New(slog.NewJSONHandler(os.Stderr, nil))})
+func collectLivePlan(ctx context.Context, plan stdioPlan, stderr io.Writer) (sdk.Result, string, error) {
+	return collectLiveWith(ctx, plan, os.LookupEnv, liveCollector(stderr))
+}
+
+// liveCollector builds the production live collector. Its structured log
+// records go to stderr, the stream the health line already uses, so stdout
+// stays the single result document.
+func liveCollector(stderr io.Writer) live.Collector {
+	return live.Collector{
+		AssumeRole: live.AssumeScopeRole,
+		Logger:     slog.New(slog.NewJSONHandler(stderr, nil)),
+	}
 }
 
 // liveCollectionDeadline bounds AWS reads so fact building and emission
