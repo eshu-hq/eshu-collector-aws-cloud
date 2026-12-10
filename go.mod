@@ -44,6 +44,8 @@ require github.com/aws/aws-sdk-go-v2/service/securityhub v1.88.3
 
 require github.com/aws/aws-sdk-go-v2/service/inspector2 v1.65.4
 
+require github.com/aws/aws-sdk-go-v2/service/trustedadvisor v1.25.0
+
 require (
 	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.26 // indirect
 	github.com/aws/aws-sdk-go-v2/credentials v1.20.17

@@ -36,12 +36,12 @@ and local runs. A present-but-empty value counts as absent.
 
 ## What it can read
 
-The collector can read 28 services, per `SupportedServices`
+The collector can read 29 services, per `SupportedServices`
 in `internal/live/config.go`: `apigateway`, `autoscaling`, `cloudfront`,
 `cloudtrail`, `cloudwatchlogs`, `dynamodb`, `ec2`, `ecr`, `ecs`, `eks`,
 `elbv2`, `eventbridge`, `guardduty`, `iam`, `inspector2`, `kms`, `lambda`, `opensearch`,
 `rds`, `route53`, `s3`, `secretsmanager`, `securityhub`, `sns`, `sqs`, `ssm`,
-`vpc`, and `wafv2`.
+`trustedadvisor`, `vpc`, and `wafv2`.
 Other names are rejected. Reader depth varies by service,
 so read that list as "what the code can read," not "every
 setting gets reported."
@@ -81,7 +81,14 @@ errors degrade to a `service_skipped` `aws_warning`; `AccessDenied` on
 `BatchGetAccountStatus`, `ListCoverage`, `ListFindingAggregations`, or
 `ListFindings` degrades to a `permission_denied` `aws_warning` while preserving
 any emitted `aws_inspector2_account` and marking incomplete posture facts
-`TRUNCATED`).
+`TRUNCATED`); and Trusted Advisor v2 reads (global once-per-account scan in the
+control-plane region using `ListRecommendations` and
+`ListRecommendationResources`; accounts without Business/Enterprise Support
+returning `SubscriptionRequiredException` or `OptInRequired` degrade cleanly to
+a `service_skipped` `aws_warning`, and `AccessDeniedException` on
+`ListRecommendations` or `ListRecommendationResources` degrades to a
+`permission_denied` `aws_warning` while preserving any emitted
+`cloud_trusted_advisor_check` facts).
 
 Hold onto this rule: a warning proves a thing was unread. It
 never proves the thing is absent.

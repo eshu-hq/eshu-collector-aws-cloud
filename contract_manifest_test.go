@@ -34,6 +34,8 @@ var wave0CoreKinds = []string{
 	AWSKindS3ExternalPrincipalGrant,
 	CloudKindSecurityFinding,
 	CloudKindResourceVulnerabilityPosture,
+	CloudKindTrustedAdvisorCheck,
+	CloudKindTrustedAdvisorResource,
 }
 
 var wave0TransitionalKinds = []string{

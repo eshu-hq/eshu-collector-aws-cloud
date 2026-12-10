@@ -190,6 +190,9 @@ const (
 	// ServiceInspector2 identifies the regional Amazon Inspector v2 metadata
 	// scan slice.
 	ServiceInspector2 = "inspector2"
+	// ServiceTrustedAdvisor identifies the account-global AWS Trusted Advisor
+	// v2 posture and recommendation read slice.
+	ServiceTrustedAdvisor = "trustedadvisor"
 )
 
 const (

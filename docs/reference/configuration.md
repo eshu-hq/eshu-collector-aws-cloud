@@ -15,7 +15,7 @@ before it reads anything, which is what you'd hope for.
 |---|---|---|
 | `target_scopes.account_id` | Yes | One 12-digit AWS account per claim |
 | `allowed_regions` | Yes | Non-empty region allowlist |
-| `allowed_services` | Yes | Non-empty list, drawn from the 28 supported names |
+| `allowed_services` | Yes | Non-empty list, drawn from the 29 supported names |
 | `target_scopes.assume_role` | No | Cross-account mode: `mode: central_assume_role`, `role_arn`, `external_id` |
 | `source.sourceURI` | No | Label for emitted facts. Defaults to `aws://<account>`. Must carry no credentials |
 | `source.redactionKeyEnv` | With `ecs` | Must be exactly `ESHU_AWS_REDACTION_KEY`. It names the env var, never the key value |
@@ -38,6 +38,12 @@ before it reads anything, which is what you'd hope for.
 | `inspector2.findings.fix_available` | No | Optional boolean filter (`true` -> `YES`, `false` -> `NO`) restricting raw `cloud_security_finding` emission by fix availability |
 | `inspector2.findings.max_finding_pages` | No | Safety cap on `ListFindings` pages streamed per region (`>= 1`). Default `1000` (100,000 findings); hitting the limit marks affected posture facts `scan_status: "TRUNCATED"` and `truncated: true` |
 | `inspector2.findings.max_coverage_pages` | No | Safety cap on `ListCoverage` pages streamed per region (`>= 1`). Default `1000`; hitting the limit marks affected posture facts `scan_status: "TRUNCATED"` and `truncated: true` |
+| `trustedadvisor.max_checks` | No | Maximum Trusted Advisor recommendations collected per claim (`>= 1`). Default `500` |
+| `trustedadvisor.max_resources` | No | Maximum `cloud_trusted_advisor_resource` facts collected across all recommendations per claim (`>= 0`, `0` skips `ListRecommendationResources` while preserving `cloud_trusted_advisor_check`). Default `2000` |
+| `trustedadvisor.max_resources_per_check` | No | Per-recommendation resource cap (`>= 0`, `0` disables resource listing while preserving checks). Default `200` |
+| `trustedadvisor.include_ok_resources` | No | Whether `OK` recommendation resources are emitted alongside `ERROR` and `WARNING` resources. Default `true` |
+| `trustedadvisor.pillars` | No | Optional Trusted Advisor pillar allowlist (`security`, `fault_tolerance`, `operational_excellence`, `performance`, `service_limits`, `cost_optimizing`). Defaults to all pillars |
+| `trustedadvisor.control_plane_region` | No | Optional control-plane region override for global Trusted Advisor reads. Defaults to `us-east-1` on commercial AWS |
 
 The supported service names are listed in
 [how it works](../concepts/contracts.md). Anything else in
@@ -79,9 +85,9 @@ credentials it ended up with really belong to the target account.
 Wrong account, no reads.
 
 See the [IAM read-only policy](iam-readonly-policy.md) for the complete
-list of least-privilege read actions across all 28 supported services,
+list of least-privilege read actions across all 29 supported services,
 including the attack-surface additions (`autoscaling`, `cloudtrail`,
-`guardduty`, `inspector2`, `opensearch`, `securityhub`, `vpc`, `wafv2`, EC2 launch templates, ELBv2 access
+`guardduty`, `inspector2`, `opensearch`, `securityhub`, `trustedadvisor`, `vpc`, `wafv2`, EC2 launch templates, ELBv2 access
 logs and target health, and Route 53 private zone VPC associations). Denials
 surface as failures or structured `aws_warning` facts (the
 [how it works](../concepts/contracts.md) doc explains which). Grant only what

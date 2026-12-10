@@ -42,6 +42,7 @@ var SupportedServices = []string{
 	"sns",
 	"sqs",
 	"ssm",
+	"trustedadvisor",
 	"vpc",
 	"wafv2",
 }
@@ -79,6 +80,7 @@ type Config struct {
 	GuardDutyFindings   GuardDutyFindingsConfig
 	SecurityHubFindings SecurityHubFindingsConfig
 	Inspector2Findings  Inspector2FindingsConfig
+	TrustedAdvisor      TrustedAdvisorConfig
 }
 
 // Supported reports whether name is a live-read service.
@@ -149,6 +151,10 @@ func ParseConfig(config map[string]any) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	taConfig, err := parseTrustedAdvisorConfig(config)
+	if err != nil {
+		return Config{}, err
+	}
 	roleARN, externalID, err := parseCredentials(config, account)
 	if err != nil {
 		return Config{}, err
@@ -172,6 +178,7 @@ func ParseConfig(config map[string]any) (Config, error) {
 	parsed.GuardDutyFindings = gdFindings
 	parsed.SecurityHubFindings = shFindings
 	parsed.Inspector2Findings = inspFindings
+	parsed.TrustedAdvisor = taConfig
 	return parsed, nil
 }
 

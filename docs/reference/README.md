@@ -8,7 +8,7 @@ here for an exact field, limit, or fact kind.
 |---|---|
 | [Configuration](configuration.md) | Live-mode fields, credentials, redaction, and time/size budgets |
 | [Facts](facts.md) | Every emitted fact kind, mirroring `manifest.yaml` |
-| [IAM Read-Only Policy](iam-readonly-policy.md) | Least-privilege IAM read actions across all 28 supported services |
+| [IAM Read-Only Policy](iam-readonly-policy.md) | Least-privilege IAM read actions across all 29 supported services |
 
 Also at the repo root:
 [config.example.yaml](../../config.example.yaml) (annotated

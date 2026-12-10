@@ -65,6 +65,12 @@ func AppendOutcomeFacts(result sdk.Result, outcome Outcome, sourceURI string, li
 	if result, err = collector.AppendLiveVulnerabilityPostures(result, outcome.VulnerabilityPostures, sourceURI, limits); err != nil {
 		return result, "", err
 	}
+	if result, err = collector.AppendLiveTrustedAdvisorChecks(result, outcome.TrustedAdvisorChecks, sourceURI, limits); err != nil {
+		return result, "", err
+	}
+	if result, err = collector.AppendLiveTrustedAdvisorResources(result, outcome.TrustedAdvisorResources, sourceURI, limits); err != nil {
+		return result, "", err
+	}
 	if result, err = collector.AppendLiveWarnings(result, outcome.WarningObservations, sourceURI, limits); err != nil {
 		return result, "", err
 	}

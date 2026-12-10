@@ -132,6 +132,23 @@ func TestAppendOutcomeFactsReturnsTypedEvidenceDigest(t *testing.T) {
 		t.Fatal("digest unchanged after adding a cloud_resource_vulnerability_posture fact")
 	}
 
+	withTA := dnsOutcome
+	withTA.TrustedAdvisorChecks = []collector.TrustedAdvisorCheckObservation{{
+		Boundary: collector.Boundary{AccountID: "123456789012", Region: "us-east-1", ServiceKind: "trustedadvisor"},
+		Provider: "aws", CheckID: "ta-digest-1", DedupKey: "aws:123456789012:ta_check:ta-digest-1",
+		Name: "Digest Check", Status: securityfindingv1.TrustedAdvisorStatusWarning, Source: securityfindingv1.TrustedAdvisorSourceTACheck,
+	}}
+	withTA.TrustedAdvisorResources = []collector.TrustedAdvisorResourceObservation{{
+		Boundary: collector.Boundary{AccountID: "123456789012", Region: "us-east-1", ServiceKind: "trustedadvisor"},
+		Provider: "aws", CheckID: "ta-digest-1", ResourceID: "res-digest-1",
+		DedupKey: "aws:123456789012:ta-digest-1:res-digest-1", Status: securityfindingv1.TrustedAdvisorStatusWarning,
+	}}
+	if _, taDigest, err := AppendOutcomeFacts(newResult(), withTA, "aws:trustedadvisor:us-east-1:digest", collector.DefaultResourceUse()); err != nil {
+		t.Fatal(err)
+	} else if taDigest == firstDigest {
+		t.Fatal("digest unchanged after adding Trusted Advisor facts")
+	}
+
 	emptyOutcome := Outcome{}
 	if _, emptyDigest, err := AppendOutcomeFacts(newResult(), emptyOutcome, "aws:route53:us-east-1:digest", collector.DefaultResourceUse()); err != nil {
 		t.Fatal(err)
