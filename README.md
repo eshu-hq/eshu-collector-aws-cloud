@@ -93,7 +93,7 @@ the host is the Eshu process that starts this collector.
 
 ## Development
 
-Go `1.26.11` (pinned in `go.mod`). Run `make ci` for vet, lint,
+Go `1.26.12` (pinned in `go.mod`). Run `make ci` for vet, lint,
 format, tidy, the line cap, build, test, and race. Tests run on
 fixtures only and never call live AWS.
 
