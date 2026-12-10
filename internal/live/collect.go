@@ -193,7 +193,7 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 				ordinaryFailure = true
 				continue
 			}
-			listed, deadlineHit, err := c.readService(ctx, config.AccountID, reader, service, region, readPassInitial, load)
+			listed, deadlineHit, err := c.readService(ctx, config.AccountID, reader, service, region, readRoundInitial, load)
 			if deadlineHit && inFlight == "" {
 				inFlight = service
 			}

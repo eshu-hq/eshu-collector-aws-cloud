@@ -166,7 +166,7 @@ func (c Collector) retryThrottled(ctx context.Context, outcome *Outcome, account
 			continue
 		}
 		log.Info("throttled service retry attempted", remainingBudgetAttrs(remaining, bounded)...)
-		listed, deadlineHit, err := c.readService(ctx, accountID, reader, d.service, region, readPassEndOfPassRetry, d.load)
+		listed, deadlineHit, err := c.readService(ctx, accountID, reader, d.service, region, readRoundEndRetry, d.load)
 		if deadlineHit && inFlight == "" {
 			inFlight = d.service
 		}

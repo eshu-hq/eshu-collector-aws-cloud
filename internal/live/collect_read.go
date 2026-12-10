@@ -13,8 +13,8 @@ import (
 
 // Read passes, recorded as the "pass" field on each service read log line.
 const (
-	readPassInitial           = "initial"
-	readPassEndOfPassRetry    = "end_of_pass_retry"
+	readRoundInitial          = "initial"
+	readRoundEndRetry         = "end_of_pass_retry"
 	readOutcomeOK             = "ok"
 	readOutcomeOptionalDenial = "optional_denial"
 )

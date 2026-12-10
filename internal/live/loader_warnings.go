@@ -164,7 +164,7 @@ func isConnectionError(err error) bool {
 }
 
 // errServerClosedIdleText is the message of net/http's unexported
-// errServerClosedIdle (net/http/transport.go, go1.26.11:
+// errServerClosedIdle (net/http/transport.go, go1.26.12:
 // errors.New("http: server closed idle connection")). The value is not
 // exported and the transport can surface it unwrapped, so errors.Is cannot
 // reach it and its text is the only identity.
