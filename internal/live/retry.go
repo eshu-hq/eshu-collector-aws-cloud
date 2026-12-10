@@ -5,6 +5,7 @@ package live
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -42,18 +43,30 @@ type retrySettings struct {
 	maxBackoff  time.Duration
 }
 
-// parseRetryConfig reads the optional retry block. Absent fields stay zero;
-// a present field outside its range, a non-integer, or a non-object block
-// fails closed so a typo never silently falls back to a default.
+// parseRetryConfig reads the optional retry block. Absent keys stay zero. A
+// present key fails closed when it is null, outside its range, or not an
+// integer; so does a null or non-object block and any key the block does not
+// define. A typo such as "max_attemps" therefore never silently falls back to
+// a default.
 func parseRetryConfig(config map[string]any) (RetryConfig, error) {
 	var parsed RetryConfig
 	raw, present := config["retry"]
-	if !present || raw == nil {
+	if !present {
 		return parsed, nil
 	}
 	block, ok := raw.(map[string]any)
 	if !ok {
 		return RetryConfig{}, fmt.Errorf("config %q must be an object", "retry")
+	}
+	var unknown []string
+	for key := range block {
+		if key != "max_attempts" && key != "max_backoff_seconds" {
+			unknown = append(unknown, key)
+		}
+	}
+	if len(unknown) > 0 {
+		slices.Sort(unknown)
+		return RetryConfig{}, fmt.Errorf("config %q is not a known key; use max_attempts or max_backoff_seconds", "retry."+unknown[0])
 	}
 	var err error
 	if parsed.MaxAttempts, err = retryBound(block, "max_attempts", minRetryMaxAttempts, maxRetryMaxAttempts); err != nil {
@@ -66,10 +79,10 @@ func parseRetryConfig(config map[string]any) (RetryConfig, error) {
 }
 
 // retryBound reads one optional integer field within [low, high]; absent
-// returns zero.
+// returns zero and an explicit null is rejected.
 func retryBound(block map[string]any, key string, low, high int) (int, error) {
 	raw, present := block[key]
-	if !present || raw == nil {
+	if !present {
 		return 0, nil
 	}
 	var value int

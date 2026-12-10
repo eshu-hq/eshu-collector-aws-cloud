@@ -138,9 +138,11 @@ func isTransportTimeout(err error) bool {
 // retryer only catches through the wrapper below: a truncated response
 // (io.ErrUnexpectedEOF), a close without an answer (bare io.EOF), a write to
 // a closed socket (EPIPE), and net/http's own "server closed idle connection"
-// and "transport connection broken" errors. When one
-// reaches the classifier the SDK already spent its attempts, so the failure
-// is an outage of the path to AWS, not a fault of the read itself.
+// error. net/http wraps a broken connection as "transport connection broken:
+// <cause>"; the wrapper text is never matched, only an unwrapped cause is, so
+// a protocol mismatch such as a malformed HTTP response stays a loader_error.
+// When one reaches the classifier the SDK already spent its attempts, so the
+// failure is an outage of the path to AWS, not a fault of the read itself.
 //
 // smithy-go wraps every HTTP client error in a RequestSendError whose
 // ConnectionError method always reports true, so retry.RetryableConnectionError
@@ -161,17 +163,23 @@ func isConnectionError(err error) bool {
 	return retry.RetryableConnectionError{}.IsErrorRetryable(err) == aws.TrueTernary
 }
 
+// errServerClosedIdleText is the message of net/http's unexported
+// errServerClosedIdle (net/http/transport.go, go1.26.11:
+// errors.New("http: server closed idle connection")). The value is not
+// exported and the transport can surface it unwrapped, so errors.Is cannot
+// reach it and its text is the only identity.
+const errServerClosedIdleText = "http: server closed idle connection"
+
 // peerClosedConnection reports a send error that means the peer dropped the
-// connection. net/http reports the stale-keepalive and broken-connection cases
-// as unexported error values with no methods, so only their text identifies
-// them.
+// connection: a bare or truncated EOF, a write to a closed socket (EPIPE or
+// ECONNRESET), or net/http's errServerClosedIdle. It matches unwrapped causes
+// only, never the "transport connection broken" wrapper text.
 func peerClosedConnection(err error) bool {
-	if errors.Is(err, io.EOF) || errors.Is(err, syscall.EPIPE) {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) {
 		return true
 	}
-	msg := err.Error()
-	return strings.Contains(msg, "server closed idle connection") ||
-		strings.Contains(msg, "transport connection broken")
+	return strings.Contains(err.Error(), errServerClosedIdleText)
 }
 
 // apiAccessDeniedCode reports the smithy API error code when err represents an

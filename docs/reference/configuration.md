@@ -24,8 +24,8 @@ before it reads anything, which is what you'd hope for.
 | `limits.maxPayloadBytes` | No | Bytes per fact payload. Default `65536` |
 | `limits.claimTimeoutSeconds` | No | Wall-time cap per claim. Default `300` |
 | `limits.maxPageBytes` | No | Bytes per result page. Default `4128768` |
-| `retry.max_attempts` | No | Total attempts per AWS API call (`1..20`). Precedence: this field, then `AWS_MAX_ATTEMPTS` (or shared-config `max_attempts`), then the default `10`. An out-of-range value from any source fails the claim and names the source |
-| `retry.max_backoff_seconds` | No | Cap on one jittered exponential backoff delay (`1..60`). Default `20`. There is no environment override |
+| `retry.max_attempts` | No | Total attempts per AWS API call (`1..20`). Precedence: this field, then `AWS_MAX_ATTEMPTS` (or shared-config `max_attempts`), then the default `10`. `AWS_MAX_ATTEMPTS=0` means unset, as in the SDK, so it falls through to the default. Any other out-of-range value from any source fails the claim and names the source. `retry: null`, `max_attempts: null`, and unknown keys inside `retry` are rejected |
+| `retry.max_backoff_seconds` | No | Cap on one jittered exponential backoff delay (`1..60`). Default `20`. There is no environment override. `null` is rejected |
 | `guardduty.findings.max_findings` | No | Active GuardDuty findings cap per claim across detectors and regions (`>= 0`, `0` disables finding collection). Also accepted as `guardduty_max_findings` or `source.guardduty_max_findings`. Default `200` |
 | `guardduty.findings.min_severity` | No | Optional GuardDuty minimum numeric severity filter on GuardDuty's native `0..10` scale (emitted `cloud_security_finding.severity_score` is normalized to `[0, 100]`) |
 | `guardduty.findings.lookback_days` | No | Optional GuardDuty `updatedAt` lookback window in days (`1..3650`) |
@@ -90,11 +90,14 @@ exchange, a shared-config `source_profile` assume-role, and the
 `assume_role` block all retry under it. To get that, the collector loads
 the AWS config twice per region. The first load only reads what the SDK
 resolved from the environment; the second installs the effective policy
-before credentials resolve. The credential providers themselves do not
-call the instance metadata service (IMDS). Under `AWS_DEFAULTS_MODE=auto`,
-though, the SDK probes IMDS for its defaults mode on each config load, so
-a region may probe it twice. Setting `AWS_EC2_METADATA_DISABLED=true`
-skips the probe. An STS
+before credentials resolve. Only the second pass can call the instance
+metadata service (IMDS), and only through the SDK's instance-profile
+credential provider when the default chain reaches it. Under
+`AWS_DEFAULTS_MODE=auto` the SDK also probes IMDS for its defaults mode
+on each config load, which is the extra call a region may make.
+`AWS_EC2_METADATA_DISABLED=true` skips that probe, but it also disables
+instance-profile credentials, so set it only where credentials come from
+somewhere else (IRSA, container credentials, or the environment). An STS
 exchange that still fails after the effective attempts fails the claim.
 
 A service that still fails with a throttling error after those
@@ -118,7 +121,10 @@ Services never started get the same warning with
 `error_code: "ClaimBudgetExhausted"`. Both warnings carry
 `attributes.effect: "loader-failed"`, the effect core's carry-forward
 looks for, so a service that went unread this cycle keeps its previous
-facts. If nothing was read, the claim still fails.
+facts. That carry-forward needs an Eshu core that includes
+[eshu-hq/eshu#12471](https://github.com/eshu-hq/eshu/issues/12471). With an
+older core, the partial generation retracts the previous facts for the
+services it could not read. If nothing was read, the claim still fails.
 
 Keep `limits.claimTimeoutSeconds` well above the reserve. A timeout of
 10 seconds or less leaves no collection budget at all, so the claim
@@ -133,14 +139,16 @@ AWS code kept in `attributes.error_code`. A connection failure is a
 transport error that outlasted the attempts and has one of these causes:
 connection reset, connection refused, a dial error, a temporary DNS
 error, a truncated response (unexpected EOF), or a peer that dropped the
-connection (EOF, broken pipe, `server closed idle connection`, or
-`transport connection broken`). It carries
+connection (EOF, broken pipe, or `server closed idle connection`),
+including when net/http reports one of those as the cause of a
+`transport connection broken` error. It carries
 `error_code: "ConnectionError"` when AWS sent no code, and
 `attributes.effect: "loader-failed"` like the other network-timeout
 warnings, so core keeps the service's previous facts. Other transport
 errors are not connection failures. An untrusted TLS certificate, an
-unsupported URL scheme, an HTTP answer to an HTTPS request, and a
-nonexistent host name (NXDOMAIN) are `loader_error` with
+unsupported URL scheme, an HTTP answer to an HTTPS request, a reply
+that is not HTTP at all (`malformed HTTP response`, such as a TLS alert
+sent to a plaintext client), and a nonexistent host name (NXDOMAIN) are `loader_error` with
 `error_code: "unknown"`, because they are configuration faults and not
 an outage of the path to AWS.
 Throttling stays `throttled`: any code in the

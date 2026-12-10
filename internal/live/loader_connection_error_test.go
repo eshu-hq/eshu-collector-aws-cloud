@@ -55,7 +55,10 @@ func TestLoaderErrorClassConnectionErrors(t *testing.T) {
 		{"bare EOF from a peer that closed without a response", sendFailure(&url.Error{Op: "Post", URL: "https://sts.example", Err: io.EOF}), "network_timeout", "ConnectionError"},
 		{"server closed idle connection", sendFailure(&url.Error{Op: "Post", URL: "http://sts.example", Err: errors.New("http: server closed idle connection")}), "network_timeout", "ConnectionError"},
 		{"broken pipe on write", sendFailure(&net.OpError{Op: "write", Net: "tcp", Err: os.NewSyscallError("write", syscall.EPIPE)}), "network_timeout", "ConnectionError"},
-		{"transport connection broken", sendFailure(&url.Error{Op: "Post", URL: "http://sts.example", Err: errors.New("net/http: HTTP/1.x transport connection broken: malformed HTTP response")}), "network_timeout", "ConnectionError"},
+		{"transport connection broken over EOF", sendFailure(&url.Error{Op: "Post", URL: "http://sts.example", Err: fmt.Errorf("net/http: HTTP/1.x transport connection broken: %w", io.EOF)}), "network_timeout", "ConnectionError"},
+		{"transport connection broken over reset", sendFailure(&url.Error{Op: "Post", URL: "http://sts.example", Err: fmt.Errorf("net/http: HTTP/1.x transport connection broken: %w", syscall.ECONNRESET)}), "network_timeout", "ConnectionError"},
+		{"transport connection broken over malformed response stays loader_error", sendFailure(&url.Error{Op: "Post", URL: "http://sts.example", Err: fmt.Errorf("net/http: HTTP/1.x transport connection broken: %w", errors.New(`malformed HTTP response "\x15\x03\x01"`))}), "loader_error", "unknown"},
+		{"wrapper text without a cause stays loader_error", sendFailure(&url.Error{Op: "Post", URL: "http://sts.example", Err: errors.New("net/http: HTTP/1.x transport connection broken: something else")}), "loader_error", "unknown"},
 		{"untrusted certificate stays loader_error", sendFailure(&url.Error{Op: "Post", URL: "https://sts.example", Err: x509.UnknownAuthorityError{}}), "loader_error", "unknown"},
 		{"unsupported scheme stays loader_error", sendFailure(errors.New("unsupported protocol scheme")), "loader_error", "unknown"},
 		{"HTTP answer to HTTPS client stays loader_error", sendFailure(&url.Error{Op: "Post", URL: "https://sts.example", Err: errors.New("http: server gave HTTP response to HTTPS client")}), "loader_error", "unknown"},
@@ -192,5 +195,58 @@ func TestCollectReportUntrustedCertificateWarnsLoaderError(t *testing.T) {
 	got := collectAgainst(t, server.URL)
 	if got.WarningKind != "loader_failed" || got.ErrorClass != "loader_error" || got.Attributes["error_code"] != "unknown" {
 		t.Fatalf("warning = %+v, want loader_failed/loader_error/unknown for an untrusted certificate", got)
+	}
+}
+
+// TestCollectReportNonHTTPReplyWarnsLoaderError covers a peer that answers
+// with bytes that are not HTTP (a TLS alert sent to a plaintext client). The
+// transport reports "transport connection broken: malformed HTTP response",
+// which names a protocol mismatch, not a dropped connection, so the warning
+// is loader_error/unknown and never network_timeout.
+func TestCollectReportNonHTTPReplyWarnsLoaderError(t *testing.T) {
+	t.Parallel()
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		if err := listener.Close(); err != nil {
+			t.Errorf("close listener: %v", err)
+		}
+		<-done
+	})
+	go func() {
+		defer close(done)
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() {
+					if err := conn.Close(); err != nil {
+						t.Errorf("close accepted connection: %v", err)
+					}
+				}()
+				// Read the request line so the reply is a response, not a reset.
+				if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+					t.Errorf("set read deadline: %v", err)
+					return
+				}
+				if _, err := conn.Read(make([]byte, 1)); err != nil {
+					return
+				}
+				if _, err := conn.Write([]byte("\x15\x03\x01\x00\x02\x02\x50\r\n\r\n")); err != nil {
+					return
+				}
+			}()
+		}
+	}()
+
+	got := collectAgainst(t, "http://"+listener.Addr().String())
+	if got.WarningKind != "loader_failed" || got.ErrorClass != "loader_error" || got.Attributes["error_code"] != "unknown" {
+		t.Fatalf("warning = %+v, want loader_failed/loader_error/unknown for a non-HTTP reply", got)
 	}
 }

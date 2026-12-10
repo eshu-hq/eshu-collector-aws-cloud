@@ -21,7 +21,9 @@ A few failures come up again and again:
   shortly before `claimTimeoutSeconds` and returns a partial result.
   The service that was mid-read and every service not yet started
   carry a `loader_failed` warning (`DeadlineExceeded` or
-  `ClaimBudgetExhausted`), and core keeps their previous facts. Read
+  `ClaimBudgetExhausted`), and core keeps their previous facts. That
+  needs an Eshu core that includes eshu-hq/eshu#12471; with an older
+  core the partial generation retracts the old facts. Read
   the `service read` log lines to see which services were slow, then
   see [Retry and throttling](../reference/configuration.md#retry-and-throttling).
   Narrowing the regions or services per claim, or raising the timeout,

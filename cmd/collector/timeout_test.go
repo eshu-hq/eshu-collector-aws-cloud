@@ -107,8 +107,11 @@ func TestCollectLiveBoundsLoadersAndCommitsPartial(t *testing.T) {
 			Limits: collector.DefaultResourceUse(), SourceURI: "aws://111122223333",
 		},
 	}
-	hard := time.Now().Add(300 * time.Second)
-	ctx, cancel := context.WithDeadline(context.Background(), hard)
+	// The host claim deadline lands before the 300s wall-time bound, so it must
+	// be the one the loaders see, less the 30s reserve (10% of 300s).
+	now := time.Now()
+	plan.claim.Deadline = now.Add(100 * time.Second)
+	ctx, cancel := context.WithDeadline(context.Background(), now.Add(300*time.Second))
 	defer cancel()
 	result, _, err := collectLiveWith(ctx, plan, func(string) (string, bool) { return "", false }, reader)
 	if err != nil {
@@ -117,8 +120,7 @@ func TestCollectLiveBoundsLoadersAndCommitsPartial(t *testing.T) {
 	if result.State != sdk.ResultPartial {
 		t.Fatalf("State = %q, want partial", result.State)
 	}
-	want := liveCollectionDeadline(hard, plan.claim.Deadline, plan.live.Limits.ClaimTimeoutSeconds)
-	if !loaderDeadline.Equal(want) {
-		t.Fatalf("loader deadline = %s, want %s", loaderDeadline, want)
+	if want := plan.claim.Deadline.Add(-30 * time.Second); !loaderDeadline.Equal(want) {
+		t.Fatalf("loader deadline = %s, want the claim deadline minus the 30s reserve, %s", loaderDeadline, want)
 	}
 }
