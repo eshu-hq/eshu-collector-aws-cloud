@@ -5,6 +5,7 @@ package live
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"strings"
 	"time"
@@ -30,39 +31,36 @@ func configureInspector2Loader(registry map[string]Loader, cfg Config, now func(
 	})
 }
 
-func inspector2RegionFindings(
+// inspector2StreamFindings paginates ALL active findings for the region up to
+// cfg.effectiveMaxFindingPages(), folding every deduplicated active finding
+// into acc for per-resource cloud_resource_vulnerability_posture rollups while
+// emitting bounded, filtered cloud_security_finding observations under budget.
+// When pagination terminates early (page limit, token cycle, or AccessDenied),
+// acc is explicitly marked truncated so affected posture facts report
+// scan_status="TRUNCATED" and truncated=true.
+func inspector2StreamFindings(
 	ctx context.Context,
 	client *awsinspector2.Client,
 	region string,
 	identity VerifiedIdentity,
 	cfg Inspector2FindingsConfig,
 	budget *findingBudget,
+	acc *inspector2PostureAccumulator,
 	now time.Time,
 ) ([]collector.SecurityFindingObservation, []optionalDenial, error) {
-	if cfg.FindingsDisabled {
-		return nil, nil, nil
-	}
 	if budget == nil {
 		budget = newInspector2FindingBudget(cfg)
 	}
 	claimLimit, remainingClaim := budget.snapshot()
-	filters := inspector2FindingFilters(cfg, now)
+	accountID := strings.TrimSpace(identity.AccountID)
+	filters := inspector2ActiveFindingFilters(accountID)
 	sortCriteria := inspector2SortCriteria()
 	regionResource := "region:" + region
-
-	if remainingClaim <= 0 {
-		hasMore, denials, err := inspector2HasAdditionalFindings(ctx, client, regionResource, filters, sortCriteria, cfg)
-		if err != nil {
-			return nil, nil, err
-		}
-		if hasMore {
-			denials = append(denials, inspector2CapTruncatedDenial(region, claimLimit, claimLimit))
-		}
-		return nil, denials, nil
-	}
+	maxPages := cfg.effectiveMaxFindingPages()
 
 	var denials []optionalDenial
 	var findings []collector.SecurityFindingObservation
+	seenFindings := make(map[[16]byte]struct{})
 	seenDedup := make(map[string]struct{})
 	seenTokens := make(map[string]struct{})
 	var nextToken *string
@@ -70,26 +68,24 @@ func inspector2RegionFindings(
 	var accessDenied bool
 
 	for pages := 0; ; pages++ {
-		if pages >= maxLivePaginationPages {
-			denials = append(denials, newPaginationTruncatedDenial("ListFindings", regionResource, maxLivePaginationPages))
+		if pages >= maxPages {
+			if acc != nil {
+				acc.markFindingsTruncated("FINDINGS_PAGINATION_TRUNCATED")
+			}
+			denials = append(denials, newPaginationTruncatedDenial("ListFindings", regionResource, maxPages))
 			break
-		}
-		remaining := remainingClaim - len(findings)
-		if remaining <= 0 {
-			break
-		}
-		pageSize := int32(inspector2ListFindingsPageSize)
-		if remaining < inspector2ListFindingsPageSize {
-			pageSize = int32(remaining + 1)
 		}
 		out, err := client.ListFindings(ctx, &awsinspector2.ListFindingsInput{
 			FilterCriteria: filters,
 			SortCriteria:   sortCriteria,
-			MaxResults:     aws.Int32(pageSize),
+			MaxResults:     aws.Int32(inspector2ListFindingsPageSize),
 			NextToken:      nextToken,
 		})
 		if err != nil {
 			if code, denied := apiAccessDeniedCode(err); denied {
+				if acc != nil {
+					acc.markFindingsTruncated("FINDINGS_ACCESS_DENIED")
+				}
 				denials = append(denials, newPermissionDenial("ListFindings", regionResource, "inspector2-findings-unavailable", code))
 				accessDenied = true
 				break
@@ -98,7 +94,28 @@ func inspector2RegionFindings(
 		}
 
 		for _, item := range out.Findings {
-			if !inspector2FindingMeetsFilters(item, cfg) {
+			if findingAcct := strings.TrimSpace(aws.ToString(item.AwsAccountId)); findingAcct != "" && accountID != "" && findingAcct != accountID {
+				continue
+			}
+			findingKey := strings.TrimSpace(aws.ToString(item.FindingArn))
+			if findingKey == "" {
+				continue
+			}
+			findingDigest := inspector2FindingDigestKey(findingKey)
+			if _, dup := seenFindings[findingDigest]; dup {
+				continue
+			}
+			seenFindings[findingDigest] = struct{}{}
+
+			// Always fold active findings into per-resource posture rollups.
+			if acc != nil && inspector2FindingIsActive(item.Status) {
+				acc.observeFinding(item)
+			}
+
+			if cfg.FindingsDisabled || capped {
+				continue
+			}
+			if !inspector2FindingMeetsFilters(item, cfg, now) {
 				continue
 			}
 			mapped, ok := mapInspector2Finding(item, region, identity)
@@ -110,26 +127,20 @@ func inspector2RegionFindings(
 			}
 			if len(findings) >= remainingClaim {
 				capped = true
-				break
+				continue
 			}
 			seenDedup[mapped.DedupKey] = struct{}{}
 			findings = append(findings, mapped)
 		}
 
 		token := strings.TrimSpace(aws.ToString(out.NextToken))
-		if capped {
-			break
-		}
-		if len(findings) >= remainingClaim {
-			if token != "" {
-				capped = true
-			}
-			break
-		}
 		if token == "" {
 			break
 		}
 		if _, dup := seenTokens[token]; dup {
+			if acc != nil {
+				acc.markFindingsTruncated("FINDINGS_PAGINATION_TOKEN_CYCLE")
+			}
 			denials = append(denials, newPaginationTokenCycleDenial("ListFindings", regionResource))
 			break
 		}
@@ -138,40 +149,14 @@ func inspector2RegionFindings(
 	}
 
 	budget.consume(len(findings))
-	if capped && len(findings) > 0 && !accessDenied {
-		denials = append(denials, inspector2CapTruncatedDenial(region, remainingClaim, claimLimit))
+	if capped && !cfg.FindingsDisabled && !accessDenied {
+		limitForWarning := remainingClaim
+		if limitForWarning <= 0 {
+			limitForWarning = claimLimit
+		}
+		denials = append(denials, inspector2CapTruncatedDenial(region, limitForWarning, claimLimit))
 	}
 	return findings, denials, nil
-}
-
-func inspector2HasAdditionalFindings(
-	ctx context.Context,
-	client *awsinspector2.Client,
-	regionResource string,
-	filters *inspectortypes.FilterCriteria,
-	sortCriteria *inspectortypes.SortCriteria,
-	cfg Inspector2FindingsConfig,
-) (bool, []optionalDenial, error) {
-	out, err := client.ListFindings(ctx, &awsinspector2.ListFindingsInput{
-		FilterCriteria: filters,
-		SortCriteria:   sortCriteria,
-		MaxResults:     aws.Int32(1),
-	})
-	if err != nil {
-		if code, denied := apiAccessDeniedCode(err); denied {
-			return false, []optionalDenial{newPermissionDenial("ListFindings", regionResource, "inspector2-findings-unavailable", code)}, nil
-		}
-		return false, nil, fmt.Errorf("inspector2 list findings: %w", err)
-	}
-	for _, item := range out.Findings {
-		if !inspector2FindingMeetsFilters(item, cfg) {
-			continue
-		}
-		if strings.TrimSpace(aws.ToString(item.FindingArn)) != "" {
-			return true, nil, nil
-		}
-	}
-	return strings.TrimSpace(aws.ToString(out.NextToken)) != "", nil, nil
 }
 
 func inspector2CapTruncatedDenial(region string, limit, claimLimit int) optionalDenial {
@@ -193,54 +178,65 @@ func inspector2SortCriteria() *inspectortypes.SortCriteria {
 	}
 }
 
-func inspector2FindingFilters(cfg Inspector2FindingsConfig, now time.Time) *inspectortypes.FilterCriteria {
-	filters := &inspectortypes.FilterCriteria{
+func inspector2FindingDigestKey(findingARN string) [16]byte {
+	sum := sha256.Sum256([]byte(findingARN))
+	return [16]byte(sum[:16])
+}
+
+func inspector2ActiveFindingFilters(accountID string) *inspectortypes.FilterCriteria {
+	criteria := &inspectortypes.FilterCriteria{
 		FindingStatus: []inspectortypes.StringFilter{{
 			Comparison: inspectortypes.StringComparisonEquals,
 			Value:      aws.String(string(inspectortypes.FindingStatusActive)),
 		}},
 	}
-	if labels := securityHubMinSeverityFilterLabels(cfg.effectiveMinSeverity()); len(labels) > 0 {
-		sevFilters := make([]inspectortypes.StringFilter, 0, len(labels))
-		for _, label := range labels {
-			sevFilters = append(sevFilters, inspectortypes.StringFilter{
-				Comparison: inspectortypes.StringComparisonEquals,
-				Value:      aws.String(label),
-			})
-		}
-		filters.Severity = sevFilters
-	}
-	if cfg.LookbackDays > 0 {
-		start := now.UTC().AddDate(0, 0, -cfg.LookbackDays)
-		end := now.UTC()
-		filters.UpdatedAt = []inspectortypes.DateFilter{{
-			StartInclusive: &start,
-			EndInclusive:   &end,
-		}}
-	}
-	if cfg.FixAvailable != nil {
-		val := string(inspectortypes.FixAvailableNo)
-		if *cfg.FixAvailable {
-			val = string(inspectortypes.FixAvailableYes)
-		}
-		filters.FixAvailable = []inspectortypes.StringFilter{{
+	if acct := strings.TrimSpace(accountID); acct != "" {
+		criteria.AwsAccountId = []inspectortypes.StringFilter{{
 			Comparison: inspectortypes.StringComparisonEquals,
-			Value:      aws.String(val),
+			Value:      aws.String(acct),
 		}}
 	}
-	return filters
+	return criteria
 }
 
-func inspector2FindingMeetsFilters(f inspectortypes.Finding, cfg Inspector2FindingsConfig) bool {
+func inspector2FindingIsActive(status inspectortypes.FindingStatus) bool {
+	return status == "" || status == inspectortypes.FindingStatusActive
+}
+
+func inspector2FindingMeetsFilters(f inspectortypes.Finding, cfg Inspector2FindingsConfig, now time.Time) bool {
+	if !inspector2FindingIsActive(f.Status) {
+		return false
+	}
 	label, _ := inspector2SeverityLabelAndScore(f.Severity, f.InspectorScore)
 	if securityHubSeverityRank(label) < securityHubSeverityRank(cfg.effectiveMinSeverity()) {
 		return false
 	}
-	if cfg.FixAvailable != nil && f.FixAvailable != "" {
+	if cfg.FixAvailable != nil {
 		if *cfg.FixAvailable {
-			return f.FixAvailable == inspectortypes.FixAvailableYes
+			if f.FixAvailable != inspectortypes.FixAvailableYes {
+				return false
+			}
+		} else if f.FixAvailable != inspectortypes.FixAvailableNo {
+			return false
 		}
-		return f.FixAvailable == inspectortypes.FixAvailableNo
+	}
+	if cfg.LookbackDays > 0 {
+		ts := inspector2FindingTimestamp(f)
+		if !ts.IsZero() {
+			cutoff := now.UTC().AddDate(0, 0, -cfg.LookbackDays)
+			if ts.Before(cutoff) {
+				return false
+			}
+		}
 	}
 	return true
+}
+
+func inspector2FindingTimestamp(f inspectortypes.Finding) time.Time {
+	for _, candidate := range []*time.Time{f.UpdatedAt, f.LastObservedAt, f.FirstObservedAt} {
+		if candidate != nil && !candidate.IsZero() {
+			return candidate.UTC()
+		}
+	}
+	return time.Time{}
 }

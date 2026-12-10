@@ -62,6 +62,9 @@ func AppendOutcomeFacts(result sdk.Result, outcome Outcome, sourceURI string, li
 	if result, err = collector.AppendLiveSecurityFindings(result, outcome.SecurityFindings, sourceURI, limits); err != nil {
 		return result, "", err
 	}
+	if result, err = collector.AppendLiveVulnerabilityPostures(result, outcome.VulnerabilityPostures, sourceURI, limits); err != nil {
+		return result, "", err
+	}
 	if result, err = collector.AppendLiveWarnings(result, outcome.WarningObservations, sourceURI, limits); err != nil {
 		return result, "", err
 	}

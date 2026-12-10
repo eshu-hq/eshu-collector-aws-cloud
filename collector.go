@@ -52,20 +52,21 @@ const (
 // are declared in Contract() and manifest.yaml; the other ten follow their
 // typed emitter ports and trusted host grant context (#8909).
 const (
-	AWSKindResource                 = "aws_resource"
-	AWSKindRelationship             = "aws_relationship"
-	AWSKindTagObservation           = "aws_tag_observation"
-	AWSKindDNSRecord                = "aws_dns_record"
-	AWSKindImageReference           = "aws_image_reference"
-	AWSKindSecurityGroupRule        = "aws_security_group_rule"
-	AWSKindIAMPermission            = "aws_iam_permission"
-	AWSKindResourcePolicyPermission = "aws_resource_policy_permission"
-	AWSKindWarning                  = "aws_warning"
-	AWSKindEC2InstancePosture       = "ec2_instance_posture"
-	AWSKindS3BucketPosture          = "s3_bucket_posture"
-	AWSKindRDSInstancePosture       = "rds_instance_posture"
-	AWSKindS3ExternalPrincipalGrant = "s3_external_principal_grant"
-	CloudKindSecurityFinding        = factschema.FactKindCloudSecurityFinding
+	AWSKindResource                       = "aws_resource"
+	AWSKindRelationship                   = "aws_relationship"
+	AWSKindTagObservation                 = "aws_tag_observation"
+	AWSKindDNSRecord                      = "aws_dns_record"
+	AWSKindImageReference                 = "aws_image_reference"
+	AWSKindSecurityGroupRule              = "aws_security_group_rule"
+	AWSKindIAMPermission                  = "aws_iam_permission"
+	AWSKindResourcePolicyPermission       = "aws_resource_policy_permission"
+	AWSKindWarning                        = "aws_warning"
+	AWSKindEC2InstancePosture             = "ec2_instance_posture"
+	AWSKindS3BucketPosture                = "s3_bucket_posture"
+	AWSKindRDSInstancePosture             = "rds_instance_posture"
+	AWSKindS3ExternalPrincipalGrant       = "s3_external_principal_grant"
+	CloudKindSecurityFinding              = factschema.FactKindCloudSecurityFinding
+	CloudKindResourceVulnerabilityPosture = factschema.FactKindCloudResourceVulnerabilityPosture
 )
 
 // AWSKinds lists the core-owned AWS fact kinds for the logic port. Resource,
@@ -85,6 +86,7 @@ var AWSKinds = []string{
 	AWSKindRDSInstancePosture,
 	AWSKindS3ExternalPrincipalGrant,
 	CloudKindSecurityFinding,
+	CloudKindResourceVulnerabilityPosture,
 }
 
 // Contract returns the Wave 0 emission contract: typed AWS resource,
@@ -134,6 +136,11 @@ func Contract() sdk.Contract {
 			},
 			{
 				Kind:             CloudKindSecurityFinding,
+				SchemaVersions:   []string{"1.0.0"},
+				SourceConfidence: []sdk.SourceConfidence{sdk.SourceConfidenceReported},
+			},
+			{
+				Kind:             CloudKindResourceVulnerabilityPosture,
 				SchemaVersions:   []string{"1.0.0"},
 				SourceConfidence: []sdk.SourceConfidence{sdk.SourceConfidenceReported},
 			},

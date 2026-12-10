@@ -117,6 +117,21 @@ func TestAppendOutcomeFactsReturnsTypedEvidenceDigest(t *testing.T) {
 		t.Fatal("digest unchanged after adding a cloud_security_finding fact")
 	}
 
+	withPosture := dnsOutcome
+	withPosture.VulnerabilityPostures = []collector.VulnerabilityPostureObservation{{
+		Boundary:      collector.Boundary{AccountID: "123456789012", Region: "us-east-1", ServiceKind: "inspector2"},
+		Provider:      "aws",
+		SourceService: "inspector2",
+		ResourceType:  "aws_ec2_instance",
+		ResourceID:    "i-0digestposture",
+		ScanStatus:    securityfindingv1.ScanStatusActive,
+	}}
+	if _, postureDigest, err := AppendOutcomeFacts(newResult(), withPosture, "aws:inspector2:us-east-1:digest", collector.DefaultResourceUse()); err != nil {
+		t.Fatal(err)
+	} else if postureDigest == firstDigest {
+		t.Fatal("digest unchanged after adding a cloud_resource_vulnerability_posture fact")
+	}
+
 	emptyOutcome := Outcome{}
 	if _, emptyDigest, err := AppendOutcomeFacts(newResult(), emptyOutcome, "aws:route53:us-east-1:digest", collector.DefaultResourceUse()); err != nil {
 		t.Fatal(err)

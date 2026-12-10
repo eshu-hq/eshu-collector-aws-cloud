@@ -22,7 +22,7 @@ request set.
 A grant is core's permission record saying "this producer,
 at this version, may emit this fact kind under scope `aws`."
 Fact kinds owned by core need a live grant before the host
-will commit them. `grant.example.json` requests 14 of them:
+will commit them. `grant.example.json` requests 15 of them:
 one per core kind at schema `1.0.0`, producer
 `collector-aws-cloud`, version `0.1.0`.
 

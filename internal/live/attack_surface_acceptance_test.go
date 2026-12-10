@@ -311,6 +311,8 @@ func TestHomeInspector2Account(t *testing.T) {
 			serveJSON(t, `{"accounts":[{"accountId":"123456789012","state":{"status":"ENABLED","errorCode":"ALREADY_ENABLED","errorMessage":""},"resourceState":{"ec2":{"status":"ENABLED"},"ecr":{"status":"ENABLED"}}}]}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/findings/aggregation/list":
 			serveJSON(t, `{"aggregationType":"ACCOUNT","responses":[{"accountAggregation":{"accountId":"123456789012","severityCounts":{"all":10,"critical":1,"high":2,"medium":3}}}]}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/coverage/list":
+			serveJSON(t, `{"coveredResources":[]}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/findings/list":
 			serveJSON(t, `{"findings":[]}`)(w, r)
 		default:

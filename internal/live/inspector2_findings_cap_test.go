@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -22,17 +23,16 @@ import (
 func TestInspector2MaxFindingsZeroDisablesListingButKeepsAggregations(t *testing.T) {
 	t.Parallel()
 
-	var listFindingsCalls atomic.Int32
 	cfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/status/batch/get":
 			serveJSON(t, `{"accounts":[{"accountId":"123456789012","state":{"status":"ENABLED","errorCode":"ALREADY_ENABLED","errorMessage":""},"resourceState":{"ec2":{"status":"ENABLED"},"ecr":{"status":"ENABLED"}}}]}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/findings/aggregation/list":
 			serveJSON(t, `{"aggregationType":"ACCOUNT","responses":[{"accountAggregation":{"accountId":"123456789012","severityCounts":{"all":2100000,"critical":12,"high":450,"medium":3000}}}]}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/coverage/list":
+			serveJSON(t, `{"coveredResources":[{"accountId":"123456789012","resourceId":"i-0zero","resourceType":"AWS_EC2_INSTANCE","scanType":"PACKAGE","scanStatus":{"statusCode":"ACTIVE","reason":"SUCCESSFUL"}}]}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/findings/list":
-			listFindingsCalls.Add(1)
-			t.Errorf("ListFindings called when max_findings=0")
-			w.WriteHeader(http.StatusBadRequest)
+			serveJSON(t, `{"findings":[{"awsAccountId":"123456789012","findingArn":"arn:aws:inspector2:us-east-1:123456789012:finding/f-zero-1","type":"PACKAGE_VULNERABILITY","severity":"CRITICAL","status":"ACTIVE","fixAvailable":"YES","resources":[{"type":"AWS_EC2_INSTANCE","id":"i-0zero","region":"us-east-1"}]}]}`)(w, r)
 		default:
 			w.WriteHeader(http.StatusBadRequest)
 		}
@@ -58,9 +58,6 @@ func TestInspector2MaxFindingsZeroDisablesListingButKeepsAggregations(t *testing
 	if err != nil {
 		t.Fatalf("CollectReport error = %v", err)
 	}
-	if listFindingsCalls.Load() != 0 {
-		t.Fatalf("ListFindings calls = %d, want 0", listFindingsCalls.Load())
-	}
 	res := appendOutcomeToSDKResult(t, "123456789012", outcome)
 	if res.State != sdk.ResultComplete {
 		t.Fatalf("res.State = %q, want %q", res.State, sdk.ResultComplete)
@@ -73,10 +70,17 @@ func TestInspector2MaxFindingsZeroDisablesListingButKeepsAggregations(t *testing
 	if attrs["finding_counts_all"] != float64(2100000) || attrs["finding_counts_critical"] != float64(12) {
 		t.Fatalf("expected fleet totals when max_findings=0, got %+v", attrs)
 	}
+	var postureCount int
 	for _, f := range res.Facts {
 		if f.Kind == collector.CloudKindSecurityFinding {
 			t.Fatal("unexpected cloud_security_finding fact when max_findings=0")
 		}
+		if f.Kind == collector.CloudKindResourceVulnerabilityPosture {
+			postureCount++
+		}
+	}
+	if postureCount != 1 {
+		t.Fatalf("postureCount = %d, want 1 (posture rollups still emitted when max_findings=0)", postureCount)
 	}
 }
 
@@ -89,6 +93,8 @@ func TestInspector2ClaimWideCapAcrossRegionsAndAccessDeniedDoesNotEmitCapWarning
 			serveJSON(t, `{"accounts":[{"accountId":"123456789012","state":{"status":"ENABLED","errorCode":"ALREADY_ENABLED","errorMessage":""},"resourceState":{"ec2":{"status":"ENABLED"},"ecr":{"status":"ENABLED"}}}]}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/findings/aggregation/list":
 			serveJSON(t, `{"aggregationType":"ACCOUNT","responses":[]}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/coverage/list":
+			serveJSON(t, `{"coveredResources":[]}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/findings/list":
 			serveJSON(t, mustInspector2FindingsResponse("us-east-1", 3, ""))(w, r)
 		default:
@@ -101,16 +107,18 @@ func TestInspector2ClaimWideCapAcrossRegionsAndAccessDeniedDoesNotEmitCapWarning
 			serveJSON(t, `{"accounts":[{"accountId":"123456789012","state":{"status":"ENABLED","errorCode":"ALREADY_ENABLED","errorMessage":""},"resourceState":{"ec2":{"status":"ENABLED"},"ecr":{"status":"ENABLED"}}}]}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/findings/aggregation/list":
 			serveJSON(t, `{"aggregationType":"ACCOUNT","responses":[]}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/coverage/list":
+			serveJSON(t, `{"coveredResources":[]}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/findings/list":
 			var body struct {
-				MaxResults int32 `json:"maxResults"`
+				NextToken string `json:"nextToken"`
 			}
 			mustDecodeJSON(t, r, &body)
-			if body.MaxResults == 1 {
-				serveJSON(t, mustInspector2FindingsResponse("us-west-2", 1, ""))(w, r)
+			if body.NextToken == "p2" {
+				serveJSON(t, `{"findings":[]}`)(w, r)
 				return
 			}
-			serveJSON(t, mustInspector2FindingsResponse("us-west-2", 3, "more"))(w, r)
+			serveJSON(t, mustInspector2FindingsResponse("us-west-2", 3, "p2"))(w, r)
 		default:
 			w.WriteHeader(http.StatusBadRequest)
 		}
@@ -194,6 +202,8 @@ func TestInspector2ClaimWideCapAcrossRegionsAndAccessDeniedDoesNotEmitCapWarning
 			serveJSON(t, `{"accounts":[{"accountId":"123456789012","state":{"status":"ENABLED","errorCode":"ALREADY_ENABLED","errorMessage":""},"resourceState":{"ec2":{"status":"ENABLED"},"ecr":{"status":"ENABLED"}}}]}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/findings/aggregation/list":
 			serveJSON(t, `{"aggregationType":"ACCOUNT","responses":[]}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/coverage/list":
+			serveJSON(t, `{"coveredResources":[]}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/findings/list":
 			serveJSONError(t, w, http.StatusForbidden, "AccessDeniedException")
 		default:
@@ -228,6 +238,8 @@ func TestInspector2ClaimWideCapAcrossRegionsAndAccessDeniedDoesNotEmitCapWarning
 			serveJSON(t, `{"accounts":[{"accountId":"123456789012","state":{"status":"ENABLED","errorCode":"ALREADY_ENABLED","errorMessage":""},"resourceState":{"ec2":{"status":"ENABLED"},"ecr":{"status":"ENABLED"}}}]}`)(w, r)
 		case "/findings/aggregation/list":
 			serveJSON(t, `{"aggregationType":"ACCOUNT","responses":[]}`)(w, r)
+		case "/coverage/list":
+			serveJSON(t, `{"coveredResources":[]}`)(w, r)
 		case "/findings/list":
 			if pageCalls.Add(1) == 1 {
 				serveJSON(t, `{"findings":[{"findingArn":"arn:aws:inspector2:us-east-1:123456789012:finding/f-p1","type":"PACKAGE_VULNERABILITY","severity":"HIGH","status":"ACTIVE","fixAvailable":"NO"},{"findingArn":"arn:aws:inspector2:us-east-1:123456789012:finding/f-skip-fix","type":"PACKAGE_VULNERABILITY","severity":"HIGH","status":"ACTIVE","fixAvailable":"YES"}],"nextToken":"p2"}`)(w, r)
@@ -268,6 +280,96 @@ func TestInspector2ClaimWideCapAcrossRegionsAndAccessDeniedDoesNotEmitCapWarning
 	})
 	if err != nil || len(exDeniedOut.WarningObservations) != 1 || exDeniedOut.WarningObservations[0].Attributes["effect"] != "inspector2-findings-unavailable" {
 		t.Fatalf("exhausted denied warnings = %+v, err=%v", exDeniedOut.WarningObservations, err)
+	}
+}
+
+func TestInspector2ListFindingsAccountFilterAndCrossAccountSkip(t *testing.T) {
+	t.Parallel()
+
+	var capturedBody map[string]any
+	cfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/status/batch/get":
+			serveJSON(t, `{"accounts":[{"accountId":"111122223333","state":{"status":"ENABLED","errorCode":"ALREADY_ENABLED","errorMessage":""},"resourceState":{"ec2":{"status":"ENABLED"}}}]}`)(w, r)
+		case "/findings/aggregation/list":
+			serveJSON(t, `{"aggregationType":"ACCOUNT","responses":[]}`)(w, r)
+		case "/coverage/list":
+			serveJSON(t, `{"coveredResources":[]}`)(w, r)
+		case "/findings/list":
+			mustDecodeJSON(t, r, &capturedBody)
+			serveJSON(t, `{"findings":[
+				{"awsAccountId":"111122223333","findingArn":"arn:aws:inspector2:us-east-1:111122223333:finding/f-mine","type":"PACKAGE_VULNERABILITY","severity":"HIGH","status":"ACTIVE","fixAvailable":"YES","resources":[{"type":"AWS_EC2_INSTANCE","id":"i-0mine","region":"us-east-1"}]},
+				{"awsAccountId":"999988887777","findingArn":"arn:aws:inspector2:us-east-1:999988887777:finding/f-foreign","type":"PACKAGE_VULNERABILITY","severity":"CRITICAL","status":"ACTIVE","fixAvailable":"YES","resources":[{"type":"AWS_EC2_INSTANCE","id":"i-0foreign","region":"us-east-1"}]}
+			]}`)(w, r)
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+
+	rows, err := listInspector2WithConfig(context.Background(), cfg, VerifiedIdentity{AccountID: "111122223333", Partition: "aws"}, defaultInspector2FindingsConfig(), cfgTimeFixed())
+	if err != nil {
+		t.Fatalf("listInspector2WithConfig() error = %v", err)
+	}
+	rawReq, err := json.Marshal(capturedBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `"awsAccountId":[{"comparison":"EQUALS","value":"111122223333"}]`; !strings.Contains(string(rawReq), want) {
+		t.Fatalf("ListFindings request missing awsAccountId filter %s: %s", want, rawReq)
+	}
+	if len(rows) != 1 || len(rows[0].SecurityFindings) != 1 || rows[0].SecurityFindings[0].FindingID != "arn:aws:inspector2:us-east-1:111122223333:finding/f-mine" {
+		t.Fatalf("SecurityFindings leaked foreign account: %+v", rows[0].SecurityFindings)
+	}
+	if len(rows[0].VulnerabilityPostures) != 1 || rows[0].VulnerabilityPostures[0].ResourceID != "i-0mine" {
+		t.Fatalf("VulnerabilityPostures leaked foreign account: %+v", rows[0].VulnerabilityPostures)
+	}
+}
+
+func TestInspector2FixAvailableFilterFailsClosedOnEmpty(t *testing.T) {
+	t.Parallel()
+
+	for _, wantFix := range []bool{true, false} {
+		wantFix := wantFix
+		t.Run(fmt.Sprintf("fix_available=%t", wantFix), func(t *testing.T) {
+			t.Parallel()
+			cfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/status/batch/get":
+					serveJSON(t, `{"accounts":[{"accountId":"111122223333","state":{"status":"ENABLED","errorCode":"ALREADY_ENABLED","errorMessage":""},"resourceState":{"ec2":{"status":"ENABLED"}}}]}`)(w, r)
+				case "/findings/aggregation/list":
+					serveJSON(t, `{"aggregationType":"ACCOUNT","responses":[]}`)(w, r)
+				case "/coverage/list":
+					serveJSON(t, `{"coveredResources":[]}`)(w, r)
+				case "/findings/list":
+					serveJSON(t, `{"findings":[
+						{"awsAccountId":"111122223333","findingArn":"arn:aws:inspector2:us-east-1:111122223333:finding/f-empty-fix","type":"PACKAGE_VULNERABILITY","severity":"CRITICAL","status":"ACTIVE","resources":[{"type":"AWS_EC2_INSTANCE","id":"i-0fixfilter","region":"us-east-1"}]},
+						{"awsAccountId":"111122223333","findingArn":"arn:aws:inspector2:us-east-1:111122223333:finding/f-yes-fix","type":"PACKAGE_VULNERABILITY","severity":"HIGH","status":"ACTIVE","fixAvailable":"YES","resources":[{"type":"AWS_EC2_INSTANCE","id":"i-0fixfilter","region":"us-east-1"}]},
+						{"awsAccountId":"111122223333","findingArn":"arn:aws:inspector2:us-east-1:111122223333:finding/f-no-fix","type":"PACKAGE_VULNERABILITY","severity":"HIGH","status":"ACTIVE","fixAvailable":"NO","resources":[{"type":"AWS_EC2_INSTANCE","id":"i-0fixfilter","region":"us-east-1"}]}
+					]}`)(w, r)
+				default:
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			}))
+
+			fix := wantFix
+			rows, err := listInspector2WithConfig(context.Background(), cfg, VerifiedIdentity{AccountID: "111122223333", Partition: "aws"}, Inspector2FindingsConfig{
+				MaxFindings:  10,
+				FixAvailable: &fix,
+			}, cfgTimeFixed())
+			if err != nil {
+				t.Fatalf("listInspector2WithConfig() error = %v", err)
+			}
+			wantID := "arn:aws:inspector2:us-east-1:111122223333:finding/f-no-fix"
+			if wantFix {
+				wantID = "arn:aws:inspector2:us-east-1:111122223333:finding/f-yes-fix"
+			}
+			if len(rows) != 1 || len(rows[0].SecurityFindings) != 1 || rows[0].SecurityFindings[0].FindingID != wantID {
+				t.Fatalf("SecurityFindings = %+v, want only %s (empty FixAvailable must fail closed)", rows[0].SecurityFindings, wantID)
+			}
+			if len(rows[0].VulnerabilityPostures) != 1 || rows[0].VulnerabilityPostures[0].TotalFindingsCount != 3 || rows[0].VulnerabilityPostures[0].CriticalCount != 1 {
+				t.Fatalf("VulnerabilityPostures = %+v, want all 3 active findings folded into posture rollup", rows[0].VulnerabilityPostures)
+			}
+		})
 	}
 }
 

@@ -29,7 +29,9 @@
 // cloud_security_finding summaries, while raw descriptions, remediation text,
 // notes, user-defined fields, product-field dumps, and network/process
 // payloads stay outside the contract. Inspector v2 may emit sanitized
-// cloud_security_finding summaries, while raw descriptions, remediation dumps,
-// vulnerable package paths, exploit prose, and code snippets stay outside the
-// contract.
+// cloud_security_finding summaries (including structured CVE, package/version,
+// EPSS, exploit/fix flags, and concise sanitized remediation action) and
+// per-resource cloud_resource_vulnerability_posture rollups, while raw
+// descriptions, vulnerable package paths, exploit prose, and code snippets stay
+// outside the contract.
 package collector

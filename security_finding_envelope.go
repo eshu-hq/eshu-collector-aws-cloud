@@ -39,6 +39,14 @@ type SecurityFindingObservation struct {
 	ActorSummary      *securityfindingv1.ActorSummary
 	AffectedResources []securityfindingv1.AffectedResource
 	ConsoleURL        string
+	FixAvailable      *bool
+	ExploitAvailable  *bool
+	EPSSScore         *float64
+	CVEID             string
+	PackageName       string
+	InstalledVersion  string
+	FixedVersion      string
+	RemediationAction string
 	SourceURI         string
 	SourceRecordID    string
 }
@@ -134,6 +142,14 @@ func NewSecurityFindingFact(observation SecurityFindingObservation) (sdk.Fact, e
 		ActorSummary:        cloneActorSummary(observation.ActorSummary),
 		AffectedResources:   cloneAffectedResources(observation.AffectedResources),
 		ConsoleURL:          nonEmptyStringPtr(observation.ConsoleURL),
+		FixAvailable:        cloneBoolPtr(observation.FixAvailable),
+		ExploitAvailable:    cloneBoolPtr(observation.ExploitAvailable),
+		EPSSScore:           cloneFloat64Ptr(observation.EPSSScore),
+		CVEID:               nonEmptyStringPtr(observation.CVEID),
+		PackageName:         nonEmptyStringPtr(observation.PackageName),
+		InstalledVersion:    nonEmptyStringPtr(observation.InstalledVersion),
+		FixedVersion:        nonEmptyStringPtr(observation.FixedVersion),
+		RemediationAction:   nonEmptyStringPtr(observation.RemediationAction),
 	}
 
 	payload, err := factschema.EncodeCloudSecurityFinding(finding)

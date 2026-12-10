@@ -50,10 +50,12 @@ func TestParseConfigInspector2FindingsDefaultsAndOverrides(t *testing.T) {
 	nested := hostConfig()
 	nested["inspector2"] = map[string]any{
 		"findings": map[string]any{
-			"max_findings":  250.0,
-			"min_severity":  " medium ",
-			"lookback_days": 3650.0,
-			"fix_available": true,
+			"max_findings":       250.0,
+			"min_severity":       " medium ",
+			"lookback_days":      3650.0,
+			"fix_available":      true,
+			"max_finding_pages":  50.0,
+			"max_coverage_pages": 25.0,
 		},
 	}
 	parsedNested, err := ParseConfig(nested)
@@ -63,6 +65,9 @@ func TestParseConfigInspector2FindingsDefaultsAndOverrides(t *testing.T) {
 	gotNested := parsedNested.Inspector2Findings
 	if gotNested.MaxFindings != 250 || gotNested.FindingsDisabled {
 		t.Fatalf("nested MaxFindings = %+v, want 250 enabled", gotNested)
+	}
+	if gotNested.MaxFindingPages != 50 || gotNested.MaxCoveragePages != 25 {
+		t.Fatalf("nested page bounds = %d/%d, want 50/25", gotNested.MaxFindingPages, gotNested.MaxCoveragePages)
 	}
 	if gotNested.MinSeverity != "MEDIUM" {
 		t.Fatalf("nested MinSeverity = %q, want MEDIUM", gotNested.MinSeverity)
@@ -165,6 +170,12 @@ func TestParseConfigRejectsMalformedInspector2FindingsConfig(t *testing.T) {
 		},
 		"string fix_available": func(c map[string]any) {
 			c["inspector2"] = map[string]any{"findings": map[string]any{"fix_available": "true"}}
+		},
+		"zero max_finding_pages": func(c map[string]any) {
+			c["inspector2"] = map[string]any{"findings": map[string]any{"max_finding_pages": 0.0}}
+		},
+		"negative max_coverage_pages": func(c map[string]any) {
+			c["inspector2"] = map[string]any{"findings": map[string]any{"max_coverage_pages": -1.0}}
 		},
 	}
 

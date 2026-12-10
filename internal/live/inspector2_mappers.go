@@ -5,6 +5,7 @@ package live
 
 import (
 	"fmt"
+	"math"
 	"net/url"
 	"strings"
 	"time"
@@ -21,6 +22,9 @@ const (
 	inspector2MaxTitleRunes       = 256
 	inspector2MaxFindingTypeRunes = 512
 	inspector2MaxVulnIDRunes      = 64
+	inspector2MaxPackageRunes     = 256
+	inspector2MaxVersionRunes     = 128
+	inspector2MaxRemediationRunes = 256
 )
 
 func mapInspector2Finding(f inspectortypes.Finding, region string, identity VerifiedIdentity) (collector.SecurityFindingObservation, bool) {
@@ -41,6 +45,7 @@ func mapInspector2Finding(f inspectortypes.Finding, region string, identity Veri
 
 	sevLabel, sevScore := inspector2SeverityLabelAndScore(f.Severity, f.InspectorScore)
 	recordState, workflowStatus := inspector2RecordStateAndWorkflow(f.Status)
+	pkgName, installedVer, fixedVer, remediation := inspector2PackageEnrichment(f)
 
 	return collector.SecurityFindingObservation{
 		Boundary: collector.Boundary{
@@ -65,8 +70,136 @@ func mapInspector2Finding(f inspectortypes.Finding, region string, identity Veri
 		LastSeenAt:        formatInspector2Timestamp(f.LastObservedAt, f.UpdatedAt),
 		AffectedResources: inspector2AffectedResources(f.Resources, partition, findingRegion, findingAccount),
 		ConsoleURL:        inspector2FindingConsoleURL(partition, findingRegion, findingARN),
+		FixAvailable:      inspector2FixAvailableBool(f),
+		ExploitAvailable:  inspector2ExploitAvailableBool(f.ExploitAvailable),
+		EPSSScore:         inspector2EPSSScore(f.Epss),
+		CVEID:             inspector2CVEID(f.PackageVulnerabilityDetails),
+		PackageName:       pkgName,
+		InstalledVersion:  installedVer,
+		FixedVersion:      fixedVer,
+		RemediationAction: remediation,
 		SourceRecordID:    findingID,
 	}, true
+}
+
+func inspector2FixAvailableBool(f inspectortypes.Finding) *bool {
+	switch f.FixAvailable {
+	case inspectortypes.FixAvailableYes:
+		v := true
+		return &v
+	case inspectortypes.FixAvailableNo:
+		v := false
+		return &v
+	case inspectortypes.FixAvailablePartial:
+		var pkgs []inspectortypes.VulnerablePackage
+		if f.PackageVulnerabilityDetails != nil {
+			pkgs = f.PackageVulnerabilityDetails.VulnerablePackages
+		}
+		v := inspector2HasFixedPackageVersion(pkgs)
+		return &v
+	default:
+		return nil
+	}
+}
+
+func inspector2ExploitAvailableBool(raw inspectortypes.ExploitAvailable) *bool {
+	switch raw {
+	case inspectortypes.ExploitAvailableYes:
+		v := true
+		return &v
+	case inspectortypes.ExploitAvailableNo:
+		v := false
+		return &v
+	default:
+		return nil
+	}
+}
+
+func inspector2EPSSScore(epss *inspectortypes.EpssDetails) *float64 {
+	if epss == nil {
+		return nil
+	}
+	s := epss.Score
+	if math.IsNaN(s) || math.IsInf(s, 0) || s < 0 || s > 1 {
+		return nil
+	}
+	return &s
+}
+
+func inspector2CVEID(details *inspectortypes.PackageVulnerabilityDetails) string {
+	if details == nil {
+		return ""
+	}
+	primary := cleanInspector2VulnID(aws.ToString(details.VulnerabilityId))
+	if strings.HasPrefix(strings.ToUpper(primary), "CVE-") {
+		return primary
+	}
+	for _, rel := range details.RelatedVulnerabilities {
+		if cleaned := cleanInspector2VulnID(rel); strings.HasPrefix(strings.ToUpper(cleaned), "CVE-") {
+			return cleaned
+		}
+	}
+	return primary
+}
+
+func inspector2PackageEnrichment(f inspectortypes.Finding) (pkgName, installedVer, fixedVer, remediation string) {
+	if f.PackageVulnerabilityDetails != nil && len(f.PackageVulnerabilityDetails.VulnerablePackages) > 0 {
+		pkgs := f.PackageVulnerabilityDetails.VulnerablePackages
+		selected := -1
+		for i, pkg := range pkgs {
+			if strings.TrimSpace(aws.ToString(pkg.Name)) == "" {
+				continue
+			}
+			if selected < 0 {
+				selected = i
+			}
+			if isValidInspector2FixedVersion(aws.ToString(pkg.FixedInVersion)) {
+				selected = i
+				break
+			}
+		}
+		if selected >= 0 {
+			pkg := pkgs[selected]
+			pkgName = sanitizeBoundedText(aws.ToString(pkg.Name), inspector2MaxPackageRunes)
+			installedVer = formatInspector2InstalledVersion(aws.ToString(pkg.Version), aws.ToString(pkg.Release))
+			if rawFixed := aws.ToString(pkg.FixedInVersion); isValidInspector2FixedVersion(rawFixed) {
+				fixedVer = sanitizeBoundedText(rawFixed, inspector2MaxVersionRunes)
+			}
+			remediation = sanitizeInspector2Remediation(aws.ToString(pkg.Remediation))
+		}
+		if remediation == "" {
+			for _, pkg := range pkgs {
+				if rem := sanitizeInspector2Remediation(aws.ToString(pkg.Remediation)); rem != "" {
+					remediation = rem
+					break
+				}
+			}
+		}
+	}
+	if remediation == "" && f.Remediation != nil && f.Remediation.Recommendation != nil {
+		remediation = sanitizeInspector2Remediation(aws.ToString(f.Remediation.Recommendation.Text))
+	}
+	return pkgName, installedVer, fixedVer, remediation
+}
+
+func formatInspector2InstalledVersion(version, release string) string {
+	v := sanitizeBoundedText(version, inspector2MaxVersionRunes)
+	r := sanitizeBoundedText(release, inspector2MaxVersionRunes)
+	if v == "" {
+		return ""
+	}
+	if r != "" && !strings.HasSuffix(v, "-"+r) {
+		return sanitizeBoundedText(v+"-"+r, inspector2MaxVersionRunes)
+	}
+	return v
+}
+
+func sanitizeInspector2Remediation(raw string) string {
+	cleaned := sanitizeBoundedText(raw, inspector2MaxRemediationRunes)
+	if cleaned == "" || collector.ContainsCredentialText(cleaned) {
+		return ""
+	}
+	return cleaned
 }
 
 func inspector2FirstResourceRegion(resources []inspectortypes.Resource) string {
@@ -190,13 +323,19 @@ func inspector2AffectedResources(resources []inspectortypes.Resource, partition,
 		case inspectortypes.ResourceTypeAwsEc2Instance:
 			instID := arnResourceTail(rawID, parsedARN, isARN, "instance/")
 			resARN = arnIfEmpty(resARN, resPartition, resRegion, resAccount, "ec2", "instance/"+instID)
+			var platform string
+			if r.Details != nil && r.Details.AwsEc2Instance != nil {
+				platform = sanitizeBoundedText(aws.ToString(r.Details.AwsEc2Instance.Platform), 128)
+			}
 			out = appendAffectedResource(out, catalog.ResourceTypeEC2Instance, instID, resARN, instID, resARN)
+			out[len(out)-1].Platform = strPtrIfNonEmpty(platform)
 		case inspectortypes.ResourceTypeAwsEcrContainerImage, inspectortypes.ResourceTypeAwsEcrRepository:
 			out = appendInspector2ECRResource(out, r, rawID, resARN, parsedARN, isARN, resPartition, resRegion, resAccount)
 		case inspectortypes.ResourceTypeAwsLambdaFunction:
-			var fnName string
+			var fnName, platform string
 			if r.Details != nil && r.Details.AwsLambdaFunction != nil {
 				fnName = strings.TrimSpace(aws.ToString(r.Details.AwsLambdaFunction.FunctionName))
+				platform = sanitizeBoundedText(string(r.Details.AwsLambdaFunction.Runtime), 128)
 			}
 			if fnName == "" {
 				tail := arnResourceTail(rawID, parsedARN, isARN, "function:")
@@ -209,6 +348,22 @@ func inspector2AffectedResources(resources []inspectortypes.Resource, partition,
 			outARN := firstNonBlankString(unqualifiedARN, resARN)
 			resID := firstNonBlankString(outARN, fnName, rawID)
 			out = appendAffectedResource(out, catalog.ResourceTypeLambdaFunction, resID, outARN, outARN, fnName, rawID)
+			out[len(out)-1].Platform = strPtrIfNonEmpty(platform)
+		case inspectortypes.ResourceTypeMachineImage:
+			var amiID, platform string
+			if r.Details != nil && r.Details.MachineImage != nil {
+				amiID = strings.TrimSpace(aws.ToString(r.Details.MachineImage.MachineImageId))
+				platform = sanitizeBoundedText(aws.ToString(r.Details.MachineImage.Platform), 128)
+			}
+			if amiID == "" {
+				amiID = arnResourceTail(rawID, parsedARN, isARN, "image/")
+			}
+			outARN := resARN
+			if outARN == "" && resPartition != "" && resRegion != "" && amiID != "" {
+				outARN = fmt.Sprintf("arn:%s:ec2:%s::image/%s", resPartition, resRegion, amiID)
+			}
+			out = appendAffectedResource(out, catalog.ResourceTypeEC2AMI, amiID, outARN, amiID, outARN)
+			out[len(out)-1].Platform = strPtrIfNonEmpty(platform)
 		default:
 			mappedType := firstNonBlankString(string(r.Type), catalog.ResourceTypeGeneric)
 			tail := arnResourceTail(rawID, parsedARN, isARN, "")
@@ -227,12 +382,15 @@ func appendInspector2ECRResource(
 	isARN bool,
 	partition, region, accountID string,
 ) []securityfindingv1.AffectedResource {
-	var registry, repoName, imageHash string
+	var registry, repoName, imageHash, platform string
+	var imageTags []string
 	if r.Details != nil && r.Details.AwsEcrContainerImage != nil {
 		img := r.Details.AwsEcrContainerImage
 		registry = strings.TrimSpace(aws.ToString(img.Registry))
 		repoName = strings.TrimSpace(aws.ToString(img.RepositoryName))
 		imageHash = strings.TrimSpace(aws.ToString(img.ImageHash))
+		imageTags = compactNonEmptyStrings(img.ImageTags...)
+		platform = sanitizeBoundedText(firstNonBlankString(aws.ToString(img.Platform), aws.ToString(img.Architecture)), 128)
 	}
 	if isARN && parsedARN.Service == "ecr" {
 		if registry == "" {
@@ -246,6 +404,10 @@ func appendInspector2ECRResource(
 			if imageHash == "" {
 				imageHash = hashPart
 			}
+		}
+	} else if !isARN && strings.HasPrefix(rawID, "sha256:") {
+		if imageHash == "" {
+			imageHash = rawID
 		}
 	} else if !isARN {
 		repoPart, hashPart := splitECRRepoAndDigest(rawID)
@@ -270,7 +432,13 @@ func appendInspector2ECRResource(
 	}
 	resID := firstNonBlankString(repoARN, rawID, repoName)
 	outARN := firstNonBlankString(repoARN, resARN)
-	return appendAffectedResource(out, catalog.ResourceTypeECRRepository, resID, outARN, repoARN, rawID, repoName, imageHash, repoDigestRef)
+	out = appendAffectedResource(out, catalog.ResourceTypeECRRepository, resID, outARN, repoARN, rawID, repoName, imageHash, repoDigestRef)
+	last := &out[len(out)-1]
+	last.Platform = strPtrIfNonEmpty(platform)
+	last.ImageDigest = strPtrIfNonEmpty(imageHash)
+	last.ImageTags = imageTags
+	last.RepositoryName = strPtrIfNonEmpty(repoName)
+	return out
 }
 
 func splitECRRepoAndDigest(raw string) (repo, digest string) {

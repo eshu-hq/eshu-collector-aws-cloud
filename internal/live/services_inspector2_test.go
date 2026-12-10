@@ -44,6 +44,8 @@ func TestInspector2AccountFeaturesAndFleetAggregationTotals(t *testing.T) {
 				t.Errorf("aggregationType = %q, want ACCOUNT", body.AggregationType)
 			}
 			serveJSON(t, `{"aggregationType":"ACCOUNT","responses":[{"accountAggregation":{"accountId":"123456789012","severityCounts":{"all":2450123,"critical":42,"high":1850,"medium":41000,"low":400000,"informational":7231},"fixAvailableCount":120000,"exploitAvailableCount":19}}]}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/coverage/list":
+			serveJSON(t, `{"coveredResources":[]}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/findings/list":
 			serveJSON(t, `{"findings":[]}`)(w, r)
 		default:
@@ -180,12 +182,14 @@ func TestInspector2GracefulDegradationOnUnsubscribedAndAccessDenied(t *testing.T
 		t.Fatalf("denied status warnings = %+v", statusWarnings)
 	}
 
-	// AccessDenied on ListFindingAggregations and ListFindings still emits aws_inspector2_account.
+	// AccessDenied on ListFindingAggregations, ListCoverage, and ListFindings still emits aws_inspector2_account.
 	partialCfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/status/batch/get":
 			serveJSON(t, `{"accounts":[{"accountId":"123456789012","state":{"status":"ENABLED","errorCode":"ALREADY_ENABLED","errorMessage":""},"resourceState":{"ec2":{"status":"ENABLED"},"ecr":{"status":"ENABLED"}}}]}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/findings/aggregation/list":
+			serveJSONError(t, w, http.StatusForbidden, "AccessDeniedException")
+		case r.Method == http.MethodPost && r.URL.Path == "/coverage/list":
 			serveJSONError(t, w, http.StatusForbidden, "AccessDeniedException")
 		case r.Method == http.MethodPost && r.URL.Path == "/findings/list":
 			serveJSONError(t, w, http.StatusForbidden, "AccessDeniedException")
@@ -198,11 +202,11 @@ func TestInspector2GracefulDegradationOnUnsubscribedAndAccessDenied(t *testing.T
 		t.Fatalf("ValidateResult(partial) = %v", err)
 	}
 	if len(findResourceFactsByType(partialRes.Facts, catalog.ResourceTypeInspector2Account)) != 1 {
-		t.Fatal("expected aws_inspector2_account despite aggregation/findings denials")
+		t.Fatal("expected aws_inspector2_account despite aggregation/coverage/findings denials")
 	}
 	partialWarnings := findWarningFacts(partialRes.Facts)
-	if len(partialWarnings) != 2 {
-		t.Fatalf("got %d warnings, want 2 (ListFindingAggregations, ListFindings)", len(partialWarnings))
+	if len(partialWarnings) != 3 {
+		t.Fatalf("got %d warnings, want 3 (ListFindingAggregations, ListCoverage, ListFindings)", len(partialWarnings))
 	}
 	for _, wf := range partialWarnings {
 		if wf.Payload["warning_kind"] != awsv1.WarningKindPermissionDenied || wf.Payload["error_class"] != awsv1.ErrorClassAccessDenied {
@@ -234,6 +238,8 @@ func TestInspector2FatalErrorsAndDuplicatePaginationTokens(t *testing.T) {
 			serveJSON(t, `{"accounts":[{"accountId":"123456789012","state":{"status":"ENABLED","errorCode":"ALREADY_ENABLED","errorMessage":""},"resourceState":{"ec2":{"status":"ENABLED"},"ecr":{"status":"ENABLED"}}}]}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/findings/aggregation/list":
 			serveJSON(t, `{"aggregationType":"ACCOUNT","responses":[],"nextToken":"dup-agg"}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/coverage/list":
+			serveJSON(t, `{"coveredResources":[],"nextToken":"dup-cov"}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/findings/list":
 			serveJSON(t, `{"findings":[],"nextToken":"dup-find"}`)(w, r)
 		default:
@@ -250,7 +256,7 @@ func TestInspector2FatalErrorsAndDuplicatePaginationTokens(t *testing.T) {
 		attrs := nestedAttributesFromFact(t, wf)
 		gotOps[fmt.Sprint(attrs["operation"])] = fmt.Sprint(attrs["effect"])
 	}
-	for _, op := range []string{"ListFindingAggregations", "ListFindings"} {
+	for _, op := range []string{"ListFindingAggregations", "ListCoverage", "ListFindings"} {
 		if gotOps[op] != "pagination-token-cycle" {
 			t.Errorf("operation %s effect = %q, want pagination-token-cycle (all=%v)", op, gotOps[op], gotOps)
 		}
@@ -323,6 +329,8 @@ func TestInspector2FatalErrorsAndDuplicatePaginationTokens(t *testing.T) {
 			serveJSON(t, `{"accounts":[{"accountId":"123456789012","state":{"status":"ENABLED","errorCode":"ALREADY_ENABLED","errorMessage":""},"resourceState":{"ec2":{"status":"ENABLED"},"ecr":{"status":"ENABLED"}}}]}`)(w, r)
 		case "/findings/aggregation/list":
 			serveJSON(t, `{"aggregationType":"ACCOUNT","responses":[{"accountAggregation":{"accountId":"999999999999","severityCounts":{"all":99}}},{"accountAggregation":{"accountId":"123456789012","severityCounts":{"all":1,"critical":1}}}]}`)(w, r)
+		case "/coverage/list":
+			serveJSON(t, `{"coveredResources":[]}`)(w, r)
 		default:
 			serveJSONError(t, w, http.StatusInternalServerError, "InternalServerException")
 		}
