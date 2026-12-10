@@ -12,7 +12,7 @@ COPY . .
 # image that failed with "exec format error" on ops-qa (#8852).
 RUN CGO_ENABLED=0 GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o /out/collector ./cmd/collector
 
-# Base digests: Go base resolved 2026-10-28 against the registry index digest
+# Base digests: Go base (1.26.12) resolved 2026-12-10 against the registry index digest
 # (multi-arch; the builder selects amd64); distroless pin from 2026-09-17 is
 # unchanged and still resolves. Re-pin with scripts/pin-digest.sh flow when
 # bumping either base, and keep the Go base in sync with go.mod.

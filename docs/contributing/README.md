@@ -3,7 +3,7 @@
 Thanks for helping. Read [CONTRIBUTING.md](../../CONTRIBUTING.md)
 before opening a pull request; this is the short version.
 
-Go version is pinned in `go.mod` (`go 1.26.10`, module
+Go version is pinned in `go.mod` (`go 1.26.12`, module
 `github.com/eshu-hq/eshu-collector-aws-cloud`). Tests run on
 fixtures only and never call live AWS, so `make ci` is safe
 to run anywhere.
