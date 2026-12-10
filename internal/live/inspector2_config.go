@@ -12,29 +12,37 @@ import (
 )
 
 const (
-	defaultInspector2MaxFindings = 500
-	defaultInspector2MinSeverity = securityfindingv1.SeverityLabelHigh
-	maxInspector2LookbackDays    = 3650
+	defaultInspector2MaxFindings      = 500
+	defaultInspector2MinSeverity      = securityfindingv1.SeverityLabelHigh
+	defaultInspector2MaxFindingPages  = 1000
+	defaultInspector2MaxCoveragePages = 1000
+	maxInspector2LookbackDays         = 3650
 )
 
 // Inspector2FindingsConfig bounds live Amazon Inspector v2 active-finding
-// collection across all regions within a single claim. MaxFindings defaults
-// to defaultInspector2MaxFindings (500) when unset; max_findings: 0 sets
-// FindingsDisabled to skip ListFindings while preserving aws_inspector2_account
-// emission and ListFindingAggregations fleet totals. MinSeverity defaults to
-// "HIGH" (accepting CRITICAL and HIGH) so 2M+ finding fleets never run unbounded.
+// emission across all regions within a single claim while allowing full
+// paginated ListCoverage and ListFindings streaming into per-resource
+// cloud_resource_vulnerability_posture rollups. MaxFindings defaults to
+// defaultInspector2MaxFindings (500) when unset; max_findings: 0 sets
+// FindingsDisabled to suppress raw cloud_security_finding emission while
+// preserving aws_inspector2_account, ListFindingAggregations fleet totals,
+// and per-resource cloud_resource_vulnerability_posture rollups.
 type Inspector2FindingsConfig struct {
 	MaxFindings      int
 	FindingsDisabled bool
 	MinSeverity      string
 	LookbackDays     int
 	FixAvailable     *bool
+	MaxFindingPages  int
+	MaxCoveragePages int
 }
 
 func defaultInspector2FindingsConfig() Inspector2FindingsConfig {
 	return Inspector2FindingsConfig{
-		MaxFindings: defaultInspector2MaxFindings,
-		MinSeverity: defaultInspector2MinSeverity,
+		MaxFindings:      defaultInspector2MaxFindings,
+		MinSeverity:      defaultInspector2MinSeverity,
+		MaxFindingPages:  defaultInspector2MaxFindingPages,
+		MaxCoveragePages: defaultInspector2MaxCoveragePages,
 	}
 }
 
@@ -43,6 +51,20 @@ func (c Inspector2FindingsConfig) effectiveMinSeverity() string {
 		return trimmed
 	}
 	return defaultInspector2MinSeverity
+}
+
+func (c Inspector2FindingsConfig) effectiveMaxFindingPages() int {
+	if c.MaxFindingPages > 0 {
+		return c.MaxFindingPages
+	}
+	return defaultInspector2MaxFindingPages
+}
+
+func (c Inspector2FindingsConfig) effectiveMaxCoveragePages() int {
+	if c.MaxCoveragePages > 0 {
+		return c.MaxCoveragePages
+	}
+	return defaultInspector2MaxCoveragePages
 }
 
 func parseInspector2FindingsConfig(config map[string]any) (Inspector2FindingsConfig, error) {
@@ -128,6 +150,46 @@ func parseInspector2FindingsConfig(config map[string]any) (Inspector2FindingsCon
 		return Inspector2FindingsConfig{}, err
 	}
 	parsed.FixAvailable = fixAvail
+
+	maxFindingPages, findingPagesSet, err := resolveFindingIntBound(
+		[]findingIntLookup{
+			{findingsMap, "max_finding_pages", "inspector2.findings.max_finding_pages"},
+			{findingsMap, "maxFindingPages", "inspector2.findings.maxFindingPages"},
+			{inspMap, "max_finding_pages", "inspector2.max_finding_pages"},
+			{inspMap, "maxFindingPages", "inspector2.maxFindingPages"},
+			{sourceMap, "inspector2_max_finding_pages", "source.inspector2_max_finding_pages"},
+			{config, "inspector2_max_finding_pages", "inspector2_max_finding_pages"},
+		},
+		1,
+		math.MaxInt,
+		"a positive integer",
+	)
+	if err != nil {
+		return Inspector2FindingsConfig{}, err
+	}
+	if findingPagesSet {
+		parsed.MaxFindingPages = maxFindingPages
+	}
+
+	maxCoveragePages, coveragePagesSet, err := resolveFindingIntBound(
+		[]findingIntLookup{
+			{findingsMap, "max_coverage_pages", "inspector2.findings.max_coverage_pages"},
+			{findingsMap, "maxCoveragePages", "inspector2.findings.maxCoveragePages"},
+			{inspMap, "max_coverage_pages", "inspector2.max_coverage_pages"},
+			{inspMap, "maxCoveragePages", "inspector2.maxCoveragePages"},
+			{sourceMap, "inspector2_max_coverage_pages", "source.inspector2_max_coverage_pages"},
+			{config, "inspector2_max_coverage_pages", "inspector2_max_coverage_pages"},
+		},
+		1,
+		math.MaxInt,
+		"a positive integer",
+	)
+	if err != nil {
+		return Inspector2FindingsConfig{}, err
+	}
+	if coveragePagesSet {
+		parsed.MaxCoveragePages = maxCoveragePages
+	}
 
 	return parsed, nil
 }

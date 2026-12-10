@@ -110,6 +110,7 @@ func listInspector2WithBudget(ctx context.Context, cfg aws.Config, identity Veri
 
 	var denials []optionalDenial
 	var findings []collector.SecurityFindingObservation
+	var postures []collector.VulnerabilityPostureObservation
 	if !disabled {
 		aggDenials, aggErr := inspector2FindingAggregations(ctx, client, accountID, accountResource, attrs)
 		if aggErr != nil {
@@ -117,14 +118,20 @@ func listInspector2WithBudget(ctx context.Context, cfg aws.Config, identity Veri
 		}
 		denials = append(denials, aggDenials...)
 
-		if !findingsCfg.FindingsDisabled {
-			var findingDenials []optionalDenial
-			findings, findingDenials, err = inspector2RegionFindings(ctx, client, region, identity, findingsCfg, budget, now)
-			if err != nil {
-				return nil, err
-			}
-			denials = append(denials, findingDenials...)
+		acc := newInspector2PostureAccumulator(region, identity)
+		covDenials, covErr := acc.seedFromCoverage(ctx, client, findingsCfg)
+		if covErr != nil {
+			return nil, covErr
 		}
+		denials = append(denials, covDenials...)
+
+		var findingDenials []optionalDenial
+		findings, findingDenials, err = inspector2StreamFindings(ctx, client, region, identity, findingsCfg, budget, acc, now)
+		if err != nil {
+			return nil, err
+		}
+		denials = append(denials, findingDenials...)
+		postures = acc.observations(now)
 	}
 
 	resourceID := firstNonBlankString(inspector2AccountResourceID(region, accountID), "inspector2/"+region+"/account")
@@ -142,6 +149,7 @@ func listInspector2WithBudget(ctx context.Context, cfg aws.Config, identity Veri
 		SourceRecordID:     resourceID,
 	}
 	row.SecurityFindings = findings
+	row.VulnerabilityPostures = postures
 	row.TypedOnly = true
 
 	return []collector.Record{row}, optionalReadDeniedFromSlice(denials)

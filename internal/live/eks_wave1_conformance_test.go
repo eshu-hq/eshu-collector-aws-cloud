@@ -128,6 +128,7 @@ func wave1LiveConformanceRequest(t *testing.T, results []sdk.Result) conformance
 		collector.AWSKindRDSInstancePosture,
 		collector.AWSKindS3ExternalPrincipalGrant,
 		collector.CloudKindSecurityFinding,
+		collector.CloudKindResourceVulnerabilityPosture,
 	}
 	request := conformance.Request{
 		Manifest: manifest, Fixtures: results, Mode: conformance.ModeFixture,

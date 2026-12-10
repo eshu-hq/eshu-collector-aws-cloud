@@ -84,6 +84,9 @@ type Outcome struct {
 	// SecurityFindings carries sanitized, bounded cloud_security_finding
 	// observations from live security finding readers (such as GuardDuty).
 	SecurityFindings []collector.SecurityFindingObservation
+	// VulnerabilityPostures carries per-resource vulnerability scan coverage
+	// and severity/remediation rollups (such as Inspector v2).
+	VulnerabilityPostures []collector.VulnerabilityPostureObservation
 }
 
 func (c Collector) now() time.Time {
@@ -147,6 +150,7 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 	rdsPostures := []collector.RDSPostureObservation{}
 	dnsRecords := []collector.DNSRecordObservation{}
 	securityFindings := []collector.SecurityFindingObservation{}
+	vulnerabilityPostures := []collector.VulnerabilityPostureObservation{}
 	warningObservations := []collector.WarningObservation{}
 	ordinaryFailure := false
 	for i, region := range config.Regions {
@@ -249,6 +253,7 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 					dnsRecords = append(dnsRecords, dnsRecord)
 				}
 				securityFindings = appendRecordSecurityFindings(securityFindings, item.SecurityFindings, config.AccountID)
+				vulnerabilityPostures = appendRecordVulnerabilityPostures(vulnerabilityPostures, item.VulnerabilityPostures, config.AccountID)
 				if !item.TypedOnly {
 					records = append(records, item)
 				}
@@ -274,7 +279,7 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 			}
 		}
 	}
-	if len(records) == 0 && len(resources) == 0 && len(securityFindings) == 0 && len(warnings) > 0 && (ordinaryFailure || len(warningObservations) == 0) {
+	if len(records) == 0 && len(resources) == 0 && len(securityFindings) == 0 && len(vulnerabilityPostures) == 0 && len(warnings) > 0 && (ordinaryFailure || len(warningObservations) == 0) {
 		return Outcome{}, fmt.Errorf("live collection read nothing: %s", strings.Join(warnings, "; "))
 	}
 	return Outcome{
@@ -297,6 +302,7 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 		RDSPostures:               rdsPostures,
 		DNSRecords:                dnsRecords,
 		SecurityFindings:          securityFindings,
+		VulnerabilityPostures:     vulnerabilityPostures,
 	}, nil
 }
 
@@ -469,23 +475,4 @@ func identityFromCaller(accountID, callerARN string) (VerifiedIdentity, error) {
 		return VerifiedIdentity{}, fmt.Errorf("STS returned an invalid caller identity")
 	}
 	return VerifiedIdentity{AccountID: accountID, Partition: parts[1]}, nil
-}
-
-func partitionForRegion(region string) string {
-	switch {
-	case strings.HasPrefix(region, "us-gov-"):
-		return "aws-us-gov"
-	case strings.HasPrefix(region, "cn-"):
-		return "aws-cn"
-	case strings.HasPrefix(region, "us-iso-"):
-		return "aws-iso"
-	case strings.HasPrefix(region, "us-isob-"):
-		return "aws-iso-b"
-	case strings.HasPrefix(region, "us-isoe-"), strings.HasPrefix(region, "eu-isoe-"):
-		return "aws-iso-e"
-	case strings.HasPrefix(region, "us-isof-"):
-		return "aws-iso-f"
-	default:
-		return "aws"
-	}
 }

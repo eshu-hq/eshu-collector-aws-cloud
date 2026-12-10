@@ -127,7 +127,7 @@ func TestInspector2FindingResourceAnchorsSanitizationAndStates(t *testing.T) {
 		UpdatedAt:       &updatedAt,
 		Remediation: &inspectortypes.Remediation{
 			Recommendation: &inspectortypes.Recommendation{
-				Text: aws.String("MUST_NOT_LEAK_REMEDIATION"),
+				Text: aws.String("Upgrade openssl\nwith-newline"),
 				Url:  aws.String("https://example.invalid/remediation"),
 			},
 		},
@@ -140,7 +140,7 @@ func TestInspector2FindingResourceAnchorsSanitizationAndStates(t *testing.T) {
 				Name:        aws.String("openssl"),
 				Version:     aws.String("1.1.1"),
 				FilePath:    aws.String("/usr/lib/MUST_NOT_LEAK_PATH"),
-				Remediation: aws.String("MUST_NOT_LEAK_PKG_REMEDIATION"),
+				Remediation: aws.String("yum update openssl\ninjected"),
 			}},
 		},
 		Resources: []inspectortypes.Resource{
@@ -200,14 +200,15 @@ func TestInspector2FindingResourceAnchorsSanitizationAndStates(t *testing.T) {
 	}
 	for _, forbidden := range []string{
 		"SECRET_DESCRIPTION_MUST_NOT_EMIT",
-		"MUST_NOT_LEAK_REMEDIATION",
 		"MUST_NOT_LEAK_PATH",
-		"MUST_NOT_LEAK_PKG_REMEDIATION",
 		"\n",
 	} {
 		if strings.Contains(string(raw), forbidden) {
 			t.Fatalf("payload leaked forbidden data %q: %s", forbidden, raw)
 		}
+	}
+	if decoded.RemediationAction == nil || *decoded.RemediationAction != "yum update openssl injected" {
+		t.Fatalf("RemediationAction = %v, want sanitized remediation step", decoded.RemediationAction)
 	}
 	if decoded.FindingType != "PACKAGE_VULNERABILITY/CVE-2026-2002" {
 		t.Fatalf("FindingType = %q, want PACKAGE_VULNERABILITY/CVE-2026-2002", decoded.FindingType)
@@ -335,9 +336,11 @@ func TestInspector2LiveCollectReportFiltersSortAndConformanceEndToEnd(t *testing
 			serveJSON(t, `{"accounts":[{"accountId":"123456789012","state":{"status":"ENABLED","errorCode":"ALREADY_ENABLED","errorMessage":""},"resourceState":{"ec2":{"status":"ENABLED"},"ecr":{"status":"ENABLED"}}}]}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/findings/aggregation/list":
 			serveJSON(t, `{"aggregationType":"ACCOUNT","responses":[{"accountAggregation":{"accountId":"123456789012","severityCounts":{"all":2000100,"critical":5,"high":20,"medium":300}}}]}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/coverage/list":
+			serveJSON(t, `{"coveredResources":[{"accountId":"123456789012","resourceId":"i-0123","resourceType":"AWS_EC2_INSTANCE","scanType":"PACKAGE","scanStatus":{"statusCode":"ACTIVE","reason":"SUCCESSFUL"}}]}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/findings/list":
 			mustDecodeJSON(t, r, &capturedListBody)
-			serveJSON(t, `{"findings":[{"awsAccountId":"123456789012","findingArn":"arn:aws:inspector2:us-east-1:123456789012:finding/f-low","type":"PACKAGE_VULNERABILITY","title":"Low finding filtered locally","description":"MUST_NOT_LEAK","severity":"LOW","status":"ACTIVE","inspectorScore":2.5,"firstObservedAt":1765213200,"lastObservedAt":1765213800},{"awsAccountId":"123456789012","findingArn":"arn:aws:inspector2:us-east-1:123456789012:finding/f-crit","type":"PACKAGE_VULNERABILITY","title":"Critical CVE-2026-9999","description":"MUST_NOT_LEAK","severity":"CRITICAL","status":"ACTIVE","inspectorScore":9.9,"fixAvailable":"YES","firstObservedAt":1765213200,"lastObservedAt":1765213800,"packageVulnerabilityDetails":{"source":"NVD","vulnerabilityId":"CVE-2026-9999"},"resources":[{"type":"AWS_EC2_INSTANCE","id":"i-0123","region":"us-east-1"}]}]}`)(w, r)
+			serveJSON(t, `{"findings":[{"awsAccountId":"123456789012","findingArn":"arn:aws:inspector2:us-east-1:123456789012:finding/f-low","type":"PACKAGE_VULNERABILITY","title":"Low finding filtered locally","description":"MUST_NOT_LEAK","severity":"LOW","status":"ACTIVE","inspectorScore":2.5,"firstObservedAt":1796749200,"lastObservedAt":1796750000,"resources":[{"type":"AWS_EC2_INSTANCE","id":"i-0123","region":"us-east-1"}]},{"awsAccountId":"123456789012","findingArn":"arn:aws:inspector2:us-east-1:123456789012:finding/f-crit","type":"PACKAGE_VULNERABILITY","title":"Critical CVE-2026-9999","description":"MUST_NOT_LEAK","severity":"CRITICAL","status":"ACTIVE","inspectorScore":9.9,"fixAvailable":"YES","firstObservedAt":1796749200,"lastObservedAt":1796750000,"packageVulnerabilityDetails":{"source":"NVD","vulnerabilityId":"CVE-2026-9999"},"resources":[{"type":"AWS_EC2_INSTANCE","id":"i-0123","region":"us-east-1"}]}]}`)(w, r)
 		default:
 			w.WriteHeader(http.StatusBadRequest)
 		}
@@ -375,9 +378,6 @@ func TestInspector2LiveCollectReportFiltersSortAndConformanceEndToEnd(t *testing
 	}
 	for _, want := range []string{
 		`"findingStatus"`, `"ACTIVE"`,
-		`"severity"`, `"HIGH"`, `"CRITICAL"`,
-		`"fixAvailable"`, `"YES"`,
-		`"updatedAt"`,
 		`"INSPECTOR_SCORE"`, `"DESC"`,
 	} {
 		if !strings.Contains(string(rawReq), want) {

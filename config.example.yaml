@@ -65,6 +65,8 @@ config:
 #      min_severity: HIGH
 #      lookback_days: 30
 #      fix_available: true
+#      max_finding_pages: 1000
+#      max_coverage_pages: 1000
 #  source:
 #    redactionKeyEnv: ESHU_AWS_REDACTION_KEY
 #    # Required when allowed_services includes ecs: names the process

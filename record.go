@@ -60,6 +60,10 @@ type Record struct {
 	// from live security readers (such as GuardDuty, Security Hub, and Inspector v2). Collect
 	// fans them out through AppendLiveSecurityFindings.
 	SecurityFindings []SecurityFindingObservation `json:"-"`
+	// VulnerabilityPostures carries per-resource vulnerability scan coverage
+	// and severity/remediation rollups (such as Inspector v2). Collect fans
+	// them out through AppendLiveVulnerabilityPostures.
+	VulnerabilityPostures []VulnerabilityPostureObservation `json:"-"`
 	// ImageReference carries a typed image digest and tag from DescribeImages.
 	ImageReference *LiveImageReference `json:"-"`
 	// Relationship carries one typed edge from a live AWS read.

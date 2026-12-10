@@ -76,10 +76,12 @@ reads (unsubscribed accounts returning `InvalidAccessException` degrade to a
 `ListEnabledProductsForImport`, or `GetFindings` degrades to a
 `permission_denied` `aws_warning` while preserving `aws_securityhub_hub`); and
 Inspector v2 reads (`DISABLED`/`DISABLING` accounts emit `aws_inspector2_account`
-with `state: "DISABLED"` and skip `ListFindings`; unsubscribed errors degrade
-to a `service_skipped` `aws_warning`; `AccessDenied` on `BatchGetAccountStatus`,
-`ListFindingAggregations`, or `ListFindings` degrades to a `permission_denied`
-`aws_warning` while preserving any emitted `aws_inspector2_account`).
+with `state: "DISABLED"` and skip `ListCoverage`/`ListFindings`; unsubscribed
+errors degrade to a `service_skipped` `aws_warning`; `AccessDenied` on
+`BatchGetAccountStatus`, `ListCoverage`, `ListFindingAggregations`, or
+`ListFindings` degrades to a `permission_denied` `aws_warning` while preserving
+any emitted `aws_inspector2_account` and marking incomplete posture facts
+`TRUNCATED`).
 
 Hold onto this rule: a warning proves a thing was unread. It
 never proves the thing is absent.

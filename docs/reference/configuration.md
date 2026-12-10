@@ -32,10 +32,12 @@ before it reads anything, which is what you'd hope for.
 | `securityhub.findings.min_severity` | No | Optional Security Hub minimum severity label filter (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFORMATIONAL`) |
 | `securityhub.findings.lookback_days` | No | Optional Security Hub `UpdatedAt` lookback window in days (`1..3650`) |
 | `securityhub.findings.products` | No | Ordered Security Hub `ProductName` allowlist queried per region. Defaults to `["GuardDuty", "Security Hub", "Health", "Inspector", "Config"]` |
-| `inspector2.findings.max_findings` | No | Active Inspector v2 findings cap per claim across regions (`>= 0`, `0` disables `ListFindings` while keeping `aws_inspector2_account` and `ListFindingAggregations` fleet totals). Also accepted as `inspector2_max_findings` or `source.inspector2_max_findings`. Default `500` |
-| `inspector2.findings.min_severity` | No | Minimum Inspector v2 severity label filter (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFORMATIONAL`). Default `HIGH` (`HIGH` + `CRITICAL`) |
-| `inspector2.findings.lookback_days` | No | Optional Inspector v2 `updatedAt` lookback window in days (`1..3650`) |
-| `inspector2.findings.fix_available` | No | Optional boolean filter (`true` -> `YES`, `false` -> `NO`) restricting findings by fix availability |
+| `inspector2.findings.max_findings` | No | Active Inspector v2 raw `cloud_security_finding` cap per claim across regions (`>= 0`, `0` suppresses raw finding facts while keeping `aws_inspector2_account`, `ListFindingAggregations` fleet totals, and per-resource `cloud_resource_vulnerability_posture` rollups). Also accepted as `inspector2_max_findings` or `source.inspector2_max_findings`. Default `500` |
+| `inspector2.findings.min_severity` | No | Minimum Inspector v2 severity label filter for raw `cloud_security_finding` emission (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFORMATIONAL`). Default `HIGH` (`HIGH` + `CRITICAL`) |
+| `inspector2.findings.lookback_days` | No | Optional Inspector v2 `updatedAt` lookback window in days (`1..3650`) for raw `cloud_security_finding` emission |
+| `inspector2.findings.fix_available` | No | Optional boolean filter (`true` -> `YES`, `false` -> `NO`) restricting raw `cloud_security_finding` emission by fix availability |
+| `inspector2.findings.max_finding_pages` | No | Safety cap on `ListFindings` pages streamed per region (`>= 1`). Default `1000` (100,000 findings); hitting the limit marks affected posture facts `scan_status: "TRUNCATED"` and `truncated: true` |
+| `inspector2.findings.max_coverage_pages` | No | Safety cap on `ListCoverage` pages streamed per region (`>= 1`). Default `1000`; hitting the limit marks affected posture facts `scan_status: "TRUNCATED"` and `truncated: true` |
 
 The supported service names are listed in
 [how it works](../concepts/contracts.md). Anything else in
