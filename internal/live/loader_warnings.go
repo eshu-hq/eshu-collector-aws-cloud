@@ -4,6 +4,7 @@
 package live
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -34,31 +35,79 @@ func loaderFailedObservation(service, region string, err error) collector.Warnin
 	}
 }
 
-// loaderErrorClass bounds any loader failure to one reviewed error class
-// from the smithy API code, defaulting to loader_error. Non-API failures
-// (transports, plain errors, empty codes) stay loader_error with an
-// unknown code.
+// Reserved error codes for failures that carry no AWS API code. They are
+// recorded in attributes.error_code so an operator can tell a client-side
+// deadline from a server fault.
+const (
+	// errorCodeDeadlineExceeded marks a call cut off by the claim deadline.
+	errorCodeDeadlineExceeded = "DeadlineExceeded"
+	// errorCodeClaimBudgetExhausted marks a service-region pair never
+	// attempted because the claim budget was already spent.
+	errorCodeClaimBudgetExhausted = "ClaimBudgetExhausted"
+	// errorCodeNetworkTimeout marks a transport-level timeout.
+	errorCodeNetworkTimeout = "NetworkTimeout"
+)
+
+// loaderErrorClass bounds any loader failure to one reviewed error class and
+// the real error code. API codes are classified first: access denial,
+// throttling (even on a 5xx status), not-found, and timeout codes keep their
+// classes. Remaining AWS server faults (fault=server or HTTP 5xx), context
+// deadlines, and transport timeouts bound to network_timeout, keeping the
+// real code (or a reserved one when AWS sent none). Everything else stays
+// loader_error with an unknown code.
 func loaderErrorClass(err error) (class, code string) {
 	var apiErr smithy.APIError
-	if !errors.As(err, &apiErr) {
-		return awsv1.ErrorClassLoaderError, "unknown"
-	}
-	code = strings.TrimSpace(apiErr.ErrorCode())
-	if code == "" {
-		return awsv1.ErrorClassLoaderError, "unknown"
+	if errors.As(err, &apiErr) {
+		code = strings.TrimSpace(apiErr.ErrorCode())
+		switch {
+		case code == "":
+		case isAccessDeniedCode(code):
+			return awsv1.ErrorClassAccessDenied, code
+		case isThrottlingCode(code):
+			return awsv1.ErrorClassThrottled, code
+		case isNotFoundCode(code):
+			return awsv1.ErrorClassNotFound, code
+		case isTimeoutCode(code):
+			return awsv1.ErrorClassNetworkTimeout, code
+		case apiErr.ErrorFault() == smithy.FaultServer || isServerStatus(err):
+			return awsv1.ErrorClassNetworkTimeout, code
+		default:
+			return awsv1.ErrorClassLoaderError, code
+		}
 	}
 	switch {
-	case isAccessDeniedCode(code):
-		return awsv1.ErrorClassAccessDenied, code
-	case isThrottlingCode(code):
-		return awsv1.ErrorClassThrottled, code
-	case isNotFoundCode(code):
-		return awsv1.ErrorClassNotFound, code
-	case isTimeoutCode(code):
-		return awsv1.ErrorClassNetworkTimeout, code
-	default:
-		return awsv1.ErrorClassLoaderError, code
+	case errors.Is(err, context.DeadlineExceeded):
+		return awsv1.ErrorClassNetworkTimeout, errorCodeDeadlineExceeded
+	case isTransportTimeout(err):
+		return awsv1.ErrorClassNetworkTimeout, errorCodeNetworkTimeout
 	}
+	if status := httpStatus(err); status >= 500 && status <= 599 {
+		return awsv1.ErrorClassNetworkTimeout, fmt.Sprintf("HTTP%d", status)
+	}
+	return awsv1.ErrorClassLoaderError, "unknown"
+}
+
+// httpStatus reports the HTTP status of the failed response, or 0 when the
+// error carries none.
+func httpStatus(err error) int {
+	var withStatus interface{ HTTPStatusCode() int }
+	if errors.As(err, &withStatus) {
+		return withStatus.HTTPStatusCode()
+	}
+	return 0
+}
+
+// isServerStatus reports whether the failed response was an HTTP 5xx.
+func isServerStatus(err error) bool {
+	status := httpStatus(err)
+	return status >= 500 && status <= 599
+}
+
+// isTransportTimeout reports a net-level timeout such as a dial or read
+// deadline. Context cancellation is deliberately excluded.
+func isTransportTimeout(err error) bool {
+	var timeout interface{ Timeout() bool }
+	return errors.As(err, &timeout) && timeout.Timeout()
 }
 
 // apiAccessDeniedCode reports the smithy API error code when err represents an

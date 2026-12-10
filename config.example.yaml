@@ -42,6 +42,12 @@ config:
 #    - iam
 #    - ec2
 #    - s3
+#  # Optional AWS call retry tuning. Defaults: 10 attempts, 20s max backoff,
+#  # adaptive retry mode. AWS_MAX_ATTEMPTS / AWS_RETRY_MODE apply when these
+#  # fields are omitted; a configured field wins over the environment.
+#  retry:
+#    max_attempts: 10          # 1..20 total attempts per AWS call
+#    max_backoff_seconds: 20   # 1..60 cap on one jittered backoff delay
 #  guardduty:
 #    findings:
 #      max_findings: 200

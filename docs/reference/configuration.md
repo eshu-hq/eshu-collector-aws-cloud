@@ -24,6 +24,8 @@ before it reads anything, which is what you'd hope for.
 | `limits.maxPayloadBytes` | No | Bytes per fact payload. Default `65536` |
 | `limits.claimTimeoutSeconds` | No | Wall-time cap per claim. Default `300` |
 | `limits.maxPageBytes` | No | Bytes per result page. Default `4128768` |
+| `retry.max_attempts` | No | Total attempts per AWS API call (`1..20`). Precedence: this field, then `AWS_MAX_ATTEMPTS` (or shared-config `max_attempts`), then the default `10`. An out-of-range value from any source fails the claim and names the source |
+| `retry.max_backoff_seconds` | No | Cap on one jittered exponential backoff delay (`1..60`). Default `20`. There is no environment override |
 | `guardduty.findings.max_findings` | No | Active GuardDuty findings cap per claim across detectors and regions (`>= 0`, `0` disables finding collection). Also accepted as `guardduty_max_findings` or `source.guardduty_max_findings`. Default `200` |
 | `guardduty.findings.min_severity` | No | Optional GuardDuty minimum numeric severity filter on GuardDuty's native `0..10` scale (emitted `cloud_security_finding.severity_score` is normalized to `[0, 100]`) |
 | `guardduty.findings.lookback_days` | No | Optional GuardDuty `updatedAt` lookback window in days (`1..3650`) |
@@ -65,6 +67,46 @@ The local `--input` mode exposes the same limits as flags
 (`--max-records`, `--max-payload-bytes`, `--claim-timeout-seconds`,
 `--max-page-bytes`), where `0` means "use the default." Negative
 values are refused.
+
+## Retry and throttling
+
+AWS calls retry through the SDK's adaptive retry mode: client-side
+rate limiting that slows down when AWS throttles, plus jittered
+exponential backoff capped at `retry.max_backoff_seconds`. The default
+ceiling is 10 attempts per call, up from the SDK's 3, so a transient
+burst across many accounts no longer drops a whole service for a
+polling cycle.
+
+Each setting resolves on its own: the `retry.*` config field wins,
+then the environment the SDK reads (`AWS_MAX_ATTEMPTS`,
+`AWS_RETRY_MODE`), then the default. `AWS_RETRY_MODE=standard` turns
+adaptive pacing off. There is no config field for the mode. The same
+retry policy applies to the STS client and survives `assume_role`.
+
+A service that still fails with a throttling error after those
+attempts is read once more at the end of its region's pass, in the
+order it first failed. That second read only happens when the claim
+has at least twice `retry.max_backoff_seconds` of collection budget
+left. If it succeeds, you get the facts and no warning. If it fails,
+you get exactly one `loader_failed` warning that carries the last
+failure's class. Each retry logs `throttled service retry attempted`
+and then either `recovered` or `exhausted` (or `skipped` when the
+budget was too small).
+
+Collection stops reading AWS before the claim timeout: the deadline
+is the earlier of `limits.claimTimeoutSeconds` and the host claim
+deadline, minus a reserve of 10 seconds or 10% of the timeout,
+whichever is larger. The reserve is for building and emitting facts.
+When the deadline passes, the claim returns a partial result. The
+service that was mid-read gets a `loader_failed` warning with
+`error_class: "network_timeout"` and `error_code: "DeadlineExceeded"`.
+Services never started get the same warning with
+`error_code: "ClaimBudgetExhausted"`. If nothing was read, the claim
+still fails.
+
+Context deadlines, transport timeouts, and AWS server faults (5xx)
+are all classed `network_timeout`, with the real AWS code kept in
+`attributes.error_code`. Throttling codes stay `throttled`.
 
 ## Credentials, exactly as the code allows
 

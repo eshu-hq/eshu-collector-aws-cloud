@@ -54,7 +54,8 @@ mirrors `manifest.yaml`.
 Permission denials get handled two ways. A denial on a core
 listing call fails that service's read (emitting a structured `aws_warning`
 with `warning_kind: "loader_failed"` and `error_class: "access_denied"` when
-other services keep the claim alive). A denial on a reviewed optional or
+other services keep the claim alive). Throttled reads retry first (see
+[retry and throttling](../reference/configuration.md#retry-and-throttling)). A denial on a reviewed optional or
 per-subresource call degrades instead: the result becomes partial, an
 `aws_warning` (`warning_kind: "permission_denied"`, `error_class: "access_denied"`
 or `"permission_denied"`) names the denied operation and resource, and the unread
