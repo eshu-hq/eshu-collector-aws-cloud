@@ -4,6 +4,7 @@
 package live
 
 import (
+	"bufio"
 	"context"
 	"crypto/x509"
 	"errors"
@@ -230,12 +231,19 @@ func TestCollectReportNonHTTPReplyWarnsLoaderError(t *testing.T) {
 						t.Errorf("close accepted connection: %v", err)
 					}
 				}()
-				// Read the request line so the reply is a response, not a reset.
+				// Consume the whole request, body included, before replying.
+				// Closing a socket with unread request bytes sends a TCP RST,
+				// which the client can see as a connection reset before it
+				// parses the non-HTTP reply.
 				if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
 					t.Errorf("set read deadline: %v", err)
 					return
 				}
-				if _, err := conn.Read(make([]byte, 1)); err != nil {
+				req, err := http.ReadRequest(bufio.NewReader(conn))
+				if err != nil {
+					return
+				}
+				if _, err := io.Copy(io.Discard, req.Body); err != nil {
 					return
 				}
 				if _, err := conn.Write([]byte("\x15\x03\x01\x00\x02\x02\x50\r\n\r\n")); err != nil {

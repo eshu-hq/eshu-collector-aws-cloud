@@ -147,10 +147,10 @@ including when net/http reports one of those as the cause of a
 warnings, so core keeps the service's previous facts. Other transport
 errors are not connection failures. An untrusted TLS certificate, an
 unsupported URL scheme, an HTTP answer to an HTTPS request, a reply
-that is not HTTP at all (`malformed HTTP response`, such as a TLS alert
-sent to a plaintext client), and a nonexistent host name (NXDOMAIN) are `loader_error` with
-`error_code: "unknown"`, because they are configuration faults and not
-an outage of the path to AWS.
+that is not HTTP at all (`malformed HTTP response`, such as a TLS
+alert sent to a plaintext client), and a nonexistent host name
+(NXDOMAIN) are `loader_error` with `error_code: "unknown"`, because
+they are configuration faults and not an outage of the path to AWS.
 Throttling stays `throttled`: any code in the
 SDK's `retry.DefaultThrottleErrorCodes` (which includes
 `LimitExceededException`), the extra code `Throttled`, and any HTTP 429
