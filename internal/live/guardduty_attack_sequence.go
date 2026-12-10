@@ -355,22 +355,25 @@ func dedupeAndSortAffectedResources(in []securityfindingv1.AffectedResource) []s
 // FINDING_TYPE for archived findings (service.archived == "true") and returns
 // a deterministic sorted slice of {"finding_type", "count"} objects so raw
 // GuardDuty finding types never appear as JSON map keys. AccessDenied degrades
-// cleanly to an optional permission-denied warning.
+// cleanly to an optional permission-denied warning. The count is limited to
+// the claim account, matching the findings the same detector emits.
 func guardDutyArchivedFindingCounts(
 	ctx context.Context,
 	client *awsguardduty.Client,
-	detectorID string,
+	detectorID, accountID string,
 ) ([]map[string]any, int64, bool, []optionalDenial, error) {
+	criterion := map[string]guarddutytypes.Condition{
+		"service.archived": {Equals: []string{"true"}},
+	}
+	if strings.TrimSpace(accountID) != "" {
+		criterion["accountId"] = guardDutyAccountCondition(accountID)
+	}
 	out, err := client.GetFindingsStatistics(ctx, &awsguardduty.GetFindingsStatisticsInput{
-		DetectorId: aws.String(detectorID),
-		FindingCriteria: &guarddutytypes.FindingCriteria{
-			Criterion: map[string]guarddutytypes.Condition{
-				"service.archived": {Equals: []string{"true"}},
-			},
-		},
-		GroupBy:    guarddutytypes.GroupByTypeFindingType,
-		MaxResults: aws.Int32(guardDutyStatisticsMaxResults),
-		OrderBy:    guarddutytypes.OrderByDesc,
+		DetectorId:      aws.String(detectorID),
+		FindingCriteria: &guarddutytypes.FindingCriteria{Criterion: criterion},
+		GroupBy:         guarddutytypes.GroupByTypeFindingType,
+		MaxResults:      aws.Int32(guardDutyStatisticsMaxResults),
+		OrderBy:         guarddutytypes.OrderByDesc,
 	})
 	if err != nil {
 		if code, denied := apiAccessDeniedCode(err); denied {

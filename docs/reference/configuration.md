@@ -71,6 +71,14 @@ own falls back to the claim account. `scope_id` stays the claim scope.
 
 What this means in practice:
 
+- Inspector v2 vulnerability posture rows whose resource account differs
+  from the claim account are skipped and counted, never re-attributed to
+  the claim account. The skip count shows up in the
+  `fan-out rejected foreign-account observations` warning for that
+  service and region. The `skipped foreign-account findings` record counts
+  findings only.
+- The GuardDuty archived-findings count on the detector resource covers the
+  claim account only, like the findings.
 - A member account's findings come only from that member's own
   activation. A member with no activation is not covered.
 - Delegated-administrator, organization-wide collection is not

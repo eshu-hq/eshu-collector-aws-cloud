@@ -119,7 +119,7 @@ func listGuardDutyWithBudget(ctx context.Context, cfg aws.Config, identity Verif
 			}
 			denials = append(denials, findingDenials...)
 
-			archivedByType, totalArchived, hasArchivedStats, statsDenials, statsErr := guardDutyArchivedFindingCounts(ctx, client, detectorID)
+			archivedByType, totalArchived, hasArchivedStats, statsDenials, statsErr := guardDutyArchivedFindingCounts(ctx, client, detectorID, identity.AccountID)
 			if statsErr != nil {
 				return nil, statsErr
 			}

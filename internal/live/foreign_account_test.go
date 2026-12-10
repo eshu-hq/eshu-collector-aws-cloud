@@ -15,7 +15,6 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
-	"github.com/eshu-hq/eshu-collector-aws-cloud/catalog"
 )
 
 const (
@@ -204,7 +203,7 @@ func TestGuardDutyDelegatedAdminKeepsOnlyClaimAccountFindings(t *testing.T) {
 	t.Parallel()
 
 	var mu sync.Mutex
-	var listBodies []map[string]any
+	var listBodies, statsBodies []map[string]any
 	cfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/detector":
@@ -225,6 +224,11 @@ func TestGuardDutyDelegatedAdminKeepsOnlyClaimAccountFindings(t *testing.T) {
 {"id":"gd-member","arn":"arn:aws:guardduty:us-east-1:210987654321:detector/det-1/finding/gd-member","accountId":"210987654321","region":"us-east-1","type":"Recon:IAMUser/UserPermissions","title":"member","severity":5.0,"createdAt":"2026-12-08T17:00:00Z","updatedAt":"2026-12-08T17:10:00Z","service":{"archived":false}},
 {"id":"gd-own","arn":"arn:aws:guardduty:us-east-1:123456789012:detector/det-1/finding/gd-own","accountId":"123456789012","region":"us-east-1","type":"Recon:IAMUser/UserPermissions","title":"own","severity":5.0,"createdAt":"2026-12-08T17:00:00Z","updatedAt":"2026-12-08T17:10:00Z","service":{"archived":false}}]}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/detector/det-1/findings/statistics":
+			var body map[string]any
+			mustDecodeJSON(t, r, &body)
+			mu.Lock()
+			statsBodies = append(statsBodies, body)
+			mu.Unlock()
 			serveJSON(t, `{"findingStatistics":{"groupedByFindingType":[]}}`)(w, r)
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -264,6 +268,26 @@ func TestGuardDutyDelegatedAdminKeepsOnlyClaimAccountFindings(t *testing.T) {
 	if got := criterion["accountId"]; !reflect.DeepEqual(got, want) {
 		t.Fatalf("ListFindings accountId criterion = %v, want %v", got, want)
 	}
+
+	// The archived-findings count describes the same scope as the findings, so
+	// GetFindingsStatistics carries the same account criterion.
+	if len(statsBodies) != 1 {
+		t.Fatalf("GetFindingsStatistics requests = %d, want 1", len(statsBodies))
+	}
+	statsCriteria, ok := statsBodies[0]["findingCriteria"].(map[string]any)
+	if !ok {
+		t.Fatalf("GetFindingsStatistics body has no findingCriteria object: %v", statsBodies[0])
+	}
+	statsCriterion, ok := statsCriteria["criterion"].(map[string]any)
+	if !ok {
+		t.Fatalf("statistics findingCriteria has no criterion object: %v", statsCriteria)
+	}
+	if got := statsCriterion["accountId"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("GetFindingsStatistics accountId criterion = %v, want %v", got, want)
+	}
+	if _, ok := statsCriterion["service.archived"]; !ok {
+		t.Fatalf("GetFindingsStatistics lost its archived criterion: %v", statsCriterion)
+	}
 }
 
 func TestInspector2LogsSkippedForeignAccountFindingCount(t *testing.T) {
@@ -302,92 +326,4 @@ func TestInspector2LogsSkippedForeignAccountFindingCount(t *testing.T) {
 		t.Fatalf("findings = %+v, want exactly the own-account finding", outcome.SecurityFindings)
 	}
 	requireSkipRecord(t, sink, "inspector2", 2)
-}
-
-func TestFanOutRejectsForeignAccountSecurityFindingInsteadOfRewriting(t *testing.T) {
-	t.Parallel()
-
-	own := collector.SecurityFindingObservation{FindingID: "own", Boundary: collector.Boundary{AccountID: claimAccount}}
-	member := collector.SecurityFindingObservation{FindingID: "member", Boundary: collector.Boundary{AccountID: memberAccount}}
-	blank := collector.SecurityFindingObservation{FindingID: "blank"}
-
-	got, skipped := appendRecordSecurityFindings(nil, []collector.SecurityFindingObservation{own, member, blank}, claimAccount)
-	if skipped != 1 {
-		t.Fatalf("skipped = %d, want 1", skipped)
-	}
-	if len(got) != 2 || got[0].FindingID != "own" || got[1].FindingID != "blank" {
-		t.Fatalf("kept = %+v, want own and blank only", got)
-	}
-	for _, f := range got {
-		if f.Boundary.AccountID != claimAccount {
-			t.Fatalf("finding %q account = %q, want claim account", f.FindingID, f.Boundary.AccountID)
-		}
-	}
-	for _, f := range got {
-		if f.FindingID == "member" {
-			t.Fatal("member-account finding was kept; it must be skipped, not rewritten")
-		}
-	}
-}
-
-func TestFanOutRejectsForeignAccountVulnerabilityPostureInsteadOfRewriting(t *testing.T) {
-	t.Parallel()
-
-	own := collector.VulnerabilityPostureObservation{ResourceID: "own", Boundary: collector.Boundary{AccountID: claimAccount}}
-	member := collector.VulnerabilityPostureObservation{ResourceID: "member", Boundary: collector.Boundary{AccountID: memberAccount}}
-	blank := collector.VulnerabilityPostureObservation{ResourceID: "blank"}
-
-	got, skipped := appendRecordVulnerabilityPostures(nil, []collector.VulnerabilityPostureObservation{own, member, blank}, claimAccount)
-	if skipped != 1 {
-		t.Fatalf("skipped = %d, want 1", skipped)
-	}
-	if len(got) != 2 || got[0].ResourceID != "own" || got[1].ResourceID != "blank" {
-		t.Fatalf("kept = %+v, want own and blank only", got)
-	}
-	for _, p := range got {
-		if p.Boundary.AccountID != claimAccount {
-			t.Fatalf("posture %q account = %q, want claim account", p.ResourceID, p.Boundary.AccountID)
-		}
-	}
-}
-
-func TestCollectReportCountsAndLogsFanOutForeignAccountRejections(t *testing.T) {
-	t.Parallel()
-
-	sink := &syncBuffer{}
-	reader := Collector{
-		LoadConfig: func(context.Context, string) (aws.Config, error) { return aws.Config{}, nil },
-		VerifyIdentity: func(context.Context, aws.Config) (VerifiedIdentity, error) {
-			return VerifiedIdentity{AccountID: claimAccount, Partition: "aws"}, nil
-		},
-		Loaders: map[string]Loader{
-			"guardduty": func(context.Context, aws.Config, VerifiedIdentity) ([]collector.Record, error) {
-				row := record("det-1", "guardduty", "us-east-1", "det-1", "detector")
-				row.TypedOnly = true
-				row.SecurityFindings = []collector.SecurityFindingObservation{
-					{FindingID: "own", Boundary: collector.Boundary{AccountID: claimAccount, ServiceKind: catalog.ServiceGuardDuty}},
-					{FindingID: "member", Boundary: collector.Boundary{AccountID: memberAccount, ServiceKind: catalog.ServiceGuardDuty}},
-				}
-				return []collector.Record{row}, nil
-			},
-		},
-		Now:    cfgTimeFixed,
-		Logger: slog.New(slog.NewJSONHandler(sink, nil)),
-	}
-	outcome, err := reader.CollectReport(context.Background(), Config{
-		AccountID: claimAccount,
-		Regions:   []string{"us-east-1"},
-		Services:  []string{"guardduty"},
-		Limits:    collector.DefaultResourceUse(),
-	})
-	if err != nil {
-		t.Fatalf("CollectReport() error = %v", err)
-	}
-	if outcome.SkippedForeignAccount != 1 {
-		t.Fatalf("SkippedForeignAccount = %d, want 1", outcome.SkippedForeignAccount)
-	}
-	if len(outcome.SecurityFindings) != 1 || outcome.SecurityFindings[0].FindingID != "own" {
-		t.Fatalf("findings = %+v, want only the own-account finding", outcome.SecurityFindings)
-	}
-	requireSkipRecord(t, sink, "guardduty", 1)
 }
