@@ -55,8 +55,12 @@ silently collecting less than you asked for.
 ## Time and size budgets
 
 One claim must finish within `claimTimeoutSeconds`, 300 seconds by
-default. A run that outruns it fails instead of emitting late
-evidence. Defaults live in `DefaultResourceUse` (`health.go`).
+default. A run that outruns it stops reading shortly before the limit
+and returns a partial result: the services it finished keep their
+facts, and the rest carry `loader_failed` warnings. It fails only when
+nothing was read. See [Retry and throttling](#retry-and-throttling) for
+the reserve and the warnings. Defaults live in `DefaultResourceUse`
+(`health.go`).
 
 `maxPageBytes` needs a word of care. Its default, `4128768`, is the
 host's 4 MiB stdout cap minus 64 KiB of framing. Raise it only
@@ -86,8 +90,10 @@ exchange, a shared-config `source_profile` assume-role, and the
 `assume_role` block all retry under it. To get that, the collector loads
 the AWS config twice per region. The first load only reads what the SDK
 resolved from the environment; the second installs the effective policy
-before credentials resolve. An STS exchange that still fails after the
-effective attempts fails the claim.
+before credentials resolve. With `AWS_DEFAULTS_MODE=auto` the two loads
+can each probe the instance metadata service (IMDS), so a region may
+probe it twice; the IRSA, ECS, and EKS credential paths do not. An STS
+exchange that still fails after the effective attempts fails the claim.
 
 A service that still fails with a throttling error after those
 attempts is read once more at the end of its region's pass, in the
@@ -119,16 +125,24 @@ end-of-pass retry needs twice `retry.max_backoff_seconds` (40 seconds by
 default) of budget left, so a timeout under roughly 50 seconds never
 gets a retry.
 
-Context deadlines, transport timeouts, and AWS server faults (5xx)
-are all classed `network_timeout`, with the real AWS code kept in
-`attributes.error_code`. Throttling stays `throttled`: any code in the
+Context deadlines, transport timeouts, AWS server faults (5xx), and
+connection failures are all classed `network_timeout`, with the real
+AWS code kept in `attributes.error_code`. A connection failure is one
+the SDK retries (connection reset or refused, a dial error, a temporary
+DNS error) or a truncated response (unexpected EOF) that outlasted the
+attempts. It carries `error_code: "ConnectionError"` when AWS sent no
+code, and `attributes.effect: "loader-failed"` like the other
+network-timeout warnings, so core keeps the service's previous facts.
+Throttling stays `throttled`: any code in the
 SDK's `retry.DefaultThrottleErrorCodes` (which includes
 `LimitExceededException`), the extra code `Throttled`, and any HTTP 429
 (its code is kept, or `HTTP429` when AWS sent none). Access denial is
-checked first, so it is never reclassed as throttling.
+checked first, so it is never reclassed as throttling or as a
+connection failure, and a throttle outranks a connection failure. The
+claim deadline outranks everything.
 
-Every service read logs one `service read` line with `service`,
-`region`, `pass` (`initial` or `end_of_pass_retry`), `duration_ms`,
+Every service read logs one `service read` line with `account_id`,
+`service`, `region`, `pass` (`initial` or `end_of_pass_retry`), `duration_ms`,
 `outcome` (`ok`, `optional_denial`, or the error class), and
 `error_code`. When the deadline lands mid-read, `claim budget exhausted
 during service read` names that service as `service_in_flight`, and each

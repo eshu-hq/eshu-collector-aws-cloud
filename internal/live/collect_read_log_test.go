@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
@@ -93,10 +92,12 @@ func TestCollectReportBudgetExhaustedLogNamesServiceInFlight(t *testing.T) {
 	t.Parallel()
 
 	var logs bytes.Buffer
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	slow := func(ctx context.Context, _ aws.Config, _ VerifiedIdentity) ([]collector.Record, error) {
-		<-ctx.Done()
+	// The budget expires from inside the read, so the in-flight service is
+	// deterministic and no wall clock decides the outcome.
+	slow := func(context.Context, aws.Config, VerifiedIdentity) ([]collector.Record, error) {
+		cancel()
 		return []collector.Record{{ID: "arn:role", Name: "role"}}, nil
 	}
 	skipped := func(context.Context, aws.Config, VerifiedIdentity) ([]collector.Record, error) {

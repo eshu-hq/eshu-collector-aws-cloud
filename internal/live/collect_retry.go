@@ -153,19 +153,23 @@ func (c Collector) remainingBudget(ctx context.Context) (remaining time.Duration
 // claim budget covers twice the max backoff, so a retry that itself backs off
 // cannot push the claim past its deadline. A recovered pair contributes its
 // facts and no warning; otherwise exactly one loader_failed warning reports
-// the last failure.
-func (c Collector) retryThrottled(ctx context.Context, outcome *Outcome, accountID, region string, reader regionReader, deferred []deferredService) (ordinaryFailure bool) {
+// the last failure. inFlight names the first retried service whose read the
+// claim deadline cut off, empty when none was.
+func (c Collector) retryThrottled(ctx context.Context, outcome *Outcome, accountID, region string, reader regionReader, deferred []deferredService) (ordinaryFailure bool, inFlight string) {
 	for _, d := range deferred {
-		log := c.logger().With("service", d.service, "region", region)
+		log := c.logger().With("account_id", accountID, "service", d.service, "region", region)
 		remaining, bounded := c.remainingBudget(ctx)
 		if ctx.Err() != nil || (bounded && remaining < 2*reader.retry.maxBackoff) {
 			log.Warn("throttled service retry skipped: claim budget too small",
-				"remaining_budget_ms", remaining.Milliseconds(), "required_budget_ms", (2 * reader.retry.maxBackoff).Milliseconds())
+				append(remainingBudgetAttrs(remaining, bounded), "required_budget_ms", (2*reader.retry.maxBackoff).Milliseconds())...)
 			ordinaryFailure = outcome.recordServiceResult(accountID, d.service, region, nil, d.err) || ordinaryFailure
 			continue
 		}
-		log.Info("throttled service retry attempted", "remaining_budget_ms", remaining.Milliseconds())
-		listed, _, err := c.readService(ctx, reader, d.service, region, readPassEndOfPassRetry, d.load)
+		log.Info("throttled service retry attempted", remainingBudgetAttrs(remaining, bounded)...)
+		listed, deadlineHit, err := c.readService(ctx, accountID, reader, d.service, region, readPassEndOfPassRetry, d.load)
+		if deadlineHit && inFlight == "" {
+			inFlight = d.service
+		}
 		if outcome.recordServiceResult(accountID, d.service, region, listed, err) {
 			_, code := loaderErrorClass(err)
 			log.Warn("throttled service retry exhausted", "error_code", code)
@@ -174,5 +178,15 @@ func (c Collector) retryThrottled(ctx context.Context, outcome *Outcome, account
 		}
 		log.Info("throttled service retry recovered")
 	}
-	return ordinaryFailure
+	return ordinaryFailure, inFlight
+}
+
+// remainingBudgetAttrs renders the remaining claim budget as a log attribute.
+// An unbounded context has no budget to report, so the attribute is omitted
+// instead of logging a misleading zero.
+func remainingBudgetAttrs(remaining time.Duration, bounded bool) []any {
+	if !bounded {
+		return nil
+	}
+	return []any{"remaining_budget_ms", remaining.Milliseconds()}
 }

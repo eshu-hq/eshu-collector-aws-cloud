@@ -110,10 +110,12 @@ func TestBudgetExhaustedWarningMatchesGolden(t *testing.T) {
 	t.Parallel()
 
 	golden := loadWarningGolden(t, "../../testdata/aws_warning_loader_failed_budget_exhausted.json")
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	slow := func(ctx context.Context, _ aws.Config, _ VerifiedIdentity) ([]collector.Record, error) {
-		<-ctx.Done()
+	// The budget expires from inside the first read, so which service is
+	// skipped never depends on a wall clock.
+	slow := func(context.Context, aws.Config, VerifiedIdentity) ([]collector.Record, error) {
+		cancel()
 		return []collector.Record{{ID: "arn:role", Name: "role"}}, nil
 	}
 	outcome, err := retryPassCollector(map[string]Loader{

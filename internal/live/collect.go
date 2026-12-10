@@ -188,12 +188,12 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 				return Outcome{}, fmt.Errorf("live service %q has no loader", service)
 			}
 			if ctx.Err() != nil {
-				c.logger().Warn("claim budget exhausted; service not read", "service", service, "region", region, "service_in_flight", inFlight)
+				c.logger().Warn("claim budget exhausted; service not read", "account_id", config.AccountID, "service", service, "region", region, "service_in_flight", inFlight)
 				outcome.recordBudgetExhausted(config.AccountID, service, region)
 				ordinaryFailure = true
 				continue
 			}
-			listed, deadlineHit, err := c.readService(ctx, reader, service, region, readPassInitial, load)
+			listed, deadlineHit, err := c.readService(ctx, config.AccountID, reader, service, region, readPassInitial, load)
 			if deadlineHit && inFlight == "" {
 				inFlight = service
 			}
@@ -205,8 +205,12 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 				ordinaryFailure = true
 			}
 		}
-		if c.retryThrottled(ctx, &outcome, config.AccountID, region, reader, deferred) {
+		retryFailed, retryInFlight := c.retryThrottled(ctx, &outcome, config.AccountID, region, reader, deferred)
+		if retryFailed {
 			ordinaryFailure = true
+		}
+		if inFlight == "" {
+			inFlight = retryInFlight
 		}
 	}
 	if outcome.readNothing() && len(outcome.Warnings) > 0 && (ordinaryFailure || len(outcome.WarningObservations) == 0) {

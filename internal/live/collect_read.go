@@ -20,16 +20,16 @@ const (
 )
 
 // readService runs one service-region read and leaves exactly one structured
-// log line for it: service, region, pass, duration_ms, the outcome class
+// log line for it: account_id, service, region, pass, duration_ms, the outcome class
 // (ok, optional_denial, or the bounded loader error class), and error_code.
 // When the claim deadline expired while the read was in flight it also logs
 // that service by name, so an operator can tell which read the budget died
 // in. It reports whether the deadline hit during this read.
-func (c Collector) readService(ctx context.Context, reader regionReader, service, region, pass string, load Loader) (listed []collector.Record, deadlineHit bool, err error) {
+func (c Collector) readService(ctx context.Context, accountID string, reader regionReader, service, region, pass string, load Loader) (listed []collector.Record, deadlineHit bool, err error) {
 	start := time.Now()
 	listed, err = load(ctx, reader.cfg, reader.identity)
 	outcome, code := readOutcome(err)
-	log := c.logger().With("service", service, "region", region, "pass", pass)
+	log := c.logger().With("account_id", accountID, "service", service, "region", region, "pass", pass)
 	attrs := []any{"duration_ms", time.Since(start).Milliseconds(), "outcome", outcome, "error_code", code}
 	if err != nil && outcome != readOutcomeOptionalDenial {
 		log.Warn("service read", attrs...)

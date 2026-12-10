@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	"github.com/aws/smithy-go"
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
@@ -48,6 +50,10 @@ const (
 	errorCodeClaimBudgetExhausted = "ClaimBudgetExhausted"
 	// errorCodeNetworkTimeout marks a transport-level timeout.
 	errorCodeNetworkTimeout = "NetworkTimeout"
+	// errorCodeConnectionError marks a connection-level failure (reset,
+	// refused, unexpected EOF, temporary DNS) that outlasted the SDK's
+	// attempts and carried no AWS code.
+	errorCodeConnectionError = "ConnectionError"
 )
 
 // loaderErrorClass bounds any loader failure to one reviewed error class and
@@ -55,9 +61,11 @@ const (
 // Then API codes classify: access denial, throttling (the SDK throttle set or an HTTP 429, even on
 // a 5xx status; a 429 without a code reports HTTP429),
 // not-found, and timeout codes keep their classes. Remaining AWS server
-// faults (fault=server or HTTP 5xx) and transport timeouts bound to
-// network_timeout, keeping the real code (or a reserved one when AWS sent
-// none). Everything else stays loader_error with an unknown code.
+// faults (fault=server or HTTP 5xx), transport timeouts, and connection
+// failures the SDK treats as retryable (reset, refused, unexpected EOF,
+// temporary DNS) bound to network_timeout, keeping the real code (or a
+// reserved one when AWS sent none). Access denial and throttling outrank the
+// connection check. Everything else stays loader_error with an unknown code.
 func loaderErrorClass(err error) (class, code string) {
 	// A call cut off by the claim deadline is a timeout even when the chain
 	// also carries the API error of an earlier attempt: retrying it as
@@ -78,7 +86,7 @@ func loaderErrorClass(err error) (class, code string) {
 			return awsv1.ErrorClassNotFound, code
 		case isTimeoutCode(code):
 			return awsv1.ErrorClassNetworkTimeout, code
-		case apiErr.ErrorFault() == smithy.FaultServer || isServerStatus(err):
+		case apiErr.ErrorFault() == smithy.FaultServer || isServerStatus(err) || isConnectionError(err):
 			return awsv1.ErrorClassNetworkTimeout, code
 		default:
 			return awsv1.ErrorClassLoaderError, code
@@ -92,6 +100,9 @@ func loaderErrorClass(err error) (class, code string) {
 	}
 	if status := httpStatus(err); status >= 500 && status <= 599 {
 		return awsv1.ErrorClassNetworkTimeout, fmt.Sprintf("HTTP%d", status)
+	}
+	if isConnectionError(err) {
+		return awsv1.ErrorClassNetworkTimeout, errorCodeConnectionError
 	}
 	return awsv1.ErrorClassLoaderError, "unknown"
 }
@@ -117,6 +128,18 @@ func isServerStatus(err error) bool {
 func isTransportTimeout(err error) bool {
 	var timeout interface{ Timeout() bool }
 	return errors.As(err, &timeout) && timeout.Timeout()
+}
+
+// isConnectionError reports a connection-level failure the SDK's own retryer
+// treats as transient (retry.RetryableConnectionError: reset, refused, dial,
+// temporary DNS) plus a truncated response (io.ErrUnexpectedEOF). When one
+// reaches the classifier the SDK already spent its attempts, so the failure
+// is an outage of the path to AWS, not a fault of the read itself.
+func isConnectionError(err error) bool {
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	return retry.RetryableConnectionError{}.IsErrorRetryable(err) == aws.TrueTernary
 }
 
 // apiAccessDeniedCode reports the smithy API error code when err represents an

@@ -17,9 +17,15 @@ A few failures come up again and again:
   reads or accept the gap, but don't read "unread" as
   "absent" or "off." Which denials degrade is explained in
   [contracts](../concepts/contracts.md).
-- A big account keeps timing out. You're hitting
-  `claimTimeoutSeconds`. Narrow the regions or services per
-  claim before you reach for a bigger timeout.
+- A big account keeps hitting the time limit. The claim stops reading
+  shortly before `claimTimeoutSeconds` and returns a partial result.
+  The service that was mid-read and every service not yet started
+  carry a `loader_failed` warning (`DeadlineExceeded` or
+  `ClaimBudgetExhausted`), and core keeps their previous facts. Read
+  the `service read` log lines to see which services were slow, then
+  see [Retry and throttling](../reference/configuration.md#retry-and-throttling).
+  Narrowing the regions or services per claim, or raising the timeout,
+  gets the slow services read.
 - The host rejects pages. `limits.maxPageBytes` was raised
   without raising the host's stdout cap to match. They move
   together or not at all.
