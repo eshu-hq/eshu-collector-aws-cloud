@@ -21,7 +21,9 @@
 // AWS calls retry through the SDK adaptive retryer (retry.go): 10 attempts and
 // a 20s backoff cap by default, tunable with retry.max_attempts and
 // retry.max_backoff_seconds, with AWS_MAX_ATTEMPTS and AWS_RETRY_MODE honored
-// when config omits them. A service that still throttles is re-read once at the
+// when config omits them. The ambient loader loads the AWS config twice
+// (awsconfig.go) so the IRSA and shared-config STS clients retry under the
+// same policy. A service that still throttles is re-read once at the
 // end of its region's pass when the claim budget allows, and a spent budget
 // degrades the claim to a partial result instead of failing it.
 package live

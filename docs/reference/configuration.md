@@ -81,7 +81,13 @@ Each setting resolves on its own: the `retry.*` config field wins,
 then the environment the SDK reads (`AWS_MAX_ATTEMPTS`,
 `AWS_RETRY_MODE`), then the default. `AWS_RETRY_MODE=standard` turns
 adaptive pacing off. There is no config field for the mode. The same
-retry policy applies to the STS client and survives `assume_role`.
+retry policy applies to the STS clients too: the IRSA web-identity
+exchange, a shared-config `source_profile` assume-role, and the
+`assume_role` block all retry under it. To get that, the collector loads
+the AWS config twice per region. The first load only reads what the SDK
+resolved from the environment; the second installs the effective policy
+before credentials resolve. An STS exchange that still fails after the
+effective attempts fails the claim.
 
 A service that still fails with a throttling error after those
 attempts is read once more at the end of its region's pass, in the
@@ -115,7 +121,18 @@ gets a retry.
 
 Context deadlines, transport timeouts, and AWS server faults (5xx)
 are all classed `network_timeout`, with the real AWS code kept in
-`attributes.error_code`. Throttling codes stay `throttled`.
+`attributes.error_code`. Throttling stays `throttled`: any code in the
+SDK's `retry.DefaultThrottleErrorCodes` (which includes
+`LimitExceededException`), the extra code `Throttled`, and any HTTP 429
+(its code is kept, or `HTTP429` when AWS sent none). Access denial is
+checked first, so it is never reclassed as throttling.
+
+Every service read logs one `service read` line with `service`,
+`region`, `pass` (`initial` or `end_of_pass_retry`), `duration_ms`,
+`outcome` (`ok`, `optional_denial`, or the error class), and
+`error_code`. When the deadline lands mid-read, `claim budget exhausted
+during service read` names that service as `service_in_flight`, and each
+later `service not read` line repeats it.
 
 ## Credentials, exactly as the code allows
 

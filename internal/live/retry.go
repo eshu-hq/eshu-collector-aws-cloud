@@ -151,8 +151,14 @@ func applyRetry(cfg aws.Config, rc RetryConfig, backoff retry.BackoffDelayer) (a
 	if err != nil {
 		return aws.Config{}, retrySettings{}, err
 	}
-	cfg.RetryMaxAttempts = settings.maxAttempts
-	cfg.RetryMode = settings.mode
-	cfg.Retryer = func() aws.Retryer { return settings.newRetryer(backoff) }
+	settings.stamp(&cfg, backoff)
 	return cfg, settings, nil
+}
+
+// stamp writes the resolved policy onto cfg: attempts, mode, and a retryer
+// provider that gives every client its own token buckets.
+func (s retrySettings) stamp(cfg *aws.Config, backoff retry.BackoffDelayer) {
+	cfg.RetryMaxAttempts = s.maxAttempts
+	cfg.RetryMode = s.mode
+	cfg.Retryer = func() aws.Retryer { return s.newRetryer(backoff) }
 }

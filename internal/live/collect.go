@@ -107,11 +107,23 @@ func (c Collector) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (c Collector) loadConfig(ctx context.Context, region string) (aws.Config, error) {
-	if c.LoadConfig != nil {
-		return c.LoadConfig(ctx, region)
+// loadRegionConfig resolves one region's config with the effective retry
+// policy installed. The injected LoadConfig seam returns a finished config
+// and the policy is applied on top; the ambient path loads twice so the
+// credential-resolution STS clients retry under the same policy.
+func (c Collector) loadRegionConfig(ctx context.Context, config Config, region string) (aws.Config, retrySettings, error) {
+	if c.LoadConfig == nil {
+		return loadAmbientRetryConfig(ctx, region, config.Retry, c.Backoff)
 	}
-	return loadAmbientConfig(ctx, region)
+	cfg, err := c.LoadConfig(ctx, region)
+	if err != nil {
+		return aws.Config{}, retrySettings{}, err
+	}
+	cfg, settings, err := applyRetry(cfg, config.Retry, c.Backoff)
+	if err != nil {
+		return aws.Config{}, retrySettings{}, fmt.Errorf("retry settings: %w", err)
+	}
+	return cfg, settings, nil
 }
 
 func (c Collector) loaders() map[string]Loader {
@@ -155,6 +167,9 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 	}
 	outcome := newEmptyOutcome()
 	ordinaryFailure := false
+	// inFlight names the first service whose read the claim deadline cut
+	// off, so every later skip line says where the budget died.
+	inFlight := ""
 	for i, region := range config.Regions {
 		var reader regionReader
 		if ctx.Err() == nil {
@@ -173,12 +188,15 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 				return Outcome{}, fmt.Errorf("live service %q has no loader", service)
 			}
 			if ctx.Err() != nil {
-				c.logger().Warn("claim budget exhausted; service not read", "service", service, "region", region)
+				c.logger().Warn("claim budget exhausted; service not read", "service", service, "region", region, "service_in_flight", inFlight)
 				outcome.recordBudgetExhausted(config.AccountID, service, region)
 				ordinaryFailure = true
 				continue
 			}
-			listed, err := load(ctx, reader.cfg, reader.identity)
+			listed, deadlineHit, err := c.readService(ctx, reader, service, region, readPassInitial, load)
+			if deadlineHit && inFlight == "" {
+				inFlight = service
+			}
 			if err != nil && isThrottledFailure(err) {
 				deferred = append(deferred, deferredService{service: service, load: load, err: err})
 				continue

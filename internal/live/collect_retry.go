@@ -44,13 +44,9 @@ func (c Collector) logger() *slog.Logger {
 // the assume exchange, so the STS client and every config derived from the
 // assumed one retry the same way.
 func (c Collector) openRegion(ctx context.Context, config Config, region string) (regionReader, error) {
-	cfg, err := c.loadConfig(ctx, region)
+	cfg, settings, err := c.loadRegionConfig(ctx, config, region)
 	if err != nil {
 		return regionReader{}, fmt.Errorf("live %s: %w", region, err)
-	}
-	cfg, settings, err := applyRetry(cfg, config.Retry, c.Backoff)
-	if err != nil {
-		return regionReader{}, fmt.Errorf("live %s: retry settings: %w", region, err)
 	}
 	assumed := config.RoleARN != ""
 	if assumed {
@@ -169,7 +165,7 @@ func (c Collector) retryThrottled(ctx context.Context, outcome *Outcome, account
 			continue
 		}
 		log.Info("throttled service retry attempted", "remaining_budget_ms", remaining.Milliseconds())
-		listed, err := d.load(ctx, reader.cfg, reader.identity)
+		listed, _, err := c.readService(ctx, reader, d.service, region, readPassEndOfPassRetry, d.load)
 		if outcome.recordServiceResult(accountID, d.service, region, listed, err) {
 			_, code := loaderErrorClass(err)
 			log.Warn("throttled service retry exhausted", "error_code", code)

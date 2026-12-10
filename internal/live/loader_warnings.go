@@ -7,8 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	"github.com/aws/smithy-go"
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
@@ -50,7 +52,8 @@ const (
 
 // loaderErrorClass bounds any loader failure to one reviewed error class and
 // the real error code. A context deadline anywhere in the chain wins first.
-// Then API codes classify: access denial, throttling (even on a 5xx status),
+// Then API codes classify: access denial, throttling (the SDK throttle set or an HTTP 429, even on
+// a 5xx status; a 429 without a code reports HTTP429),
 // not-found, and timeout codes keep their classes. Remaining AWS server
 // faults (fault=server or HTTP 5xx) and transport timeouts bound to
 // network_timeout, keeping the real code (or a reserved one when AWS sent
@@ -69,7 +72,7 @@ func loaderErrorClass(err error) (class, code string) {
 		case code == "":
 		case isAccessDeniedCode(code):
 			return awsv1.ErrorClassAccessDenied, code
-		case isThrottlingCode(code):
+		case isThrottlingCode(code) || httpStatus(err) == http.StatusTooManyRequests:
 			return awsv1.ErrorClassThrottled, code
 		case isNotFoundCode(code):
 			return awsv1.ErrorClassNotFound, code
@@ -81,8 +84,10 @@ func loaderErrorClass(err error) (class, code string) {
 			return awsv1.ErrorClassLoaderError, code
 		}
 	}
-	switch {
-	case isTransportTimeout(err):
+	if httpStatus(err) == http.StatusTooManyRequests {
+		return awsv1.ErrorClassThrottled, "HTTP429"
+	}
+	if isTransportTimeout(err) {
 		return awsv1.ErrorClassNetworkTimeout, errorCodeNetworkTimeout
 	}
 	if status := httpStatus(err); status >= 500 && status <= 599 {
@@ -182,16 +187,16 @@ func isAccessDeniedCode(code string) bool {
 	}
 }
 
-// isThrottlingCode recognizes the reviewed rate-limit codes.
+// isThrottlingCode recognizes rate-limit codes: membership in the SDK's own
+// retry.DefaultThrottleErrorCodes, read at runtime so the classifier and the
+// SDK retryer cannot drift apart, plus the reviewed local extra "Throttled".
+// An HTTP 429 with a code outside this set is handled by loaderErrorClass.
 func isThrottlingCode(code string) bool {
-	switch code {
-	case "Throttling", "ThrottlingException", "Throttled", "ThrottledException",
-		"TooManyRequestsException", "RequestThrottled", "RequestThrottledException",
-		"RequestLimitExceeded", "SlowDown", "PriorRequestNotComplete":
+	if code == "Throttled" {
 		return true
-	default:
-		return false
 	}
+	_, ok := retry.DefaultThrottleErrorCodes[code]
+	return ok
 }
 
 // isNotFoundCode recognizes the reviewed missing-resource shapes: the
