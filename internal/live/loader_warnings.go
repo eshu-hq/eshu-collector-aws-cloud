@@ -10,10 +10,12 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"syscall"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	"github.com/aws/smithy-go"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
 )
@@ -132,14 +134,44 @@ func isTransportTimeout(err error) bool {
 
 // isConnectionError reports a connection-level failure the SDK's own retryer
 // treats as transient (retry.RetryableConnectionError: reset, refused, dial,
-// temporary DNS) plus a truncated response (io.ErrUnexpectedEOF). When one
+// temporary DNS) plus the ways a peer drops a connection that the SDK's
+// retryer only catches through the wrapper below: a truncated response
+// (io.ErrUnexpectedEOF), a close without an answer (bare io.EOF), a write to
+// a closed socket (EPIPE), and net/http's own "server closed idle connection"
+// and "transport connection broken" errors. When one
 // reaches the classifier the SDK already spent its attempts, so the failure
 // is an outage of the path to AWS, not a fault of the read itself.
+//
+// smithy-go wraps every HTTP client error in a RequestSendError whose
+// ConnectionError method always reports true, so retry.RetryableConnectionError
+// would mark any send failure retryable. The wrapper is peeled off and its
+// cause classified instead, which keeps an untrusted certificate, an
+// unsupported scheme, or an HTTP answer to an HTTPS client a loader_error.
 func isConnectionError(err error) bool {
 	if errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
 	}
+	var send *smithyhttp.RequestSendError
+	if errors.As(err, &send) {
+		if peerClosedConnection(send.Err) {
+			return true
+		}
+		err = send.Err
+	}
 	return retry.RetryableConnectionError{}.IsErrorRetryable(err) == aws.TrueTernary
+}
+
+// peerClosedConnection reports a send error that means the peer dropped the
+// connection. net/http reports the stale-keepalive and broken-connection cases
+// as unexported error values with no methods, so only their text identifies
+// them.
+func peerClosedConnection(err error) bool {
+	if errors.Is(err, io.EOF) || errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "server closed idle connection") ||
+		strings.Contains(msg, "transport connection broken")
 }
 
 // apiAccessDeniedCode reports the smithy API error code when err represents an

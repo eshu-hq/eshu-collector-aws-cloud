@@ -90,9 +90,11 @@ exchange, a shared-config `source_profile` assume-role, and the
 `assume_role` block all retry under it. To get that, the collector loads
 the AWS config twice per region. The first load only reads what the SDK
 resolved from the environment; the second installs the effective policy
-before credentials resolve. With `AWS_DEFAULTS_MODE=auto` the two loads
-can each probe the instance metadata service (IMDS), so a region may
-probe it twice; the IRSA, ECS, and EKS credential paths do not. An STS
+before credentials resolve. The credential providers themselves do not
+call the instance metadata service (IMDS). Under `AWS_DEFAULTS_MODE=auto`,
+though, the SDK probes IMDS for its defaults mode on each config load, so
+a region may probe it twice. Setting `AWS_EC2_METADATA_DISABLED=true`
+skips the probe. An STS
 exchange that still fails after the effective attempts fails the claim.
 
 A service that still fails with a throttling error after those
@@ -127,12 +129,20 @@ gets a retry.
 
 Context deadlines, transport timeouts, AWS server faults (5xx), and
 connection failures are all classed `network_timeout`, with the real
-AWS code kept in `attributes.error_code`. A connection failure is one
-the SDK retries (connection reset or refused, a dial error, a temporary
-DNS error) or a truncated response (unexpected EOF) that outlasted the
-attempts. It carries `error_code: "ConnectionError"` when AWS sent no
-code, and `attributes.effect: "loader-failed"` like the other
-network-timeout warnings, so core keeps the service's previous facts.
+AWS code kept in `attributes.error_code`. A connection failure is a
+transport error that outlasted the attempts and has one of these causes:
+connection reset, connection refused, a dial error, a temporary DNS
+error, a truncated response (unexpected EOF), or a peer that dropped the
+connection (EOF, broken pipe, `server closed idle connection`, or
+`transport connection broken`). It carries
+`error_code: "ConnectionError"` when AWS sent no code, and
+`attributes.effect: "loader-failed"` like the other network-timeout
+warnings, so core keeps the service's previous facts. Other transport
+errors are not connection failures. An untrusted TLS certificate, an
+unsupported URL scheme, an HTTP answer to an HTTPS request, and a
+nonexistent host name (NXDOMAIN) are `loader_error` with
+`error_code: "unknown"`, because they are configuration faults and not
+an outage of the path to AWS.
 Throttling stays `throttled`: any code in the
 SDK's `retry.DefaultThrottleErrorCodes` (which includes
 `LimitExceededException`), the extra code `Throttled`, and any HTTP 429
