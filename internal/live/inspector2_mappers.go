@@ -405,6 +405,10 @@ func appendInspector2ECRResource(
 				imageHash = hashPart
 			}
 		}
+	} else if !isARN && strings.HasPrefix(rawID, "sha256:") {
+		if imageHash == "" {
+			imageHash = rawID
+		}
 	} else if !isARN {
 		repoPart, hashPart := splitECRRepoAndDigest(rawID)
 		if repoName == "" {

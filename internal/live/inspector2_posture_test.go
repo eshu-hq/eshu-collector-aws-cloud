@@ -303,6 +303,96 @@ func TestInspector2FixBucketClassificationMatrix(t *testing.T) {
 	}
 }
 
+func TestInspector2CoveragePackagePrecedenceOverNetworkAndCode(t *testing.T) {
+	t.Parallel()
+
+	identity := VerifiedIdentity{AccountID: "111122223333", Partition: "aws"}
+	tNet := time.Date(2026, 12, 10, 14, 0, 0, 0, time.UTC)
+	tPkg := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
+
+	netActive := inspectortypes.CoveredResource{
+		AccountId:     aws.String("111122223333"),
+		ResourceId:    aws.String("i-0unmanaged"),
+		ResourceType:  inspectortypes.CoverageResourceTypeAwsEc2Instance,
+		ScanType:      inspectortypes.ScanTypeNetwork,
+		LastScannedAt: &tNet,
+		ScanStatus:    &inspectortypes.ScanStatus{StatusCode: inspectortypes.ScanStatusCodeActive, Reason: inspectortypes.ScanStatusReasonSuccessful},
+	}
+	pkgInactive := inspectortypes.CoveredResource{
+		AccountId:    aws.String("111122223333"),
+		ResourceId:   aws.String("i-0unmanaged"),
+		ResourceType: inspectortypes.CoverageResourceTypeAwsEc2Instance,
+		ScanType:     inspectortypes.ScanTypePackage,
+		ScanStatus:   &inspectortypes.ScanStatus{StatusCode: inspectortypes.ScanStatusCodeInactive, Reason: inspectortypes.ScanStatusReasonUnmanagedEc2Instance},
+	}
+
+	for _, tc := range []struct {
+		name string
+		rows []inspectortypes.CoveredResource
+	}{
+		{name: "NETWORK active then PACKAGE inactive", rows: []inspectortypes.CoveredResource{netActive, pkgInactive}},
+		{name: "PACKAGE inactive then NETWORK active", rows: []inspectortypes.CoveredResource{pkgInactive, netActive}},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			acc := newInspector2PostureAccumulator("us-east-1", identity)
+			for _, r := range tc.rows {
+				acc.observeCoverage(r)
+			}
+			obs := acc.observations(now)
+			if len(obs) != 1 {
+				t.Fatalf("got %d postures, want 1", len(obs))
+			}
+			got := obs[0]
+			if got.ScanStatus != securityfindingv1.ScanStatusInactive ||
+				got.ScanStatusReason != string(inspectortypes.ScanStatusReasonUnmanagedEc2Instance) ||
+				got.LastScannedAt != "" {
+				t.Fatalf("got status=%q reason=%q lastScanned=%q, want INACTIVE/UNMANAGED_EC2_INSTANCE/empty",
+					got.ScanStatus, got.ScanStatusReason, got.LastScannedAt)
+			}
+		})
+	}
+
+	// PACKAGE timestamp takes precedence over a newer NETWORK timestamp; NETWORK-only still falls back.
+	acc := newInspector2PostureAccumulator("us-east-1", identity)
+	acc.observeCoverage(inspectortypes.CoveredResource{
+		AccountId:     aws.String("111122223333"),
+		ResourceId:    aws.String("i-0both"),
+		ResourceType:  inspectortypes.CoverageResourceTypeAwsEc2Instance,
+		ScanType:      inspectortypes.ScanTypeNetwork,
+		LastScannedAt: &tNet,
+		ScanStatus:    &inspectortypes.ScanStatus{StatusCode: inspectortypes.ScanStatusCodeActive, Reason: inspectortypes.ScanStatusReasonSuccessful},
+	})
+	acc.observeCoverage(inspectortypes.CoveredResource{
+		AccountId:     aws.String("111122223333"),
+		ResourceId:    aws.String("i-0both"),
+		ResourceType:  inspectortypes.CoverageResourceTypeAwsEc2Instance,
+		ScanType:      inspectortypes.ScanTypePackage,
+		LastScannedAt: &tPkg,
+		ScanStatus:    &inspectortypes.ScanStatus{StatusCode: inspectortypes.ScanStatusCodeActive, Reason: inspectortypes.ScanStatusReasonSuccessful},
+	})
+	acc.observeCoverage(inspectortypes.CoveredResource{
+		AccountId:     aws.String("111122223333"),
+		ResourceId:    aws.String("i-0netonly"),
+		ResourceType:  inspectortypes.CoverageResourceTypeAwsEc2Instance,
+		ScanType:      inspectortypes.ScanTypeNetwork,
+		LastScannedAt: &tNet,
+		ScanStatus:    &inspectortypes.ScanStatus{StatusCode: inspectortypes.ScanStatusCodeActive, Reason: inspectortypes.ScanStatusReasonSuccessful},
+	})
+	byID := make(map[string]collector.VulnerabilityPostureObservation)
+	for _, o := range acc.observations(now) {
+		byID[o.ResourceID] = o
+	}
+	if byID["i-0both"].LastScannedAt != tPkg.Format(time.RFC3339Nano) {
+		t.Fatalf("i-0both.LastScannedAt = %q, want PACKAGE time %q", byID["i-0both"].LastScannedAt, tPkg.Format(time.RFC3339Nano))
+	}
+	if byID["i-0netonly"].ScanStatus != securityfindingv1.ScanStatusActive || byID["i-0netonly"].LastScannedAt != tNet.Format(time.RFC3339Nano) {
+		t.Fatalf("i-0netonly fallback = %+v", byID["i-0netonly"])
+	}
+}
+
 func decodePostureFactsByKey(t *testing.T, facts []sdk.Fact) map[string]securityfindingv1.CloudResourceVulnerabilityPosture {
 	t.Helper()
 	out := make(map[string]securityfindingv1.CloudResourceVulnerabilityPosture)

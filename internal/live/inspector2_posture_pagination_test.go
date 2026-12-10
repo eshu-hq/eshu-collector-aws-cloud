@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	inspectortypes "github.com/aws/aws-sdk-go-v2/service/inspector2/types"
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 	securityfindingv1 "github.com/eshu-hq/eshu-sdk/factschema/securityfinding/v1"
 )
@@ -247,6 +248,43 @@ func TestInspector2PaginationTruncationSetsExplicitTruncatedPostureStatus(t *tes
 			t.Fatalf("expected TRUNCATED/FINDINGS_PAGINATION_TOKEN_CYCLE posture, got %+v", p)
 		}
 	})
+}
+
+func TestInspector2CriticalWithExploitAndFixPartialInvariant(t *testing.T) {
+	t.Parallel()
+
+	acc := newInspector2PostureAccumulator("us-east-1", VerifiedIdentity{AccountID: "111122223333", Partition: "aws"})
+	res := []inspectortypes.Resource{{Type: inspectortypes.ResourceTypeAwsEc2Instance, Id: aws.String("i-0partial"), Region: aws.String("us-east-1")}}
+	acc.observeFinding(inspectortypes.Finding{
+		Severity:         inspectortypes.SeverityCritical,
+		ExploitAvailable: inspectortypes.ExploitAvailableYes,
+		FixAvailable:     inspectortypes.FixAvailablePartial,
+		PackageVulnerabilityDetails: &inspectortypes.PackageVulnerabilityDetails{
+			VulnerablePackages: []inspectortypes.VulnerablePackage{{
+				Name: aws.String("openssl"), PackageManager: inspectortypes.PackageManagerOs, FixedInVersion: aws.String("1.1.1w"),
+			}},
+		},
+		Resources: res,
+	})
+	acc.observeFinding(inspectortypes.Finding{
+		Severity:         inspectortypes.SeverityCritical,
+		ExploitAvailable: inspectortypes.ExploitAvailableYes,
+		FixAvailable:     inspectortypes.FixAvailablePartial,
+		PackageVulnerabilityDetails: &inspectortypes.PackageVulnerabilityDetails{
+			VulnerablePackages: []inspectortypes.VulnerablePackage{{
+				Name: aws.String("bash"), PackageManager: inspectortypes.PackageManagerOs, FixedInVersion: aws.String("NotAvailable"),
+			}},
+		},
+		Resources: res,
+	})
+	obs := acc.observations(time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC))
+	if len(obs) != 1 {
+		t.Fatalf("got %d postures, want 1", len(obs))
+	}
+	got := obs[0]
+	if got.CriticalCount != 2 || got.PublicExploitCount != 2 || got.FixOSUpdate != 1 || got.NoFixYet != 1 || got.CriticalWithExploitAndFixCount != 1 {
+		t.Fatalf("partial fix posture counts = %+v, want critical=2 exploit=2 os=1 nofix=1 critExploitFix=1", got)
+	}
 }
 
 func buildBulkInspector2FindingsPage(pageIdx, pageSize, totalPages int) string {

@@ -394,3 +394,33 @@ func TestInspector2LiveCollectReportFiltersSortAndConformanceEndToEnd(t *testing
 		t.Fatalf("conformance failed: %#v", report.Findings)
 	}
 }
+
+func TestInspector2AffectedResourceBareECRDigest(t *testing.T) {
+	t.Parallel()
+
+	obs, ok := mapInspector2Finding(inspectortypes.Finding{
+		AwsAccountId: aws.String("123456789012"),
+		FindingArn:   aws.String("arn:aws:inspector2:us-east-1:123456789012:finding/f-bare-digest"),
+		Type:         inspectortypes.FindingTypePackageVulnerability,
+		Severity:     inspectortypes.SeverityHigh,
+		Status:       inspectortypes.FindingStatusActive,
+		Resources: []inspectortypes.Resource{{
+			Type:   inspectortypes.ResourceTypeAwsEcrContainerImage,
+			Id:     aws.String("sha256:abcdef1234567890"),
+			Region: aws.String("us-east-1"),
+		}},
+	}, "us-east-1", VerifiedIdentity{AccountID: "123456789012", Partition: "aws"})
+	if !ok || len(obs.AffectedResources) != 1 {
+		t.Fatalf("mapInspector2Finding() = (%+v, %v), want 1 affected resource", obs, ok)
+	}
+	got := obs.AffectedResources[0]
+	if got.ImageDigest == nil || *got.ImageDigest != "sha256:abcdef1234567890" {
+		t.Fatalf("ImageDigest = %v, want sha256:abcdef1234567890", got.ImageDigest)
+	}
+	if got.RepositoryName != nil {
+		t.Fatalf("RepositoryName = %q, want nil for bare sha256 digest", *got.RepositoryName)
+	}
+	if got.ResourceARN != nil {
+		t.Fatalf("ResourceARN = %q, want nil for bare sha256 digest", *got.ResourceARN)
+	}
+}

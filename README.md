@@ -81,7 +81,7 @@ the host is the Eshu process that starts this collector.
   declares compatibility with core `>=0.0.5 <0.2.0`.
 - [eshu-sdk](https://github.com/eshu-hq/eshu-sdk): the collector
   contract this binary speaks. `go.mod` pins `eshu-sdk/collector
-  v0.2.0-rc.4` and `eshu-sdk/factschema v0.1.0-rc.19`.
+  v0.2.0-rc.4` and `eshu-sdk/factschema v0.1.0-rc.22`.
 - [eshu-extension-host](https://github.com/eshu-hq/eshu-extension-host):
   the standalone host that can run component collectors like this
   one.

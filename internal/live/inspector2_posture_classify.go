@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awsarn "github.com/aws/aws-sdk-go-v2/aws/arn"
 	inspectortypes "github.com/aws/aws-sdk-go-v2/service/inspector2/types"
 	"github.com/eshu-hq/eshu-collector-aws-cloud/catalog"
 	securityfindingv1 "github.com/eshu-hq/eshu-sdk/factschema/securityfinding/v1"
@@ -345,19 +346,18 @@ func extractFindingResourcePostureIdentity(r inspectortypes.Resource, defaultReg
 
 func buildECRImagePostureIdentity(
 	rawID, resARN string,
-	parsedARN interface{ String() string },
+	parsedARN awsarn.ARN,
 	isARN bool,
 	repoName, imageHash, registry string,
 	tags []string,
 	platform, partition, region, accountID string,
 ) (inspector2PostureIdentity, bool) {
-	_ = parsedARN
 	if isARN {
-		if parsed, ok := parseOptionalARN(rawID); ok && parsed.Service == "ecr" {
+		if parsedARN.Service == "ecr" {
 			if registry == "" {
-				registry = parsed.AccountID
+				registry = parsedARN.AccountID
 			}
-			if rest, cut := strings.CutPrefix(parsed.Resource, "repository/"); cut {
+			if rest, cut := strings.CutPrefix(parsedARN.Resource, "repository/"); cut {
 				repoPart, hashPart := splitECRRepoAndDigest(rest)
 				if repoName == "" {
 					repoName = repoPart
@@ -413,14 +413,12 @@ func buildECRImagePostureIdentity(
 
 func buildLambdaPostureIdentity(
 	rawID, resARN string,
-	parsedARN interface{ String() string },
+	parsedARN awsarn.ARN,
 	isARN bool,
 	fnName, platform, partition, region, accountID string,
 ) (inspector2PostureIdentity, bool) {
-	_ = parsedARN
 	if fnName == "" {
-		parsed, ok := parseOptionalARN(rawID)
-		tail := arnResourceTail(rawID, parsed, ok && isARN, "function:")
+		tail := arnResourceTail(rawID, parsedARN, isARN, "function:")
 		if idx := strings.IndexByte(tail, ':'); idx >= 0 {
 			tail = strings.TrimSpace(tail[:idx])
 		}
@@ -444,14 +442,12 @@ func buildLambdaPostureIdentity(
 
 func buildAMIPostureIdentity(
 	rawID, resARN string,
-	parsedARN interface{ String() string },
+	parsedARN awsarn.ARN,
 	isARN bool,
 	amiID, platform, partition, region, accountID string,
 ) (inspector2PostureIdentity, bool) {
-	_ = parsedARN
 	if amiID == "" {
-		parsed, ok := parseOptionalARN(rawID)
-		amiID = arnResourceTail(rawID, parsed, ok && isARN, "image/")
+		amiID = arnResourceTail(rawID, parsedARN, isARN, "image/")
 	}
 	if amiID == "" {
 		return inspector2PostureIdentity{}, false

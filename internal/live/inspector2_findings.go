@@ -5,6 +5,7 @@ package live
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"strings"
 	"time"
@@ -51,14 +52,15 @@ func inspector2StreamFindings(
 		budget = newInspector2FindingBudget(cfg)
 	}
 	claimLimit, remainingClaim := budget.snapshot()
-	filters := inspector2ActiveFindingFilters()
+	accountID := strings.TrimSpace(identity.AccountID)
+	filters := inspector2ActiveFindingFilters(accountID)
 	sortCriteria := inspector2SortCriteria()
 	regionResource := "region:" + region
 	maxPages := cfg.effectiveMaxFindingPages()
 
 	var denials []optionalDenial
 	var findings []collector.SecurityFindingObservation
-	seenFindings := make(map[string]struct{})
+	seenFindings := make(map[[16]byte]struct{})
 	seenDedup := make(map[string]struct{})
 	seenTokens := make(map[string]struct{})
 	var nextToken *string
@@ -92,21 +94,25 @@ func inspector2StreamFindings(
 		}
 
 		for _, item := range out.Findings {
+			if findingAcct := strings.TrimSpace(aws.ToString(item.AwsAccountId)); findingAcct != "" && accountID != "" && findingAcct != accountID {
+				continue
+			}
 			findingKey := strings.TrimSpace(aws.ToString(item.FindingArn))
 			if findingKey == "" {
 				continue
 			}
-			if _, dup := seenFindings[findingKey]; dup {
+			findingDigest := inspector2FindingDigestKey(findingKey)
+			if _, dup := seenFindings[findingDigest]; dup {
 				continue
 			}
-			seenFindings[findingKey] = struct{}{}
+			seenFindings[findingDigest] = struct{}{}
 
 			// Always fold active findings into per-resource posture rollups.
 			if acc != nil && inspector2FindingIsActive(item.Status) {
 				acc.observeFinding(item)
 			}
 
-			if cfg.FindingsDisabled {
+			if cfg.FindingsDisabled || capped {
 				continue
 			}
 			if !inspector2FindingMeetsFilters(item, cfg, now) {
@@ -172,13 +178,25 @@ func inspector2SortCriteria() *inspectortypes.SortCriteria {
 	}
 }
 
-func inspector2ActiveFindingFilters() *inspectortypes.FilterCriteria {
-	return &inspectortypes.FilterCriteria{
+func inspector2FindingDigestKey(findingARN string) [16]byte {
+	sum := sha256.Sum256([]byte(findingARN))
+	return [16]byte(sum[:16])
+}
+
+func inspector2ActiveFindingFilters(accountID string) *inspectortypes.FilterCriteria {
+	criteria := &inspectortypes.FilterCriteria{
 		FindingStatus: []inspectortypes.StringFilter{{
 			Comparison: inspectortypes.StringComparisonEquals,
 			Value:      aws.String(string(inspectortypes.FindingStatusActive)),
 		}},
 	}
+	if acct := strings.TrimSpace(accountID); acct != "" {
+		criteria.AwsAccountId = []inspectortypes.StringFilter{{
+			Comparison: inspectortypes.StringComparisonEquals,
+			Value:      aws.String(acct),
+		}}
+	}
+	return criteria
 }
 
 func inspector2FindingIsActive(status inspectortypes.FindingStatus) bool {
@@ -193,7 +211,7 @@ func inspector2FindingMeetsFilters(f inspectortypes.Finding, cfg Inspector2Findi
 	if securityHubSeverityRank(label) < securityHubSeverityRank(cfg.effectiveMinSeverity()) {
 		return false
 	}
-	if cfg.FixAvailable != nil && f.FixAvailable != "" {
+	if cfg.FixAvailable != nil {
 		if *cfg.FixAvailable {
 			if f.FixAvailable != inspectortypes.FixAvailableYes {
 				return false

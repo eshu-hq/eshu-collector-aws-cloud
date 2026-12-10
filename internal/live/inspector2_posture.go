@@ -33,6 +33,7 @@ type inspector2PostureEntry struct {
 	scanStatus                     string
 	scanStatusReason               string
 	hasCoverage                    bool
+	hasPackageCoverage             bool
 	lastScannedAt                  time.Time
 	criticalCount                  int64
 	highCount                      int64
@@ -148,15 +149,47 @@ func (a *inspector2PostureAccumulator) observeCoverage(c inspectortypes.CoveredR
 	}
 	entry := a.getOrCreateEntry(id)
 	status, reason := normalizeInspector2ScanStatus(c.ScanStatus)
-	if !entry.hasCoverage || inspector2ScanStatusPriority(status) > inspector2ScanStatusPriority(entry.scanStatus) {
+	var scannedAt time.Time
+	if c.LastScannedAt != nil && !c.LastScannedAt.IsZero() {
+		scannedAt = c.LastScannedAt.UTC()
+	}
+
+	if c.ScanType == inspectortypes.ScanTypePackage {
+		if !entry.hasPackageCoverage {
+			// PACKAGE coverage is authoritative for vulnerability scanning and
+			// replaces any prior NETWORK/CODE status, reason, and timestamp.
+			entry.scanStatus = status
+			entry.scanStatusReason = reason
+			entry.lastScannedAt = scannedAt
+			entry.hasPackageCoverage = true
+		} else {
+			mergeInspector2CoverageStatus(entry, status, reason, scannedAt)
+		}
+		entry.hasCoverage = true
+		return
+	}
+	if entry.hasPackageCoverage {
+		return
+	}
+	if !entry.hasCoverage {
+		entry.scanStatus = status
+		entry.scanStatusReason = reason
+		entry.lastScannedAt = scannedAt
+		entry.hasCoverage = true
+		return
+	}
+	mergeInspector2CoverageStatus(entry, status, reason, scannedAt)
+}
+
+func mergeInspector2CoverageStatus(entry *inspector2PostureEntry, status, reason string, scannedAt time.Time) {
+	if inspector2ScanStatusPriority(status) > inspector2ScanStatusPriority(entry.scanStatus) {
 		entry.scanStatus = status
 		entry.scanStatusReason = reason
 	} else if entry.scanStatus == status && entry.scanStatusReason == "" && reason != "" {
 		entry.scanStatusReason = reason
 	}
-	entry.hasCoverage = true
-	if c.LastScannedAt != nil && !c.LastScannedAt.IsZero() && c.LastScannedAt.After(entry.lastScannedAt) {
-		entry.lastScannedAt = c.LastScannedAt.UTC()
+	if !scannedAt.IsZero() && scannedAt.After(entry.lastScannedAt) {
+		entry.lastScannedAt = scannedAt
 	}
 }
 
@@ -166,8 +199,8 @@ func (a *inspector2PostureAccumulator) observeFinding(f inspectortypes.Finding) 
 	}
 	sevLabel, _ := inspector2SeverityLabelAndScore(f.Severity, f.InspectorScore)
 	hasExploit := f.ExploitAvailable == inspectortypes.ExploitAvailableYes
-	hasFix := f.FixAvailable == inspectortypes.FixAvailableYes
 	bucket := classifyInspector2FixBucket(f)
+	hasFix := bucket != fixBucketNoFixYet
 
 	seenOnFinding := make(map[string]struct{}, len(f.Resources))
 	for _, r := range f.Resources {
