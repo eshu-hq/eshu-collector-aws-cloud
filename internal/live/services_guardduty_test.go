@@ -42,6 +42,8 @@ func TestGuardDutyDetectorsAndPublishingDestinationsWithEmptyFindings(t *testing
 			serveJSON(t, `{"destinationId":"dest-1","destinationType":"S3","status":"PUBLISHING","destinationProperties":{"destinationArn":"arn:aws:s3:::gd-findings-export"}}`)(w, r)
 		case r.Method == http.MethodPost && (r.URL.Path == "/detector/det-111/findings" || r.URL.Path == "/detector/det-222/findings"):
 			serveJSON(t, `{"findingIds":[]}`)(w, r)
+		case r.Method == http.MethodPost && (r.URL.Path == "/detector/det-111/findings/statistics" || r.URL.Path == "/detector/det-222/findings/statistics"):
+			serveJSON(t, `{"findingStatistics":{"groupedByFindingType":[]}}`)(w, r)
 		default:
 			t.Errorf("unexpected guardduty request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusBadRequest)
@@ -85,6 +87,8 @@ func TestGuardDutyOptionalDenialsDegradeCleanly(t *testing.T) {
 			serveJSONError(t, w, http.StatusForbidden, "AccessDeniedException")
 		case r.Method == http.MethodPost && r.URL.Path == "/detector/det-denied/findings":
 			serveJSONError(t, w, http.StatusForbidden, "AccessDeniedException")
+		case r.Method == http.MethodPost && r.URL.Path == "/detector/det-denied/findings/statistics":
+			serveJSONError(t, w, http.StatusForbidden, "AccessDeniedException")
 		default:
 			t.Errorf("unexpected guardduty request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusBadRequest)
@@ -96,8 +100,8 @@ func TestGuardDutyOptionalDenialsDegradeCleanly(t *testing.T) {
 		t.Fatal("expected bare guardduty detector fact on optional denials")
 	}
 	warnings := findWarningFacts(res.Facts)
-	if len(warnings) != 3 {
-		t.Fatalf("got %d warnings, want 3 (GetDetector, ListPublishingDestinations, ListFindings)", len(warnings))
+	if len(warnings) != 4 {
+		t.Fatalf("got %d warnings, want 4 (GetDetector, ListPublishingDestinations, ListFindings, GetFindingsStatistics)", len(warnings))
 	}
 }
 
@@ -116,6 +120,8 @@ func TestGuardDutyDescribeDestinationDenialAndFatalErrors(t *testing.T) {
 			serveJSONError(t, w, http.StatusForbidden, "AccessDeniedException")
 		case r.Method == http.MethodPost && r.URL.Path == "/detector/det-1/findings":
 			serveJSON(t, `{"findingIds":[]}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/detector/det-1/findings/statistics":
+			serveJSON(t, `{"findingStatistics":{"groupedByFindingType":[]}}`)(w, r)
 		default:
 			serveJSONError(t, w, http.StatusInternalServerError, "InternalErrorException")
 		}
@@ -157,6 +163,8 @@ func TestGuardDutyDuplicatePaginationTokensEmitWarnings(t *testing.T) {
 			serveJSON(t, `{"destinations":[],"nextToken":"same-dest-tok"}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/detector/det-dup/findings":
 			serveJSON(t, `{"findingIds":[],"nextToken":"same-find-tok"}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/detector/det-dup/findings/statistics":
+			serveJSON(t, `{"findingStatistics":{"groupedByFindingType":[]}}`)(w, r)
 		default:
 			t.Errorf("unexpected guardduty request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusBadRequest)
@@ -223,6 +231,8 @@ func TestGuardDutyFindingsBatchingCapAndFilters(t *testing.T) {
 			mustDecodeJSON(t, r, &body)
 			getBatchSizes = append(getBatchSizes, len(body.FindingIds))
 			serveJSON(t, mustFindingsResponse(body.FindingIds))(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/detector/det-batch/findings/statistics":
+			serveJSON(t, `{"findingStatistics":{"groupedByFindingType":[]}}`)(w, r)
 		default:
 			t.Errorf("unexpected guardduty request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusBadRequest)
@@ -275,6 +285,8 @@ func TestGuardDutyFindingsCapWarningAndGetFindingsDenial(t *testing.T) {
 			}
 			mustDecodeJSON(t, r, &body)
 			serveJSON(t, mustFindingsResponse(body.FindingIds))(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/detector/det-cap/findings/statistics":
+			serveJSON(t, `{"findingStatistics":{"groupedByFindingType":[]}}`)(w, r)
 		default:
 			w.WriteHeader(http.StatusBadRequest)
 		}
@@ -364,6 +376,8 @@ func TestGuardDutyFindingsCapWarningAndGetFindingsDenial(t *testing.T) {
 			serveJSON(t, `{"findingIds":["f1"]}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/detector/det-gd/findings/get":
 			serveJSONError(t, w, http.StatusForbidden, "AccessDeniedException")
+		case r.Method == http.MethodPost && r.URL.Path == "/detector/det-gd/findings/statistics":
+			serveJSON(t, `{"findingStatistics":{"groupedByFindingType":[]}}`)(w, r)
 		default:
 			w.WriteHeader(http.StatusBadRequest)
 		}

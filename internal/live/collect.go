@@ -124,9 +124,9 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 				selected[name] = load
 			}
 			key := config.RedactionKey
-			selected["ecs"] = withoutIdentity(func(ctx context.Context, cfg aws.Config) ([]collector.Record, error) {
-				return listECS(ctx, cfg, key)
-			})
+			selected["ecs"] = func(ctx context.Context, cfg aws.Config, identity VerifiedIdentity) ([]collector.Record, error) {
+				return listECSWithIdentity(ctx, cfg, identity, key)
+			}
 			registry = selected
 		}
 		registry = configureGuardDutyLoader(registry, config, c.now)

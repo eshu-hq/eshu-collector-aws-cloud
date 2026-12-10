@@ -105,6 +105,8 @@ func TestGuardDutyClaimWideCapAcrossRegionsAndDetectors(t *testing.T) {
 			}
 			mustDecodeJSON(t, r, &body)
 			serveJSON(t, mustFindingsResponse(body.FindingIds))(w, r)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/findings/statistics"):
+			serveJSON(t, `{"findingStatistics":{"groupedByFindingType":[]}}`)(w, r)
 		default:
 			w.WriteHeader(http.StatusBadRequest)
 		}
@@ -132,6 +134,8 @@ func TestGuardDutyClaimWideCapAcrossRegionsAndDetectors(t *testing.T) {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/findings/get"):
 			t.Errorf("unexpected GetFindings in exhausted region: %s", r.URL.Path)
 			w.WriteHeader(http.StatusBadRequest)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/findings/statistics"):
+			serveJSON(t, `{"findingStatistics":{"groupedByFindingType":[]}}`)(w, r)
 		default:
 			w.WriteHeader(http.StatusBadRequest)
 		}
@@ -153,6 +157,8 @@ func TestGuardDutyClaimWideCapAcrossRegionsAndDetectors(t *testing.T) {
 			}
 			mustDecodeJSON(t, r, &body)
 			serveJSON(t, mustFindingsResponse(body.FindingIds))(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/detector/det-eu1/findings/statistics":
+			serveJSON(t, `{"findingStatistics":{"groupedByFindingType":[]}}`)(w, r)
 		default:
 			w.WriteHeader(http.StatusBadRequest)
 		}
@@ -250,6 +256,8 @@ func TestGuardDutyGetFindingsAccessDeniedAfterCappedListFindings(t *testing.T) {
 			serveJSON(t, `{"findingIds":["f1","f2","f3","f4"],"nextToken":"more"}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/detector/det-denied-batch0/findings/get":
 			serveJSONError(t, w, http.StatusForbidden, "AccessDeniedException")
+		case r.Method == http.MethodPost && r.URL.Path == "/detector/det-denied-batch0/findings/statistics":
+			serveJSON(t, `{"findingStatistics":{"groupedByFindingType":[]}}`)(w, r)
 		default:
 			w.WriteHeader(http.StatusBadRequest)
 		}
@@ -331,6 +339,8 @@ func TestGuardDutySeverityScoreNormalizationAndMinSeverityNil(t *testing.T) {
 				`{"id":"f-low","type":"Recon:EC2/Portscan","title":"below min","severity":4.2},`+
 				`{"id":"f-high","type":"Recon:EC2/Portscan","title":"above min","severity":4.5}`+
 				`]}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/detector/det-nilsev/findings/statistics":
+			serveJSON(t, `{"findingStatistics":{"groupedByFindingType":[]}}`)(w, r)
 		default:
 			w.WriteHeader(http.StatusBadRequest)
 		}

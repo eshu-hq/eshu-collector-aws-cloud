@@ -265,4 +265,54 @@ func TestSecurityFindingFactRejectsHostileInput(t *testing.T) {
 	}
 }
 
+func TestNewSecurityFindingFactArchivedCountAndAffectedResourceFields(t *testing.T) {
+	t.Parallel()
+
+	archived := int64(14)
+	obs := sampleSecurityFindingObservation(t)
+	obs.ArchivedCount = &archived
+	obs.AffectedResources = []securityfindingv1.AffectedResource{{
+		ResourceType:       strPtr("aws_ec2_instance"),
+		ResourceID:         strPtr("i-0123456789abcdef0"),
+		ResourceARN:        strPtr("arn:aws:ec2:us-east-1:123456789012:instance/i-0123456789abcdef0"),
+		CorrelationAnchors: []string{"i-0123456789abcdef0"},
+		Platform:           strPtr(" LINUX_AMD64 "),
+		ImageDigest:        strPtr(" sha256:abcdef0123456789 "),
+		ImageTags:          []string{" latest ", "", "v1.2.3"},
+		RepositoryName:     strPtr(" app/backend "),
+	}}
+
+	fact, err := NewSecurityFindingFact(obs)
+	if err != nil {
+		t.Fatalf("NewSecurityFindingFact() error = %v", err)
+	}
+	decoded, err := factschema.DecodeCloudSecurityFinding(factschema.Envelope{
+		FactKind:      fact.Kind,
+		SchemaVersion: fact.SchemaVersion,
+		Payload:       fact.Payload,
+	})
+	if err != nil {
+		t.Fatalf("DecodeCloudSecurityFinding() error = %v", err)
+	}
+	if decoded.ArchivedCount == nil || *decoded.ArchivedCount != 14 {
+		t.Fatalf("ArchivedCount = %v, want 14", decoded.ArchivedCount)
+	}
+	if len(decoded.AffectedResources) != 1 {
+		t.Fatalf("AffectedResources len = %d, want 1", len(decoded.AffectedResources))
+	}
+	res := decoded.AffectedResources[0]
+	if res.Platform == nil || *res.Platform != "LINUX_AMD64" ||
+		res.ImageDigest == nil || *res.ImageDigest != "sha256:abcdef0123456789" ||
+		res.RepositoryName == nil || *res.RepositoryName != "app/backend" ||
+		len(res.ImageTags) != 2 || res.ImageTags[0] != "latest" || res.ImageTags[1] != "v1.2.3" {
+		t.Fatalf("AffectedResources[0] = %+v, want trimmed rc.22 fields preserved", res)
+	}
+
+	neg := int64(-1)
+	obs.ArchivedCount = &neg
+	if _, err := NewSecurityFindingFact(obs); err == nil {
+		t.Fatal("negative ArchivedCount accepted, want validation error")
+	}
+}
+
 func strPtr(s string) *string { return &s }

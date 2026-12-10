@@ -131,3 +131,51 @@ func ecsTaskNetworkInterfaceRelationships(taskARN, region string, interfaces []m
 	}
 	return edges
 }
+
+// ecsTaskEC2InstanceRelationship carries the EC2 container instance hosting an
+// ECS task when ContainerInstanceArn resolved to an EC2 instance ID.
+func ecsTaskEC2InstanceRelationship(taskARN, containerInstanceARN, ec2InstanceID, region string, identity VerifiedIdentity) (collector.LiveRelationship, bool) {
+	taskARN = strings.TrimSpace(taskARN)
+	ec2InstanceID = strings.TrimSpace(ec2InstanceID)
+	containerInstanceARN = strings.TrimSpace(containerInstanceARN)
+	if taskARN == "" || ec2InstanceID == "" {
+		return collector.LiveRelationship{}, false
+	}
+	targetARN := ec2InstanceARNForECS(ec2InstanceID, region, identity, taskARN)
+	var attrs map[string]any
+	if containerInstanceARN != "" {
+		attrs = map[string]any{"container_instance_arn": containerInstanceARN}
+	}
+	return collector.LiveRelationship{
+		Region:           region,
+		ServiceKind:      "ecs",
+		RelationshipType: catalog.RelationshipECSTaskRunsOnEC2Instance,
+		SourceResourceID: taskARN,
+		SourceARN:        taskARN,
+		TargetResourceID: ec2InstanceID,
+		TargetARN:        targetARN,
+		TargetType:       catalog.ResourceTypeEC2Instance,
+		Attributes:       attrs,
+		SourceRecordID:   taskARN + "#ec2-instance#" + ec2InstanceID,
+	}, true
+}
+
+func ec2InstanceARNForECS(ec2InstanceID, region string, identity VerifiedIdentity, taskARN string) string {
+	partition := strings.TrimSpace(identity.Partition)
+	accountID := strings.TrimSpace(identity.AccountID)
+	if partition == "" || accountID == "" {
+		parts := strings.SplitN(strings.TrimSpace(taskARN), ":", 6)
+		if len(parts) == 6 && parts[0] == "arn" {
+			if partition == "" {
+				partition = strings.TrimSpace(parts[1])
+			}
+			if accountID == "" {
+				accountID = strings.TrimSpace(parts[4])
+			}
+		}
+	}
+	if partition == "" || accountID == "" || strings.TrimSpace(region) == "" {
+		return ""
+	}
+	return "arn:" + partition + ":ec2:" + strings.TrimSpace(region) + ":" + accountID + ":instance/" + ec2InstanceID
+}

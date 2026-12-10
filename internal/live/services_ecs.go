@@ -21,6 +21,10 @@ import (
 // Task-definition environment values are redacted with the key before any
 // record is emitted, so a zero key fails before source acquisition.
 func listECS(ctx context.Context, cfg aws.Config, key marker.Key) ([]collector.Record, error) {
+	return listECSWithIdentity(ctx, cfg, VerifiedIdentity{}, key)
+}
+
+func listECSWithIdentity(ctx context.Context, cfg aws.Config, identity VerifiedIdentity, key marker.Key) ([]collector.Record, error) {
 	if key.IsZero() {
 		return nil, fmt.Errorf("ecs list requires a redaction key before source acquisition")
 	}
@@ -35,6 +39,7 @@ func listECS(ctx context.Context, cfg aws.Config, key marker.Key) ([]collector.R
 	undescribedServiceReasons := map[string]int{}
 	listedTasks, undescribedTasks := 0, 0
 	undescribedTaskReasons := map[string]int{}
+	var containerInstanceDenials []optionalDenial
 	clusters := awsecs.NewListClustersPaginator(client, &awsecs.ListClustersInput{})
 	for clusters.HasMorePages() {
 		page, err := clusters.NextPage(ctx)
@@ -70,7 +75,11 @@ func listECS(ctx context.Context, cfg aws.Config, key marker.Key) ([]collector.R
 				}
 				continue
 			}
+			hasRegisteredContainerInstances := false
 			for _, cluster := range described.Clusters {
+				if cluster.RegisteredContainerInstancesCount > 0 {
+					hasRegisteredContainerInstances = true
+				}
 				row := ecsClusterRecord(cluster, region)
 				if row.Resource == nil {
 					return nil, fmt.Errorf("ecs described cluster has no ARN")
@@ -109,6 +118,8 @@ func listECS(ctx context.Context, cfg aws.Config, key marker.Key) ([]collector.R
 					}
 				}
 			}
+			var clusterTasks []awsecstypes.Task
+			var referencedContainerInstanceARNs []string
 			tasks := awsecs.NewListTasksPaginator(client, &awsecs.ListTasksInput{Cluster: aws.String(arn)})
 			for tasks.HasMorePages() {
 				taskPage, err := tasks.NextPage(ctx)
@@ -126,19 +137,34 @@ func listECS(ctx context.Context, cfg aws.Config, key marker.Key) ([]collector.R
 						tallyGapReasons(undescribedTaskReasons, described.Failures, missing)
 					}
 					for _, task := range described.Tasks {
-						row := ecsTaskRecord(task, region)
-						if row.Resource == nil {
-							return nil, fmt.Errorf("ecs described task has no ARN")
-						}
-						records = append(records, row)
-						// Standalone tasks (run-task one-offs, Batch jobs)
-						// pin revisions no service references; collect them
-						// here so their definitions resolve like services'.
-						records, err = collectECSTaskDefinition(ctx, client, records, aws.ToString(task.TaskDefinitionArn), region, seenDefinitions, key)
-						if err != nil {
-							return nil, err
+						clusterTasks = append(clusterTasks, task)
+						if ciARN := strings.TrimSpace(aws.ToString(task.ContainerInstanceArn)); ciARN != "" {
+							referencedContainerInstanceARNs = append(referencedContainerInstanceARNs, ciARN)
 						}
 					}
+				}
+			}
+			var ec2ByContainerInstance map[string]string
+			if len(clusterTasks) > 0 && (hasRegisteredContainerInstances || len(referencedContainerInstanceARNs) > 0) {
+				var ciDenials []optionalDenial
+				ec2ByContainerInstance, ciDenials, err = resolveECSClusterContainerInstances(ctx, client, arn, referencedContainerInstanceARNs)
+				if err != nil {
+					return nil, err
+				}
+				containerInstanceDenials = append(containerInstanceDenials, ciDenials...)
+			}
+			for _, task := range clusterTasks {
+				row := ecsTaskRecordWithHost(task, region, ec2ByContainerInstance, identity)
+				if row.Resource == nil {
+					return nil, fmt.Errorf("ecs described task has no ARN")
+				}
+				records = append(records, row)
+				// Standalone tasks (run-task one-offs, Batch jobs)
+				// pin revisions no service references; collect them
+				// here so their definitions resolve like services'.
+				records, err = collectECSTaskDefinition(ctx, client, records, aws.ToString(task.TaskDefinitionArn), region, seenDefinitions, key)
+				if err != nil {
+					return nil, err
 				}
 			}
 		}
@@ -147,10 +173,15 @@ func listECS(ctx context.Context, cfg aws.Config, key marker.Key) ([]collector.R
 	// revisions they pin inline above. Enumerating every registered revision
 	// (thousands in a real account, including deregistered ones) throttles
 	// DescribeTaskDefinition and fails the whole ECS leg with zero facts.
+	var ciDenied *optionalReadDenied
+	if len(containerInstanceDenials) > 0 {
+		ciDenied = &optionalReadDenied{denials: containerInstanceDenials}
+	}
 	return records, combineOptionalDenials(
 		ecsDescribeGapDenial(region, listedClusters, undescribedClusters, undescribedReasons),
 		ecsMemberGapDenial("DescribeServices", region, "services", "services-undescribed", "services_undescribed", listedServices, undescribedServices, undescribedServiceReasons),
 		ecsMemberGapDenial("DescribeTasks", region, "tasks", "tasks-undescribed", "tasks_undescribed", listedTasks, undescribedTasks, undescribedTaskReasons),
+		ciDenied,
 	)
 }
 

@@ -16,6 +16,10 @@ import (
 )
 
 func listEC2LaunchTemplates(ctx context.Context, client *awsec2.Client, region string, identity VerifiedIdentity) ([]collector.Record, *optionalReadDenied, error) {
+	return listEC2LaunchTemplatesWithAMIs(ctx, client, region, identity, nil)
+}
+
+func listEC2LaunchTemplatesWithAMIs(ctx context.Context, client *awsec2.Client, region string, identity VerifiedIdentity, seenAMIIDs map[string]struct{}) ([]collector.Record, *optionalReadDenied, error) {
 	var denials []optionalDenial
 	var templates []ec2types.LaunchTemplate
 
@@ -55,6 +59,14 @@ func listEC2LaunchTemplates(ctx context.Context, client *awsec2.Client, region s
 		tmplID := strings.TrimSpace(aws.ToString(tmpl.LaunchTemplateId))
 		selected := selectLaunchTemplateVersion(tmpl, versionsByTemplate[tmplID])
 		records = append(records, launchTemplateRecord(tmpl, selected, region, identity))
+		if selected != nil && selected.LaunchTemplateData != nil {
+			if imageID := strings.TrimSpace(aws.ToString(selected.LaunchTemplateData.ImageId)); isValidEC2AMIID(imageID) {
+				records, err = appendAMIIdentityRecord(records, imageID, region, seenAMIIDs)
+				if err != nil {
+					return nil, nil, err
+				}
+			}
+		}
 	}
 	if len(denials) > 0 {
 		return records, &optionalReadDenied{denials: denials}, nil
@@ -144,6 +156,9 @@ func launchTemplateRecord(tmpl ec2types.LaunchTemplate, ver *ec2types.LaunchTemp
 		}
 		if sgIDs := ec2LaunchTemplateSecurityGroupIDs(data); len(sgIDs) > 0 {
 			attrs["security_group_ids"] = sgIDs
+		}
+		if imageID := strings.TrimSpace(aws.ToString(data.ImageId)); imageID != "" {
+			attrs["ami_id"] = imageID
 		}
 	}
 	row := record(id, "ec2", region, name, "launch-template")
