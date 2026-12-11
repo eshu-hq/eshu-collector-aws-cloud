@@ -90,11 +90,12 @@ exchange, a shared-config `source_profile` assume-role, and the
 `assume_role` block all retry under it. To get that, the collector loads
 the AWS config twice per region. The first load only reads what the SDK
 resolved from the environment; the second installs the effective policy
-before credentials resolve. Only the second pass can call the instance
-metadata service (IMDS), and only through the SDK's instance-profile
-credential provider when the default chain reaches it. Under
-`AWS_DEFAULTS_MODE=auto` the SDK also probes IMDS for its defaults mode
-on each config load, which is the extra call a region may make.
+before credentials resolve. Only the second pass resolves credentials
+through the instance metadata service (IMDS), and only through the SDK's
+instance-profile credential provider when the default chain reaches it.
+Under `AWS_DEFAULTS_MODE=auto` both passes may also probe IMDS for the
+defaults mode, because the SDK runs that probe on each config load; that
+is the extra call a region may make.
 `AWS_EC2_METADATA_DISABLED=true` skips that probe, but it also disables
 instance-profile credentials, so set it only where credentials come from
 somewhere else (IRSA, container credentials, or the environment). An STS
