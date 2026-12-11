@@ -39,10 +39,10 @@ func runInspector2EmissionWithTally(t *testing.T, stub *inspector2CriteriaStub, 
 	}))
 	tally := &foreignAccountTally{}
 	ctx := contextWithForeignAccountTally(context.Background(), tally)
-	rows, err := listInspector2WithBudget(ctx, cfg, VerifiedIdentity{AccountID: "111122223333", Partition: "aws"}, findingsCfg, newInspector2FindingBudget(findingsCfg), time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC))
+	rows, err := listInspector2WithPosture(ctx, cfg, VerifiedIdentity{AccountID: "111122223333", Partition: "aws"}, findingsCfg, time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC))
 	var denied *optionalReadDenied
 	if err != nil && !errors.As(err, &denied) {
-		t.Fatalf("listInspector2WithBudget() error = %v", err)
+		t.Fatalf("listInspector2WithPosture() error = %v", err)
 	}
 	var emitted []string
 	for _, row := range rows {
@@ -57,7 +57,7 @@ func runInspector2EmissionWithTally(t *testing.T, stub *inspector2CriteriaStub, 
 // account's own EC2 finding on every emission stream, as a server that does
 // not apply the account filter to a blank awsAccountId would.
 func emissionPageWithForeign(call inspector2StubCall) (string, bool) {
-	if call.resourceType == "" {
+	if call.isPosture() {
 		return "", false
 	}
 	return stubFindingsDoc(foreignARNFindingJSON, stubFindingJSON("f-ec2-own", "HIGH", 8.0, "AWS_EC2_INSTANCE")), true

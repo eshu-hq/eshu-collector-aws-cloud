@@ -42,9 +42,7 @@ func TestInspector2MultiPageOver2500FindingsRollupWithoutTruncation(t *testing.T
 			}
 			serveJSON(t, `{"coveredResources":[{"accountId":"111122223333","resourceId":"sha256:1111222233334444","resourceType":"AWS_ECR_CONTAINER_IMAGE","scanType":"PACKAGE","scanStatus":{"statusCode":"ACTIVE","reason":"SUCCESSFUL"},"resourceMetadata":{"ecrRepository":{"name":"svc/api"},"ecrImage":{"tags":["latest"]}}},{"accountId":"111122223333","resourceId":"arn:aws:lambda:us-east-1:111122223333:function:fn-1","resourceType":"AWS_LAMBDA_FUNCTION","scanType":"PACKAGE","scanStatus":{"statusCode":"ACTIVE","reason":"SUCCESSFUL"},"resourceMetadata":{"lambdaFunction":{"functionName":"fn-1","runtime":"PYTHON_3_11"}}}]}`)(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/findings/list":
-			var body struct {
-				NextToken string `json:"nextToken"`
-			}
+			var body findingsRequest
 			mustDecodeJSON(t, r, &body)
 			pageIdx := 0
 			if body.NextToken != "" {
@@ -54,7 +52,11 @@ func TestInspector2MultiPageOver2500FindingsRollupWithoutTruncation(t *testing.T
 				}
 				pageIdx = n
 			}
-			findingCalls.Add(1)
+			// Only the posture stream has to read every page; each emission
+			// stream stops once the finding cap is met.
+			if body.isPosture() {
+				findingCalls.Add(1)
+			}
 			serveJSON(t, buildBulkInspector2FindingsPage(pageIdx, pageSize, totalPages))(w, r)
 		default:
 			t.Errorf("unexpected inspector2 request %s %s", r.Method, r.URL.Path)
@@ -83,7 +85,7 @@ func TestInspector2MultiPageOver2500FindingsRollupWithoutTruncation(t *testing.T
 		t.Fatalf("ListCoverage calls = %d, want 2", coverageCalls.Load())
 	}
 	if findingCalls.Load() != totalPages {
-		t.Fatalf("ListFindings calls = %d, want %d (no silent 2,500 truncation)", findingCalls.Load(), totalPages)
+		t.Fatalf("posture ListFindings calls = %d, want %d (no silent 2,500 truncation)", findingCalls.Load(), totalPages)
 	}
 	if len(outcome.SecurityFindings) != 50 {
 		t.Fatalf("raw SecurityFindings = %d, want bounded 50", len(outcome.SecurityFindings))
@@ -143,7 +145,7 @@ func TestInspector2PaginationTruncationSetsExplicitTruncatedPostureStatus(t *tes
 			}
 		}))
 
-		rows, err := listInspector2WithConfig(context.Background(), cfg, VerifiedIdentity{AccountID: "111122223333", Partition: "aws"}, Inspector2FindingsConfig{
+		rows, err := listInspector2WithPosture(context.Background(), cfg, VerifiedIdentity{AccountID: "111122223333", Partition: "aws"}, Inspector2FindingsConfig{
 			MaxFindings:     50,
 			MaxFindingPages: 2,
 		}, cfgTimeFixed())
@@ -179,7 +181,7 @@ func TestInspector2PaginationTruncationSetsExplicitTruncatedPostureStatus(t *tes
 			}
 		}))
 
-		rows, err := listInspector2WithConfig(context.Background(), cfg, VerifiedIdentity{AccountID: "111122223333", Partition: "aws"}, Inspector2FindingsConfig{
+		rows, err := listInspector2WithPosture(context.Background(), cfg, VerifiedIdentity{AccountID: "111122223333", Partition: "aws"}, Inspector2FindingsConfig{
 			MaxFindings:      50,
 			MaxCoveragePages: 1,
 		}, cfgTimeFixed())
@@ -212,7 +214,7 @@ func TestInspector2PaginationTruncationSetsExplicitTruncatedPostureStatus(t *tes
 			}
 		}))
 
-		rows, err := listInspector2WithConfig(context.Background(), cfg, VerifiedIdentity{AccountID: "111122223333", Partition: "aws"}, defaultInspector2FindingsConfig(), cfgTimeFixed())
+		rows, err := listInspector2WithPosture(context.Background(), cfg, VerifiedIdentity{AccountID: "111122223333", Partition: "aws"}, defaultInspector2FindingsConfig(), cfgTimeFixed())
 		if err == nil || len(rows) != 1 || len(rows[0].VulnerabilityPostures) != 1 {
 			t.Fatalf("rows=%+v err=%v", rows, err)
 		}
@@ -239,7 +241,7 @@ func TestInspector2PaginationTruncationSetsExplicitTruncatedPostureStatus(t *tes
 			}
 		}))
 
-		rows, err := listInspector2WithConfig(context.Background(), cfg, VerifiedIdentity{AccountID: "111122223333", Partition: "aws"}, defaultInspector2FindingsConfig(), cfgTimeFixed())
+		rows, err := listInspector2WithPosture(context.Background(), cfg, VerifiedIdentity{AccountID: "111122223333", Partition: "aws"}, defaultInspector2FindingsConfig(), cfgTimeFixed())
 		if err == nil || len(rows) != 1 || len(rows[0].VulnerabilityPostures) != 1 {
 			t.Fatalf("rows=%+v err=%v", rows, err)
 		}

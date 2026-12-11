@@ -36,7 +36,7 @@ type inspector2CriteriaStub struct {
 	t        *testing.T
 	findings []inspector2StubFinding
 	// postureSize and emissionSize are the page sizes served for requests
-	// without and with a resourceType criterion. They deliberately ignore the
+	// of the posture and emission streams. They deliberately ignore the
 	// client's maxResults, as AWS may return fewer items than requested.
 	postureSize  int
 	emissionSize int
@@ -171,7 +171,7 @@ func (s *inspector2CriteriaStub) handle(w http.ResponseWriter, r *http.Request, 
 		}
 	})
 	size := s.postureSize
-	if call.resourceType != "" {
+	if !call.isPosture() {
 		size = s.emissionSize
 	}
 	offset := 0
@@ -215,22 +215,27 @@ func (s *inspector2CriteriaStub) snapshot() []inspector2StubCall {
 	return append([]inspector2StubCall(nil), s.calls...)
 }
 
-// emissionCalls returns the calls that carried a resourceType criterion.
+// isPosture reports a request of the posture stream, which carries neither a
+// resourceType nor a severity criterion.
+func (c inspector2StubCall) isPosture() bool { return c.resourceType == "" && c.severity == "" }
+
+// emissionCalls returns the calls that carried a resourceType or severity
+// criterion.
 func (s *inspector2CriteriaStub) emissionCalls() []inspector2StubCall {
 	var out []inspector2StubCall
 	for _, call := range s.snapshot() {
-		if call.resourceType != "" {
+		if !call.isPosture() {
 			out = append(out, call)
 		}
 	}
 	return out
 }
 
-// postureCalls returns the calls without a resourceType criterion.
+// postureCalls returns the calls of the posture stream.
 func (s *inspector2CriteriaStub) postureCalls() []inspector2StubCall {
 	var out []inspector2StubCall
 	for _, call := range s.snapshot() {
-		if call.resourceType == "" {
+		if call.isPosture() {
 			out = append(out, call)
 		}
 	}

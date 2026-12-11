@@ -58,6 +58,9 @@ type inspector2PostureAccumulator struct {
 	coverageTruncReason string
 	findingsTruncated   bool
 	findingsTruncReason string
+	// coveragePages and findingPages count the pages read from each stream.
+	coveragePages int
+	findingPages  int
 }
 
 func newInspector2PostureAccumulator(region string, identity VerifiedIdentity) *inspector2PostureAccumulator {
@@ -128,8 +131,9 @@ func (a *inspector2PostureAccumulator) seedFromCoverage(
 				denials = append(denials, newPermissionDenial("ListCoverage", regionResource, "inspector2-coverage-unavailable", code))
 				return denials, nil
 			}
-			return nil, fmt.Errorf("inspector2 list coverage: %w", err)
+			return denials, fmt.Errorf("inspector2 list coverage: %w", err)
 		}
+		a.coveragePages++
 
 		for _, covered := range out.CoveredResources {
 			a.observeCoverage(covered)
@@ -253,6 +257,13 @@ func (a *inspector2PostureAccumulator) observeFinding(f inspectortypes.Finding) 
 		default:
 			entry.noFixYet++
 		}
+	}
+}
+
+func (a *inspector2PostureAccumulator) markCoverageTruncated(reason string) {
+	a.coverageTruncated = true
+	if a.coverageTruncReason == "" {
+		a.coverageTruncReason = strings.TrimSpace(reason)
 	}
 }
 

@@ -226,9 +226,7 @@ func TestInspector2ClaimWideCapAcrossRegionsAndAccessDeniedDoesNotEmitCapWarning
 	if err != nil {
 		t.Fatalf("CollectReport(denied) error = %v", err)
 	}
-	if len(deniedOutcome.WarningObservations) != 1 || deniedOutcome.WarningObservations[0].Attributes["effect"] != "inspector2-findings-unavailable" {
-		t.Fatalf("expected only inspector2-findings-unavailable warning, got %+v", deniedOutcome.WarningObservations)
-	}
+	requireFindingsDeniedWarnings(t, deniedOutcome.WarningObservations)
 
 	// Multi-page pagination + dedup + fix_available=false filter + exhausted-budget AccessDenied probe.
 	var pageCalls atomic.Int32
@@ -278,8 +276,26 @@ func TestInspector2ClaimWideCapAcrossRegionsAndAccessDeniedDoesNotEmitCapWarning
 		Limits:             collector.DefaultResourceUse(),
 		Inspector2Findings: Inspector2FindingsConfig{MaxFindings: 3},
 	})
-	if err != nil || len(exDeniedOut.WarningObservations) != 1 || exDeniedOut.WarningObservations[0].Attributes["effect"] != "inspector2-findings-unavailable" {
-		t.Fatalf("exhausted denied warnings = %+v, err=%v", exDeniedOut.WarningObservations, err)
+	if err != nil {
+		t.Fatalf("CollectReport(exhausted denied) error = %v", err)
+	}
+	requireFindingsDeniedWarnings(t, exDeniedOut.WarningObservations)
+}
+
+// requireFindingsDeniedWarnings asserts that a denied ListFindings raised one
+// warning for the emission streams and one for the posture fold, and no
+// cap-truncation warning.
+func requireFindingsDeniedWarnings(t *testing.T, warnings []collector.WarningObservation) {
+	t.Helper()
+	var streams []any
+	for _, warning := range warnings {
+		if warning.Attributes["effect"] != "inspector2-findings-unavailable" {
+			t.Fatalf("expected only inspector2-findings-unavailable warnings, got %+v", warnings)
+		}
+		streams = append(streams, warning.Attributes["stream"])
+	}
+	if len(streams) != 2 || streams[0] != "emission" || streams[1] != nil {
+		t.Fatalf("warning streams = %v, want the emission stream then the posture fold", streams)
 	}
 }
 
@@ -306,9 +322,9 @@ func TestInspector2ListFindingsAccountFilterAndCrossAccountSkip(t *testing.T) {
 		}
 	}))
 
-	rows, err := listInspector2WithConfig(context.Background(), cfg, VerifiedIdentity{AccountID: "111122223333", Partition: "aws"}, defaultInspector2FindingsConfig(), cfgTimeFixed())
+	rows, err := listInspector2WithPosture(context.Background(), cfg, VerifiedIdentity{AccountID: "111122223333", Partition: "aws"}, defaultInspector2FindingsConfig(), cfgTimeFixed())
 	if err != nil {
-		t.Fatalf("listInspector2WithConfig() error = %v", err)
+		t.Fatalf("listInspector2WithPosture() error = %v", err)
 	}
 	rawReq, err := json.Marshal(capturedBody)
 	if err != nil {
@@ -352,12 +368,12 @@ func TestInspector2FixAvailableFilterFailsClosedOnEmpty(t *testing.T) {
 			}))
 
 			fix := wantFix
-			rows, err := listInspector2WithConfig(context.Background(), cfg, VerifiedIdentity{AccountID: "111122223333", Partition: "aws"}, Inspector2FindingsConfig{
+			rows, err := listInspector2WithPosture(context.Background(), cfg, VerifiedIdentity{AccountID: "111122223333", Partition: "aws"}, Inspector2FindingsConfig{
 				MaxFindings:  10,
 				FixAvailable: &fix,
 			}, cfgTimeFixed())
 			if err != nil {
-				t.Fatalf("listInspector2WithConfig() error = %v", err)
+				t.Fatalf("listInspector2WithPosture() error = %v", err)
 			}
 			wantID := "arn:aws:inspector2:us-east-1:111122223333:finding/f-no-fix"
 			if wantFix {

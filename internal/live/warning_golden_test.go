@@ -6,6 +6,7 @@ package live
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"testing"
 	"time"
@@ -141,6 +142,34 @@ func TestThrottledWarningMatchesGolden(t *testing.T) {
 			return []collector.Record{{ID: "arn:role", Name: "role"}}, nil
 		},
 	}, nil).CollectReport(context.Background(), retryPassConfig("inspector2", "iam"))
+	if err != nil {
+		t.Fatalf("CollectReport error = %v", err)
+	}
+	assertWarningMatchesGolden(t, onlyWarning(t, outcome, golden.Input.Service), golden)
+}
+
+// TestPostureTruncatedWarningMatchesGolden pins the warning a posture read cut
+// by the claim deadline emits. Core carries the region's prior posture rows on
+// effect posture-truncated, so the shape is a cross-repo contract.
+func TestPostureTruncatedWarningMatchesGolden(t *testing.T) {
+	t.Parallel()
+
+	golden := loadWarningGolden(t, "../../testdata/aws_warning_loader_failed_posture_truncated.json")
+	ctx := newExpiringContext()
+	defer ctx.expire()
+	stub := newTailStub(t, func(w http.ResponseWriter, r *http.Request, call tailStubCall) bool {
+		if call.kind != "posture" {
+			return false
+		}
+		if call.n == 1 {
+			serveJSON(t, findingsPage("p2", postureFindingJSON(t, "folded", "HIGH", "i-0folded")))(w, r)
+			return true
+		}
+		ctx.expire()
+		holdUntilClientGivesUp(r)
+		return true
+	})
+	outcome, err := tailClaim{}.run(ctx, t, stub)
 	if err != nil {
 		t.Fatalf("CollectReport error = %v", err)
 	}

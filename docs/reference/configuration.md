@@ -35,12 +35,12 @@ before it reads anything, which is what you'd hope for.
 | `securityhub.findings.lookback_days` | No | Optional Security Hub `UpdatedAt` lookback window in days (`1..3650`) |
 | `securityhub.findings.products` | No | Ordered Security Hub `ProductName` allowlist queried per region. Each entry must exactly match (after trimming) one of `GuardDuty`, `Security Hub`, `Health`, `Inspector`, `Config`; an unknown name, an empty list, a blank or non-string entry, or a non-list value fails the claim config closed. An explicit `null` counts as unset and falls through to the flat keys, then the defaults. Duplicates collapse (first position wins) and the list is used verbatim. Defaults to all five. When native `guardduty` and `inspector2` are enabled on the same claim, `["Security Hub", "Health", "Config"]` avoids querying their findings twice |
 | `inspector2.findings.max_findings` | No | Active Inspector v2 raw `cloud_security_finding` cap per claim across regions (`>= 0`, `0` suppresses raw finding facts while keeping `aws_inspector2_account`, `ListFindingAggregations` fleet totals, and per-resource `cloud_resource_vulnerability_posture` rollups). Also accepted as `inspector2_max_findings` or `source.inspector2_max_findings`. Default `500` |
-| `inspector2.findings.min_severity` | No | Minimum Inspector v2 severity label filter for raw `cloud_security_finding` emission (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFORMATIONAL`). Default `HIGH` (`HIGH` + `CRITICAL`) |
+| `inspector2.findings.min_severity` | No | Minimum Inspector v2 severity label filter for raw `cloud_security_finding` emission (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFORMATIONAL`). Default `HIGH` (`HIGH` + `CRITICAL`). AWS applies it, one `severity` criterion per emission stream (see [Inspector v2 reads](#inspector-v2-reads)); at `INFORMATIONAL` no severity criterion is sent |
 | `inspector2.findings.lookback_days` | No | Optional Inspector v2 `updatedAt` lookback window in days (`1..3650`) for raw `cloud_security_finding` emission |
 | `inspector2.findings.fix_available` | No | Optional boolean filter (`true` -> `YES`, `false` -> `NO`) restricting raw `cloud_security_finding` emission by fix availability |
-| `inspector2.findings.resource_types` | No | Optional list restricting raw `cloud_security_finding` emission to findings with at least one resource of a listed type: `AWS_EC2_INSTANCE`, `AWS_ECR_CONTAINER_IMAGE`, `AWS_ECR_REPOSITORY`, `AWS_LAMBDA_FUNCTION` (exact names; duplicates collapse). Unknown names, an explicit `null`, empty lists, blank or non-string entries, and non-list values fail closed, and a finding with no resource type is excluded. Also accepted as `inspector2_resource_types` or `source.inspector2_resource_types`. When set, emission comes only from dedicated `ListFindings` streams, one per listed resource type and severity label at or above `min_severity` (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`; at `INFORMATIONAL` no severity criterion is sent). Each stream is requested as `findingStatus` = `ACTIVE`, `awsAccountId` = the account, exactly one `resourceType`, and at most one `severity`, always as a single `EQUALS` value, sorted by `INSPECTOR_SCORE` descending; a list of several values is never sent because AWS does not document how values within one field combine. Streams run one after another, so the default `min_severity: HIGH` costs types x 2 streams, at most 16, each about six pages at the default `max_findings: 500` and 100 findings per page (AWS may return fewer per page, and the collector follows the token either way). Each stream stops after the page that brings it one match past the remaining `max_findings` budget, at an empty token, at `max_finding_pages`, or on a repeated token; results from all streams merge by Inspector score descending (findings without a score last), then finding ARN ascending, and a finding on two streams is emitted once. Every returned finding is still checked locally, so `fix_available`, `exploit_available`, and `lookback_days` keep applying. Because the streams are server filtered, a finding of a selected type is reached even when it ranks past the posture stream's `max_finding_pages`. The shared unfiltered `ListFindings` stream is unchanged: it feeds `cloud_resource_vulnerability_posture` (and emits nothing when `resource_types` is set), and `cloud_resource_vulnerability_posture` and the `aws_inspector2_account` totals are identical with and without this filter. A truncated, token-cycling, or denied emission stream raises the usual `pagination-cap-truncated`, `pagination-token-cycle`, or `inspector2-findings-unavailable` warning with `stream=emission`, `resource_type`, and `severity` attributes and never marks posture truncated; a throttled stream fails the read so the end-of-pass retry repeats it |
-| `inspector2.findings.exploit_available` | No | Optional boolean filter (`true` -> `YES`, `false` -> `NO`) on the finding `exploitAvailable` attribute for raw `cloud_security_finding` emission. A non-boolean value fails closed, and a finding without the attribute is excluded when the filter is set. Also accepted as `inspector2_exploit_available` or `source.inspector2_exploit_available`. Always applied locally, never sent in `ListFindings` `FilterCriteria`: without `resource_types` it filters the single shared stream, which `max_finding_pages` bounds, so a matching finding on a page past that bound is never seen and the truncation warning is raised; with `resource_types` it filters each emission stream's results. Posture rollups and account totals are unaffected. An explicit `null` fails closed |
-| `inspector2.findings.max_finding_pages` | No | Safety cap on `ListFindings` pages streamed per region (`>= 1`). Default `1000` (100,000 findings at 100 per page); hitting the limit marks affected posture facts `scan_status: "TRUNCATED"` and `truncated: true`. It bounds the shared posture stream and, without `resource_types`, the emission read; with `resource_types` it applies to each dedicated emission stream separately and a truncated emission stream raises a warning instead of marking posture truncated |
+| `inspector2.findings.resource_types` | No | Optional list restricting raw `cloud_security_finding` emission to findings with at least one resource of a listed type: `AWS_EC2_INSTANCE`, `AWS_ECR_CONTAINER_IMAGE`, `AWS_ECR_REPOSITORY`, `AWS_LAMBDA_FUNCTION` (exact names; duplicates collapse). Unknown names, an explicit `null`, empty lists, blank or non-string entries, and non-list values fail closed, and a finding with no resource type is excluded. Also accepted as `inspector2_resource_types` or `source.inspector2_resource_types`. When set, each emission stream also sends one `resourceType` criterion, one stream per listed type and severity label (see [Inspector v2 reads](#inspector-v2-reads)). It never narrows the vulnerability posture or the `aws_inspector2_account` totals: both are identical with and without this filter |
+| `inspector2.findings.exploit_available` | No | Optional boolean filter (`true` -> `YES`, `false` -> `NO`) on the finding `exploitAvailable` attribute for raw `cloud_security_finding` emission. A non-boolean value fails closed, and a finding without the attribute is excluded when the filter is set. Also accepted as `inspector2_exploit_available` or `source.inspector2_exploit_available`. Always applied locally, never sent in `ListFindings` `FilterCriteria`: it filters each emission stream's results, and `max_finding_pages` bounds each stream, so a matching finding on a page past that bound is never seen and the stream raises its truncation warning. Posture rollups and account totals are unaffected. An explicit `null` fails closed |
+| `inspector2.findings.max_finding_pages` | No | Safety cap on `ListFindings` pages streamed per region (`>= 1`). Default `1000` (100,000 findings at 100 per page). It bounds the vulnerability posture read and, separately, each emission stream. A posture read that hits it marks the region's posture facts `scan_status: "TRUNCATED"` and `truncated: true`; an emission stream that hits it raises a warning and never marks posture truncated |
 | `inspector2.findings.max_coverage_pages` | No | Safety cap on `ListCoverage` pages streamed per region (`>= 1`). Default `1000`; hitting the limit marks affected posture facts `scan_status: "TRUNCATED"` and `truncated: true` |
 | `trustedadvisor.max_checks` | No | Maximum Trusted Advisor recommendations collected per claim (`>= 1`). Default `500` |
 | `trustedadvisor.max_resources` | No | Maximum `cloud_trusted_advisor_resource` facts collected across all recommendations per claim (`>= 0`, `0` skips `ListRecommendationResources` while preserving `cloud_trusted_advisor_check`). Default `2000` |
@@ -77,10 +77,10 @@ What this means in practice:
   per-service-region `skipped foreign-account findings` log record, next to
   `skipped_foreign_account`, the findings count.
 - An Inspector v2 finding with no `awsAccountId` is judged by the account in
-  its finding ARN, the same account it would be stamped with. The
-  `resource_types` emission streams apply the same check, and a foreign
-  finding seen by both the posture stream and an emission stream counts once.
-  A foreign finding with no finding ARN is dropped without being counted.
+  its finding ARN, the same account it would be stamped with. The emission
+  streams apply the same check, and a foreign finding seen by both the
+  posture read and an emission stream counts once. A foreign finding with no
+  finding ARN is dropped without being counted.
 - The GuardDuty archived-findings count on the detector resource covers the
   claim account only, like the findings. It sends an `accountId` criterion to
   `GetFindingsStatistics`, which AWS documents only for `ListFindings`. If
@@ -104,6 +104,12 @@ facts, and the rest carry `loader_failed` warnings. It fails only when
 nothing was read. See [Retry and throttling](#retry-and-throttling) for
 the reserve and the warnings. Defaults live in `DefaultResourceUse`
 (`health.go`).
+
+A claim whose facts pass `maxRecordsPerClaim` fails and commits nothing.
+The Inspector v2 vulnerability posture read does not cause that: its rows are
+cut to the room the other facts and the posture read's own warnings leave, and
+those warnings go above the budget when the other facts already fill it (see
+[Inspector v2 reads](#inspector-v2-reads)).
 
 `maxPageBytes` needs a word of care. Its default, `4128768`, is the
 host's 4 MiB stdout cap minus 64 KiB of framing. Raise it only
@@ -170,6 +176,11 @@ facts. That carry-forward needs an Eshu core that includes
 older core, the partial generation retracts the previous facts for the
 services it could not read. If nothing was read, the claim still fails.
 
+Inspector v2 vulnerability posture is read after everything above, so a
+slow posture read costs only itself. A deadline that lands in it leaves
+the rest of the claim complete and warns `posture-truncated`, not
+`loader-failed`. See [Inspector v2 reads](#inspector-v2-reads).
+
 Keep `limits.claimTimeoutSeconds` well above the reserve. A timeout of
 10 seconds or less leaves no collection budget at all, so the claim
 reads nothing and fails. A timeout of 20 seconds leaves 10 seconds. The
@@ -209,6 +220,116 @@ Every service read logs one `service read` line with `account_id`,
 `error_code`. When the deadline lands mid-read, `claim budget exhausted
 during service read` names that service as `service_in_flight`, and each
 later `service not read` line repeats it.
+
+Each region's Inspector v2 posture read adds one `posture read` line with
+`duration_ms`, `coverage_pages`, `finding_pages`, `rows`, `outcome` (`ok`,
+`optional_denial`, `truncated`, or `canceled`), `stop_reason`, and
+`error_code`. When rows are cut for the record budget, `posture rows cut to
+the record budget` reports `dropped_rows`.
+
+## Inspector v2 reads
+
+A region's Inspector v2 collection is two reads.
+
+The first runs in the `inspector2` turn of the service pass: the account
+scan status, the `ListFindingAggregations` account totals, and the raw
+findings. If it fails, or the claim deadline lands in it, the region gets a
+`loader_failed` warning with effect `loader-failed` and no Inspector v2
+facts, so core keeps the previous ones. A denied call degrades instead, as
+[how it works](../concepts/contracts.md) lists.
+
+Raw `cloud_security_finding` facts come only from dedicated `ListFindings`
+streams: one per severity label at or above `min_severity` (`CRITICAL`,
+`HIGH`, `MEDIUM`, `LOW`; at `INFORMATIONAL`, one stream with no severity
+criterion), and, when `resource_types` is set, one per listed type and
+label. Each stream is requested as `findingStatus` = `ACTIVE`,
+`awsAccountId` = the account, at most one `resourceType`, and at most one
+`severity`, always as a single `EQUALS` value, sorted by `INSPECTOR_SCORE`
+descending. A list of several values is never sent because AWS does not
+document how values within one field combine. Streams run one after
+another: the default `min_severity: HIGH` costs two, or two per listed type,
+and the most is 16 (four types at `LOW`). At the default `max_findings: 500`
+and 100 findings per page a stream is about six pages (AWS may return fewer
+per page, and the collector follows the token either way). Each stream stops
+after the page that brings it one match past the remaining `max_findings`
+budget, at an empty token, at `max_finding_pages`, or on a repeated token.
+Results merge by Inspector score descending (findings without a score
+last), then finding ARN ascending, and a finding on two streams is emitted
+once. Every returned finding is still checked locally, so `fix_available`,
+`exploit_available`, and `lookback_days` keep applying. Because the streams
+are server filtered, a finding of a selected type or severity is reached
+even when it ranks past `max_finding_pages` of the unfiltered findings. A
+truncated, token-cycling, or denied stream raises the usual
+`pagination-cap-truncated`, `pagination-token-cycle`, or
+`inspector2-findings-unavailable` warning with `stream=emission`,
+`resource_type`, and `severity` attributes (`ANY` where the stream sends no
+such criterion) and never marks posture truncated. A throttled stream fails
+the read, so the end-of-pass retry repeats it.
+
+The second read is the vulnerability posture: `ListCoverage`, then every
+active finding folded into per-resource
+`cloud_resource_vulnerability_posture` rows. Only the page limits bound it,
+so it runs after every service in every region and after the end-of-pass
+throttle retries, and spends only the claim time nothing else needs. It runs
+only for a region whose first read was recorded as read. Its `ListFindings`
+request is the unfiltered active findings of the account, and it never emits
+raw findings.
+
+When the claim deadline, or any other read error, ends the posture read
+early, the claim keeps what it folded and marks those rows `truncated: true`
+and `scan_status: "TRUNCATED"`. A cut in `ListCoverage` means the findings
+were never read, so those rows carry zero finding counts. A canceled claim
+is not truncation: it fails.
+
+The posture read also does not fail a claim on `limits.maxRecordsPerClaim`.
+Its rows are cut to the room the other facts leave after the posture read's
+own warnings are reserved, and the rows that stay in a region that lost some
+are marked truncated too. The warnings the posture read raises
+(`posture-truncated`; the page-limit, token-cycle, and denied `ListFindings`
+warnings below; and `inspector2-coverage-unavailable` for a denied
+`ListCoverage`), plus the partial-result warning when nothing else
+caused one, may go above the budget when the other facts already fill it,
+rather than failing the claim. A claim whose other facts alone pass the budget
+still fails.
+
+Each region cut this way raises one `aws_warning` with `warning_kind:
+"loader_failed"`, `service_kind: "inspector2"`, and these attributes:
+
+| Attribute | Value |
+|---|---|
+| `effect` | `posture-truncated` |
+| `error_code` | the reason below, also in the rows' `scan_status_reason` |
+| `stream` | `coverage` or `findings` (`findings` for the record budget) |
+| `stop_reason` | `claim_deadline`, `read_error`, or `record_budget` |
+| `pages_read`, `page_limit` | pages read from that stream, and its configured page limit |
+| `operation`, `resource` | `ListCoverage` or `ListFindings`, and `region:<region>` |
+| `aws_error_code` | for `read_error` only, the error code of the failed call |
+
+| Reason | `error_class` | When |
+|---|---|---|
+| `COVERAGE_CLAIM_BUDGET_TRUNCATED` | `network_timeout` | the claim deadline landed during `ListCoverage` |
+| `FINDINGS_CLAIM_BUDGET_TRUNCATED` | `network_timeout` | the claim deadline landed during the findings fold |
+| `COVERAGE_READ_ERROR_TRUNCATED` | the error's own class | `ListCoverage` failed |
+| `FINDINGS_READ_ERROR_TRUNCATED` | the error's own class | the findings fold failed |
+| `RECORD_BUDGET_TRUNCATED` | `loader_error` | the rows did not fit in `maxRecordsPerClaim` |
+
+A row can carry two reasons, comma separated. A page limit, a repeated
+token, or a denied posture `ListFindings` also marks rows truncated, with the
+existing `pagination-cap-truncated`, `pagination-token-cycle`, or
+`inspector2-findings-unavailable` warning; none of those raises
+`posture-truncated`.
+
+Eshu core treats `posture-truncated` as "keep this region's earlier posture
+for the resources this claim did not reach"
+([eshu-hq/eshu#12540](https://github.com/eshu-hq/eshu/issues/12540)). With a
+core that does not, a truncated read retracts the posture of the resources
+it did not reach. Core expires carried rows after
+`ESHU_AWS_CARRY_FORWARD_MAX_AGE`. The record-budget cut is deterministic:
+rows drop from the end, by region name in alphabetical order (the order the
+regions are read) and then by resource type and ID within a region, so the
+same tail rows drop each claim. Reading the complete posture of the largest
+accounts is not done yet
+([#108](https://github.com/eshu-hq/eshu-collector-aws-cloud/issues/108)).
 
 ## Credentials, exactly as the code allows
 

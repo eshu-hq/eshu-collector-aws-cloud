@@ -82,7 +82,11 @@ errors degrade to a `service_skipped` `aws_warning`; `AccessDenied` on
 `BatchGetAccountStatus`, `ListCoverage`, `ListFindingAggregations`, or
 `ListFindings` degrades to a `permission_denied` `aws_warning` while preserving
 any emitted `aws_inspector2_account` and marking incomplete posture facts
-`TRUNCATED`); and Trusted Advisor v2 reads (global once-per-account scan in the
+`TRUNCATED`; the vulnerability posture is read last, and a read the claim
+deadline, another read error, or the record budget cuts keeps its rows marked
+`TRUNCATED` with a `posture-truncated` warning, see
+[Inspector v2 reads](../reference/configuration.md#inspector-v2-reads)); and
+Trusted Advisor v2 reads (global once-per-account scan in the
 control-plane region using `ListRecommendations` and
 `ListRecommendationResources`; accounts without Business/Enterprise Support
 returning `SubscriptionRequiredException` or `OptInRequired` degrade cleanly to

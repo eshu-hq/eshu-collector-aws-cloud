@@ -122,14 +122,14 @@ func TestInspector2FindingMeetsFiltersExploitAvailable(t *testing.T) {
 	}
 }
 
-// inspector2FilterRun records one listInspector2WithConfig invocation against
+// inspector2FilterRun records one inspector2 region read against
 // the shared posture fixture so filtered and unfiltered runs can be compared.
 type inspector2FilterRun struct {
 	emitted      []string
 	posture      any
 	accountAttrs map[string]any
-	// requestBody is the first ListFindings request, always the posture
-	// stream's; requests holds every ListFindings request in arrival order.
+	// requestBody is the posture stream's first ListFindings request; requests
+	// holds every ListFindings request in arrival order.
 	requestBody string
 	requests    []map[string]any
 	effects     []string
@@ -144,7 +144,7 @@ func runInspector2WithFixture(t *testing.T, findingsCfg Inspector2FindingsConfig
 	return runInspector2WithFindingsHandler(t, findingsCfg, stub.handle)
 }
 
-// runInspector2WithFindingsHandler runs listInspector2WithConfig against the
+// runInspector2WithFindingsHandler runs the region read against the
 // shared status, aggregation, and coverage stubs with findings served by
 // findingsHandler, so tests can drive multi-page ListFindings streams. The
 // request body is decoded once by the stub and passed to the handler.
@@ -181,10 +181,10 @@ func runInspector2WithBudget(t *testing.T, findingsCfg Inspector2FindingsConfig,
 			w.WriteHeader(http.StatusBadRequest)
 		}
 	}))
-	rows, err := listInspector2WithBudget(context.Background(), cfg, VerifiedIdentity{AccountID: "111122223333", Partition: "aws"}, findingsCfg, budget, time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC))
+	rows, err := listInspector2WithPostureBudget(context.Background(), cfg, VerifiedIdentity{AccountID: "111122223333", Partition: "aws"}, findingsCfg, budget, time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC))
 	var denied *optionalReadDenied
 	if err != nil && !errors.As(err, &denied) {
-		t.Fatalf("listInspector2WithConfig() error = %v", err)
+		t.Fatalf("listInspector2WithPostureBudget() error = %v", err)
 	}
 	var effects []string
 	var denials []optionalDenial
@@ -199,25 +199,35 @@ func runInspector2WithBudget(t *testing.T, findingsCfg Inspector2FindingsConfig,
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	var first string
-	if len(requests) > 0 {
-		raw, err := json.Marshal(requests[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		first = string(raw)
-	}
 	return inspector2FilterRun{
 		emitted:      findingIDSuffixes(rows[0].SecurityFindings),
 		posture:      rows[0].VulnerabilityPostures,
 		accountAttrs: rows[0].Resource.Attributes,
-		requestBody:  first,
+		requestBody:  firstPostureRequest(t, requests),
 		requests:     requests,
 		effects:      effects,
 		denials:      denials,
 		findings:     rows[0].SecurityFindings,
 		postures:     rows[0].VulnerabilityPostures,
 	}
+}
+
+// firstPostureRequest returns the posture stream's first ListFindings request:
+// the first one with neither a resourceType nor a severity criterion.
+func firstPostureRequest(t *testing.T, requests []map[string]any) string {
+	t.Helper()
+	for _, request := range requests {
+		criteria := stubMap(request["filterCriteria"])
+		if criteria["resourceType"] != nil || criteria["severity"] != nil {
+			continue
+		}
+		raw, err := json.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	return ""
 }
 
 func findingIDSuffixes(findings []collector.SecurityFindingObservation) []string {
@@ -232,8 +242,8 @@ func findingIDSuffixes(findings []collector.SecurityFindingObservation) []string
 // TestInspector2ResourceTypeAndExploitFiltersNarrowEmissionOnly proves the
 // emission filters leave aws_inspector2_account totals and the per-resource
 // cloud_resource_vulnerability_posture rollups identical to an unfiltered run,
-// and that the first ListFindings request, the posture stream's, still carries
-// only the unfiltered active-account criteria because that stream is the
+// and that the posture stream's first ListFindings request still carries only
+// the unfiltered active-account criteria because that stream is the
 // posture fold's only input. Emission streams are covered in
 // inspector2_findings_streams_test.go.
 func TestInspector2ResourceTypeAndExploitFiltersNarrowEmissionOnly(t *testing.T) {

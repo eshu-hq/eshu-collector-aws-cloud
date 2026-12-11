@@ -28,6 +28,10 @@ A few failures come up again and again:
   see [Retry and throttling](../reference/configuration.md#retry-and-throttling).
   Narrowing the regions or services per claim, or raising the timeout,
   gets the slow services read.
+- Only Inspector v2 vulnerability posture is cut (a `posture-truncated`
+  warning). Everything else was collected: posture is read last. Fewer
+  regions per claim gives it more time. See
+  [Inspector v2 reads](../reference/configuration.md#inspector-v2-reads).
 - The host rejects pages. `limits.maxPageBytes` was raised
   without raising the host's stdout cap to match. They move
   together or not at all.

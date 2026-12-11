@@ -44,13 +44,19 @@ The line carries `account_id`, `region`, `service`,
 `skipped_foreign_account` (findings from other accounts that were
 dropped), and `skipped_foreign_account_postures` (Inspector v2 posture
 rows whose resource belongs to another account; always `0` for the other
-two services). See
+two services). Inspector v2 writes this line after its posture read, which
+comes after every other read of the claim. See
 [delegated administrators](../reference/configuration.md#delegated-administrator-accounts).
 A non-zero count on a scope you did not expect to be a delegated
 administrator is worth a look. A `fan-out rejected foreign-account
 observations` warning is different: every loader filters first, so that
 warning means a loader let an observation through and the fan-out guard
 caught it. Treat it as a bug to report.
+
+Each region's Inspector v2 vulnerability posture read also writes a `posture
+read` line with its duration, pages read, rows, and outcome. A `truncated`
+outcome names why it stopped; see
+[Inspector v2 reads](../reference/configuration.md#inspector-v2-reads).
 
 The manifest declares a metrics prefix
 (`eshu_dp_aws_cloud_collector_`), but let's be clear: this
