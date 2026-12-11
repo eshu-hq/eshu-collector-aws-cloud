@@ -73,6 +73,10 @@ config:
 #      lookback_days: 30
 #      fix_available: true
 #      exploit_available: true
+#      # resource_types reads one server-filtered ListFindings stream per type
+#      # and severity label at or above min_severity (2 types x 2 labels = 4
+#      # streams here), so selected types are reached past max_finding_pages of
+#      # the posture stream. exploit_available stays a local filter.
 #      resource_types:
 #        - AWS_EC2_INSTANCE
 #        - AWS_LAMBDA_FUNCTION

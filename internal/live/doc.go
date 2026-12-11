@@ -29,14 +29,19 @@
 //
 // Inspector v2 emission filters (min_severity, lookback_days, fix_available,
 // exploit_available, resource_types) narrow only the raw cloud_security_finding
-// rows. resource_types and exploit_available are applied locally and are not
-// sent in the ListFindings FilterCriteria, because that single paginated
-// stream also feeds the per-resource cloud_resource_vulnerability_posture
-// fold; ListFindingAggregations account totals use a separate call. API page
-// volume is therefore unchanged and max_finding_pages still bounds how far the
-// stream is read: a matching finding beyond that page bound is not seen and
-// the pagination-cap-truncated warning is raised. Filtering the request would
-// silently shrink posture rollups, so correctness wins over saving response
-// volume. An explicit null for either key fails closed rather than meaning
-// unset.
+// rows. The shared ListFindings stream feeds the per-resource
+// cloud_resource_vulnerability_posture fold, so its request stays the
+// unfiltered active-account query; ListFindingAggregations account totals use
+// a separate call. Without resource_types that stream also emits, bounded by
+// max_finding_pages. With resource_types it emits nothing and emission comes
+// from dedicated streams, one per resource type and severity label at or above
+// min_severity, each filtered server side to one resourceType and at most one
+// severity (single EQUALS values, never a multi-value list) and read
+// sequentially until max_findings+1 local matches, an empty token,
+// max_finding_pages, or a token cycle. Their results merge by score then
+// finding ARN under the claim budget, and a truncated, cycling, or denied
+// emission stream warns with stream=emission without marking posture
+// truncated. fix_available, exploit_available, and lookback_days are always
+// applied locally. An explicit null for resource_types or exploit_available
+// fails closed rather than meaning unset.
 package live
