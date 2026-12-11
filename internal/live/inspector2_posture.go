@@ -68,16 +68,25 @@ func newInspector2PostureAccumulator(region string, identity VerifiedIdentity) *
 	}
 }
 
+// appendRecordVulnerabilityPostures fans loader postures into dst under the
+// claim account. A blank boundary account takes the claim account. A boundary
+// account that differs from the claim account is skipped and counted, never
+// rewritten.
 func appendRecordVulnerabilityPostures(
 	dst []collector.VulnerabilityPostureObservation,
 	src []collector.VulnerabilityPostureObservation,
 	accountID string,
-) []collector.VulnerabilityPostureObservation {
+) ([]collector.VulnerabilityPostureObservation, int) {
+	var skipped int
 	for _, posture := range src {
+		if findingAccountIsForeign(posture.Boundary.AccountID, accountID) {
+			skipped++
+			continue
+		}
 		posture.Boundary.AccountID = accountID
 		dst = append(dst, posture)
 	}
-	return dst
+	return dst, skipped
 }
 
 func (a *inspector2PostureAccumulator) seedFromCoverage(

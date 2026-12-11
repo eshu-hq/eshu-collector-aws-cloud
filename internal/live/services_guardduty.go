@@ -26,6 +26,7 @@ func listGuardDutyWithConfig(ctx context.Context, cfg aws.Config, identity Verif
 func listGuardDutyWithBudget(ctx context.Context, cfg aws.Config, identity VerifiedIdentity, findingsCfg GuardDutyFindingsConfig, budget *findingBudget, now time.Time) ([]collector.Record, error) {
 	client := awsguardduty.NewFromConfig(cfg)
 	region := cfg.Region
+	tally := foreignAccountTallyFrom(ctx)
 	var denials []optionalDenial
 	var detectorIDs []string
 	if budget == nil {
@@ -112,13 +113,13 @@ func listGuardDutyWithBudget(ctx context.Context, cfg aws.Config, identity Verif
 		var findings []collector.SecurityFindingObservation
 		if !findingsCfg.FindingsDisabled {
 			var findingDenials []optionalDenial
-			findings, findingDenials, err = guardDutyDetectorFindings(ctx, client, detectorID, region, identity, findingsCfg, budget, now)
+			findings, findingDenials, err = guardDutyDetectorFindings(ctx, client, detectorID, region, identity, findingsCfg, budget, now, tally)
 			if err != nil {
 				return nil, err
 			}
 			denials = append(denials, findingDenials...)
 
-			archivedByType, totalArchived, hasArchivedStats, statsDenials, statsErr := guardDutyArchivedFindingCounts(ctx, client, detectorID)
+			archivedByType, totalArchived, hasArchivedStats, statsDenials, statsErr := guardDutyArchivedFindingCounts(ctx, client, detectorID, identity.AccountID)
 			if statsErr != nil {
 				return nil, statsErr
 			}

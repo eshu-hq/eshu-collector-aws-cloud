@@ -37,11 +37,23 @@
 // from dedicated streams, one per resource type and severity label at or above
 // min_severity, each filtered server side to one resourceType and at most one
 // severity (single EQUALS values, never a multi-value list) and read
-// sequentially until max_findings+1 local matches, an empty token,
-// max_finding_pages, or a token cycle. Their results merge by score then
-// finding ARN under the claim budget, and a truncated, cycling, or denied
-// emission stream warns with stream=emission without marking posture
+// sequentially until the claim's remaining finding budget plus one local
+// matches, an empty token, max_finding_pages, or a token cycle. Their results
+// merge by score then finding ARN under the claim budget, and a truncated,
+// cycling, or denied emission stream warns with stream=emission without
+// marking posture
 // truncated. fix_available, exploit_available, and lookback_days are always
 // applied locally. An explicit null for resource_types or exploit_available
 // fails closed rather than meaning unset.
+//
+// The GuardDuty, Security Hub, and Inspector v2 finding loaders read the claim
+// account only. Each asks AWS for that account server side, drops any finding
+// whose non-blank account differs, and counts the skips in a tally the
+// collector attaches to each read. Outcome.recordServiceResult folds the tally
+// of the read whose result it keeps into Outcome.SkippedForeignFindings and
+// SkippedForeignPostures and logs one record per service-region, so a
+// throttled read that the end-of-pass retry re-reads is counted once, from the
+// retry. The fan-out into Outcome never rewrites a boundary account: a
+// mismatch that still reaches it is skipped and counted in
+// Outcome.SkippedForeignAccount.
 package live

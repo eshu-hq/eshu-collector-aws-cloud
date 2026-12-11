@@ -64,6 +64,7 @@ func inspector2StreamFindings(
 	budget *findingBudget,
 	acc *inspector2PostureAccumulator,
 	now time.Time,
+	tally *foreignAccountTally,
 ) ([]collector.SecurityFindingObservation, []optionalDenial, error) {
 	if budget == nil {
 		budget = newInspector2FindingBudget(cfg)
@@ -83,6 +84,7 @@ func inspector2StreamFindings(
 	var denials []optionalDenial
 	var findings []collector.SecurityFindingObservation
 	seenFindings := make(map[[16]byte]struct{})
+	foreignSeen := make(map[[16]byte]struct{})
 	seenDedup := make(map[string]struct{})
 	seenTokens := make(map[string]struct{})
 	var nextToken *string
@@ -116,7 +118,7 @@ func inspector2StreamFindings(
 		}
 
 		for _, item := range out.Findings {
-			if findingAcct := strings.TrimSpace(aws.ToString(item.AwsAccountId)); findingAcct != "" && accountID != "" && findingAcct != accountID {
+			if inspector2SkipForeignFinding(item, identity, accountID, foreignSeen, tally) {
 				continue
 			}
 			findingKey := strings.TrimSpace(aws.ToString(item.FindingArn))
@@ -171,7 +173,7 @@ func inspector2StreamFindings(
 	}
 
 	if !cfg.FindingsDisabled && !emitInline {
-		emission, err := inspector2StreamEmission(ctx, client, region, identity, cfg, remainingClaim, now)
+		emission, err := inspector2StreamEmission(ctx, client, region, identity, cfg, remainingClaim, now, foreignSeen, tally)
 		if err != nil {
 			return nil, nil, err
 		}

@@ -33,7 +33,7 @@ before it reads anything, which is what you'd hope for.
 | `securityhub.findings.max_findings_per_product` | No | Per-product finding cap in Security Hub (`>= 1`) enforcing fairness so high-volume products cannot starve others. Default `50` |
 | `securityhub.findings.min_severity` | No | Optional Security Hub minimum severity label filter (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFORMATIONAL`) |
 | `securityhub.findings.lookback_days` | No | Optional Security Hub `UpdatedAt` lookback window in days (`1..3650`) |
-| `securityhub.findings.products` | No | Ordered Security Hub `ProductName` allowlist queried per region. Each entry must exactly match (after trimming) one of `GuardDuty`, `Security Hub`, `Health`, `Inspector`, `Config`; an unknown name, an empty list, a blank or non-string entry, or a non-list value fails the claim config closed. Duplicates collapse (first position wins) and the list is used verbatim. Defaults to all five. When native `guardduty` and `inspector2` are enabled on the same claim, `["Security Hub", "Health", "Config"]` avoids querying their findings twice |
+| `securityhub.findings.products` | No | Ordered Security Hub `ProductName` allowlist queried per region. Each entry must exactly match (after trimming) one of `GuardDuty`, `Security Hub`, `Health`, `Inspector`, `Config`; an unknown name, an empty list, a blank or non-string entry, or a non-list value fails the claim config closed. An explicit `null` counts as unset and falls through to the flat keys, then the defaults. Duplicates collapse (first position wins) and the list is used verbatim. Defaults to all five. When native `guardduty` and `inspector2` are enabled on the same claim, `["Security Hub", "Health", "Config"]` avoids querying their findings twice |
 | `inspector2.findings.max_findings` | No | Active Inspector v2 raw `cloud_security_finding` cap per claim across regions (`>= 0`, `0` suppresses raw finding facts while keeping `aws_inspector2_account`, `ListFindingAggregations` fleet totals, and per-resource `cloud_resource_vulnerability_posture` rollups). Also accepted as `inspector2_max_findings` or `source.inspector2_max_findings`. Default `500` |
 | `inspector2.findings.min_severity` | No | Minimum Inspector v2 severity label filter for raw `cloud_security_finding` emission (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFORMATIONAL`). Default `HIGH` (`HIGH` + `CRITICAL`) |
 | `inspector2.findings.lookback_days` | No | Optional Inspector v2 `updatedAt` lookback window in days (`1..3650`) for raw `cloud_security_finding` emission |
@@ -53,6 +53,47 @@ The supported service names are listed in
 [how it works](../concepts/contracts.md). Anything else in
 `allowed_services` is rejected, so a typo fails loudly instead of
 silently collecting less than you asked for.
+
+## Delegated administrator accounts
+
+A claim reads one account. For GuardDuty, Security Hub, and Inspector v2
+that means the scope account's own findings, even when the account is the
+delegated administrator and AWS would happily return member-account
+findings through the same API.
+
+The collector asks AWS for the claim account only (a Security Hub
+`AwsAccountId` filter, a GuardDuty `accountId` criterion, an Inspector v2
+`awsAccountId` filter). It also drops any finding whose account differs
+from the claim account, and logs the counts (see
+[operate](../guides/operate.md)). Caps and page budgets therefore count
+the scope account's own findings only. A finding with no account of its
+own falls back to the claim account. `scope_id` stays the claim scope.
+
+What this means in practice:
+
+- Inspector v2 vulnerability posture rows whose resource account differs
+  from the claim account are dropped and counted, never re-attributed to
+  the claim account. The count is `skipped_foreign_account_postures` on the
+  per-service-region `skipped foreign-account findings` log record, next to
+  `skipped_foreign_account`, the findings count.
+- An Inspector v2 finding with no `awsAccountId` is judged by the account in
+  its finding ARN, the same account it would be stamped with. The
+  `resource_types` emission streams apply the same check, and a foreign
+  finding seen by both the posture stream and an emission stream counts once.
+  A foreign finding with no finding ARN is dropped without being counted.
+- The GuardDuty archived-findings count on the detector resource covers the
+  claim account only, like the findings. It sends an `accountId` criterion to
+  `GetFindingsStatistics`, which AWS documents only for `ListFindings`. If
+  AWS rejects it with `BadRequestException`, the count is left out and a
+  `loader_failed` warning with effect `guardduty-archived-statistics-rejected`
+  is emitted. The collector never falls back to an unscoped count, and the
+  findings are not affected.
+- A member account's findings come only from that member's own
+  activation. A member with no activation is not covered.
+- Delegated-administrator, organization-wide collection is not
+  supported. Treat it as a follow-up, not a setting you can turn on.
+- `affected_resources` is unchanged: a finding in the claim account can
+  still point at a resource that lives in another account.
 
 ## Time and size budgets
 

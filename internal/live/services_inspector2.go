@@ -31,6 +31,7 @@ func listInspector2WithBudget(ctx context.Context, cfg aws.Config, identity Veri
 	client := awsinspector2.NewFromConfig(cfg)
 	region := cfg.Region
 	accountID := strings.TrimSpace(identity.AccountID)
+	tally := foreignAccountTallyFrom(ctx)
 	accountResource := "account:" + firstNonBlankString(accountID, region)
 
 	statusIn := &awsinspector2.BatchGetAccountStatusInput{}
@@ -126,12 +127,12 @@ func listInspector2WithBudget(ctx context.Context, cfg aws.Config, identity Veri
 		denials = append(denials, covDenials...)
 
 		var findingDenials []optionalDenial
-		findings, findingDenials, err = inspector2StreamFindings(ctx, client, region, identity, findingsCfg, budget, acc, now)
+		findings, findingDenials, err = inspector2StreamFindings(ctx, client, region, identity, findingsCfg, budget, acc, now, tally)
 		if err != nil {
 			return nil, err
 		}
 		denials = append(denials, findingDenials...)
-		postures = acc.observations(now)
+		postures = dropForeignAccountPostures(acc.observations(now), accountID, tally)
 	}
 
 	resourceID := firstNonBlankString(inspector2AccountResourceID(region, accountID), "inspector2/"+region+"/account")

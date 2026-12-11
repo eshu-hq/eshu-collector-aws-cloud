@@ -22,6 +22,10 @@ type deferredService struct {
 	service string
 	load    Loader
 	err     error
+	// tally is the foreign-account count of the throttled read. It is only
+	// recorded when the end-of-pass retry is skipped and this read's failure
+	// is the pair's final result.
+	tally *foreignAccountTally
 }
 
 // regionReader is everything one region's service pass needs: the verified
@@ -78,8 +82,12 @@ func (c Collector) openRegion(ctx context.Context, config Config, region string)
 
 // recordServiceResult folds one service read into the outcome and reports
 // whether it was an ordinary failure (no usable records). Optional denials
-// keep the surviving records beside their warnings.
-func (o *Outcome) recordServiceResult(accountID, service, region string, listed []collector.Record, err error) (failed bool) {
+// keep the surviving records beside their warnings. It is the single place a
+// service-region result is recorded, so it is also where the loader's
+// foreign-account skips are counted and logged: once per service-region, from
+// the read whose result is kept, never from a throttled read that is retried.
+func (o *Outcome) recordServiceResult(ctx context.Context, accountID, service, region string, listed []collector.Record, tally *foreignAccountTally, err error) (failed bool) {
+	o.recordForeignAccountSkips(ctx, accountID, service, region, tally)
 	if err != nil {
 		var denied *optionalReadDenied
 		if errors.As(err, &denied) && len(denied.denials) > 0 {
@@ -101,8 +109,12 @@ func (o *Outcome) recordServiceResult(accountID, service, region string, listed 
 			return true
 		}
 	}
+	skippedBefore := o.SkippedForeignAccount
 	for _, item := range listed {
 		o.appendRecordObservations(item, accountID)
+	}
+	if n := o.SkippedForeignAccount - skippedBefore; n > 0 {
+		logFanOutForeignAccountSkips(ctx, service, region, accountID, n)
 	}
 	return false
 }
@@ -162,15 +174,15 @@ func (c Collector) retryThrottled(ctx context.Context, outcome *Outcome, account
 		if ctx.Err() != nil || (bounded && remaining < 2*reader.retry.maxBackoff) {
 			log.Warn("throttled service retry skipped: claim budget too small",
 				append(remainingBudgetAttrs(remaining, bounded), "required_budget_ms", (2*reader.retry.maxBackoff).Milliseconds())...)
-			ordinaryFailure = outcome.recordServiceResult(accountID, d.service, region, nil, d.err) || ordinaryFailure
+			ordinaryFailure = outcome.recordServiceResult(ctx, accountID, d.service, region, nil, d.tally, d.err) || ordinaryFailure
 			continue
 		}
 		log.Info("throttled service retry attempted", remainingBudgetAttrs(remaining, bounded)...)
-		listed, deadlineHit, err := c.readService(ctx, accountID, reader, d.service, region, readRoundEndRetry, d.load)
+		listed, tally, deadlineHit, err := c.readService(ctx, accountID, reader, d.service, region, readRoundEndRetry, d.load)
 		if deadlineHit && inFlight == "" {
 			inFlight = d.service
 		}
-		if outcome.recordServiceResult(accountID, d.service, region, listed, err) {
+		if outcome.recordServiceResult(ctx, accountID, d.service, region, listed, tally, err) {
 			_, code := loaderErrorClass(err)
 			log.Warn("throttled service retry exhausted", "error_code", code)
 			ordinaryFailure = true

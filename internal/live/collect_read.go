@@ -25,9 +25,14 @@ const (
 // When the claim deadline expired while the read was in flight it also logs
 // that service by name, so an operator can tell which read the budget died
 // in. It reports whether the deadline hit during this read.
-func (c Collector) readService(ctx context.Context, accountID string, reader regionReader, service, region, pass string, load Loader) (listed []collector.Record, deadlineHit bool, err error) {
+//
+// Each read gets its own foreign-account tally, attached to the loader's
+// context. The caller folds the tally into the Outcome only for the read whose
+// result it records, so a throttled read that is retried never counts twice.
+func (c Collector) readService(ctx context.Context, accountID string, reader regionReader, service, region, pass string, load Loader) (listed []collector.Record, tally *foreignAccountTally, deadlineHit bool, err error) {
 	start := time.Now()
-	listed, err = load(ctx, reader.cfg, reader.identity)
+	tally = &foreignAccountTally{}
+	listed, err = load(contextWithForeignAccountTally(ctx, tally), reader.cfg, reader.identity)
 	outcome, code := readOutcome(err)
 	log := c.logger().With("account_id", accountID, "service", service, "region", region, "pass", pass)
 	attrs := []any{"duration_ms", time.Since(start).Milliseconds(), "outcome", outcome, "error_code", code}
@@ -40,7 +45,7 @@ func (c Collector) readService(ctx context.Context, accountID string, reader reg
 		log.Warn("claim budget exhausted during service read", "service_in_flight", service)
 		deadlineHit = true
 	}
-	return listed, deadlineHit, err
+	return listed, tally, deadlineHit, err
 }
 
 // readOutcome bounds one read result to a log outcome class and error code.

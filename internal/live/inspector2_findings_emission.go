@@ -113,6 +113,8 @@ func inspector2StreamEmission(
 	cfg Inspector2FindingsConfig,
 	remaining int,
 	now time.Time,
+	foreignSeen map[[16]byte]struct{},
+	tally *foreignAccountTally,
 ) (inspector2EmissionResult, error) {
 	var result inspector2EmissionResult
 	labels := inspector2EmissionSeverityLabels(cfg.effectiveMinSeverity())
@@ -120,7 +122,7 @@ func inspector2StreamEmission(
 streams:
 	for _, resourceType := range cfg.ResourceTypes {
 		for _, label := range labels {
-			streamMatches, denial, err := inspector2ReadEmissionStream(ctx, client, region, identity, cfg, resourceType, label, remaining+1, now)
+			streamMatches, denial, err := inspector2ReadEmissionStream(ctx, client, region, identity, cfg, resourceType, label, remaining+1, now, foreignSeen, tally)
 			if err != nil {
 				return inspector2EmissionResult{}, err
 			}
@@ -157,6 +159,8 @@ func inspector2ReadEmissionStream(
 	resourceType, severity string,
 	want int,
 	now time.Time,
+	foreignSeen map[[16]byte]struct{},
+	tally *foreignAccountTally,
 ) ([]inspector2EmissionMatch, *inspector2EmissionStreamDenial, error) {
 	accountID := strings.TrimSpace(identity.AccountID)
 	filters := inspector2EmissionFilters(accountID, resourceType, severity)
@@ -188,7 +192,7 @@ func inspector2ReadEmissionStream(
 			return nil, nil, fmt.Errorf("inspector2 list findings (emission resource_type=%s severity=%s): %w", resourceType, inspector2EmissionSeverityAttr(severity), err)
 		}
 		for _, item := range out.Findings {
-			if findingAcct := strings.TrimSpace(aws.ToString(item.AwsAccountId)); findingAcct != "" && accountID != "" && findingAcct != accountID {
+			if inspector2SkipForeignFinding(item, identity, accountID, foreignSeen, tally) {
 				continue
 			}
 			findingKey := strings.TrimSpace(aws.ToString(item.FindingArn))

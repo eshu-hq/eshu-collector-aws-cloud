@@ -35,6 +35,23 @@ Each run leaves you three things:
   `aws_warning` facts means "read what we could, these calls
   were denied." Treat partial as information, not failure.
 
+Every GuardDuty, Security Hub, and Inspector v2 read of a service and
+region also writes one JSON log line to stderr, whether or not it found
+anything and whatever way it exited (success, denied call, or error). A
+read that throttles and is retried at the end of the region's pass writes
+the line once, with the counts of the read whose result the claim kept.
+The line carries `account_id`, `region`, `service`,
+`skipped_foreign_account` (findings from other accounts that were
+dropped), and `skipped_foreign_account_postures` (Inspector v2 posture
+rows whose resource belongs to another account; always `0` for the other
+two services). See
+[delegated administrators](../reference/configuration.md#delegated-administrator-accounts).
+A non-zero count on a scope you did not expect to be a delegated
+administrator is worth a look. A `fan-out rejected foreign-account
+observations` warning is different: every loader filters first, so that
+warning means a loader let an observation through and the fan-out guard
+caught it. Treat it as a bug to report.
+
 The manifest declares a metrics prefix
 (`eshu_dp_aws_cloud_collector_`), but let's be clear: this
 one-shot binary serves no metrics endpoint. Don't go looking
