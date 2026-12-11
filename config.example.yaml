@@ -25,7 +25,7 @@ config:
     maxPageBytes: 4128768
 # Live mode: the host activation config carries no source.input. The
 # collector then lists live AWS resources for the target account across the
-# allowed regions and services (the 29 names in internal/live), using the
+# allowed regions and services (the 30 names in internal/live), using the
 # ambient credential chain only (IRSA, container or instance role), unless
 # the scope carries an assume_role block opting in to STS AssumeRole of a
 # role in the scope account. A present-but-empty source.input behaves as
@@ -93,6 +93,26 @@ config:
 #      - operational_excellence
 #      - performance
 #      - service_limits
+#  # Required when allowed_services includes ssm_host_inventory. Every field
+#  # is required and none has a default; there is no fleet discovery. The
+#  # block may also sit inside the target_scopes object. See
+#  # docs/reference/configuration.md#ssm-host-inventory.
+#  ssm_host_inventory:
+#    targets:
+#      us-east-1:
+#        - i-0123456789abcdef0
+#    max_hosts_per_poll: 25                      # 1..100, per region per claim
+#    max_pages_per_host_per_type_per_poll: 100   # ceiling 100
+#    max_entries_per_host_per_capture: 5000      # ceiling 5000
+#    max_entry_bytes: 1024                       # ceiling 1024
+#    max_page_bytes: 51200                       # ceiling 51200
+#    capture_interval: 30m
+#    max_capture_age: 24h
+#    max_cross_type_skew: 1h
+#    max_platform_observation_age: 72h
+#    retention_days: 30
+#    allowed_source_types:
+#      - AWS:Application
 #  source:
 #    redactionKeyEnv: ESHU_AWS_REDACTION_KEY
 #    # Required when allowed_services includes ecs: names the process

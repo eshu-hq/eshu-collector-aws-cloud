@@ -72,6 +72,14 @@ type Record struct {
 	// evaluations from the live Trusted Advisor reader. Collect fans them out
 	// through AppendLiveTrustedAdvisorResources.
 	TrustedAdvisorResources []TrustedAdvisorResourceObservation `json:"-"`
+	// SSMHostApplications carries the allowlisted AWS:Application rows of one
+	// managed node's complete dated capture from the live SSM host inventory
+	// reader. Collect fans them out through AppendLiveSSMHostApplications.
+	SSMHostApplications []SSMHostApplicationObservation `json:"-"`
+	// SSMHostPlatforms carries the DescribeInstanceInformation platform
+	// observation for a managed node whose application capture was admitted.
+	// Collect fans it out through AppendLiveSSMHostPlatforms.
+	SSMHostPlatforms []SSMHostPlatformObservation `json:"-"`
 	// ImageReference carries a typed image digest and tag from DescribeImages.
 	ImageReference *LiveImageReference `json:"-"`
 	// Relationship carries one typed edge from a live AWS read.

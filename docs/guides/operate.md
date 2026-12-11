@@ -58,6 +58,14 @@ read` line with its duration, pages read, rows, and outcome. A `truncated`
 outcome names why it stopped; see
 [Inspector v2 reads](../reference/configuration.md#inspector-v2-reads).
 
+An `ssm_host_inventory` read of a region with configured targets writes
+one `ssm host inventory poll` line: `account_id`, `service`, `region`,
+host counts by verdict, and entry, page, and byte totals. It carries no
+instance ID and no inventory row. A region with no targets writes
+`ssm host inventory skipped: no targets configured for region` and makes
+no SSM call. See
+[SSM host inventory](../reference/configuration.md#ssm-host-inventory).
+
 The manifest declares a metrics prefix
 (`eshu_dp_aws_cloud_collector_`), but let's be clear: this
 one-shot binary serves no metrics endpoint. Don't go looking

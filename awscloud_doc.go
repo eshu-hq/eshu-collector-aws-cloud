@@ -38,5 +38,11 @@
 // ListRecommendations and ListRecommendationResources only; mutating
 // lifecycle/exclusion APIs stay excluded and resource metadata is filtered
 // through an explicit structural key allowlist so PII (email, phone,
-// owner_name) and free-form columns are never persisted.
+// owner_name) and free-form columns are never persisted. SSM host inventory
+// may emit aws_ssm_host_application and aws_ssm_host_platform observations for
+// explicitly configured EC2 managed nodes via DescribeInstanceInformation and
+// ListInventoryEntries (AWS:Application) only; just the six allowlisted row
+// fields and three platform fields travel, while hostnames, IP addresses,
+// URLs, summaries, other inventory types, and every association or command
+// API stay outside the contract.
 package collector

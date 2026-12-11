@@ -91,6 +91,8 @@ var AWSKinds = []string{
 	CloudKindResourceVulnerabilityPosture,
 	CloudKindTrustedAdvisorCheck,
 	CloudKindTrustedAdvisorResource,
+	AWSKindSSMHostApplication,
+	AWSKindSSMHostPlatform,
 }
 
 // Contract returns the Wave 0 emission contract: typed AWS resource,
@@ -155,6 +157,16 @@ func Contract() sdk.Contract {
 			},
 			{
 				Kind:             CloudKindTrustedAdvisorResource,
+				SchemaVersions:   []string{"1.0.0"},
+				SourceConfidence: []sdk.SourceConfidence{sdk.SourceConfidenceReported},
+			},
+			{
+				Kind:             AWSKindSSMHostApplication,
+				SchemaVersions:   []string{"1.0.0"},
+				SourceConfidence: []sdk.SourceConfidence{sdk.SourceConfidenceReported},
+			},
+			{
+				Kind:             AWSKindSSMHostPlatform,
 				SchemaVersions:   []string{"1.0.0"},
 				SourceConfidence: []sdk.SourceConfidence{sdk.SourceConfidenceReported},
 			},

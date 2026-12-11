@@ -19,7 +19,7 @@ import (
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 )
 
-// // PollSSMHostInventory runs one bounded SSM application collection pass
+// PollSSMHostInventory runs one bounded SSM application collection pass
 // over the explicit configured targets: filtered discovery, complete
 // pagination per host before any supersession, fail-closed ceilings, and
 // unchanged-capture suppression through the tracker. It performs reads
@@ -65,6 +65,7 @@ func PollSSMHostInventory(ctx context.Context, api SSMInventoryAPI, identity Ver
 				report.Aggregates.PartialHosts++
 			}
 			report.Aggregates.Outcome = SSMHostInventoryDenied
+			report.DiscoveryDenied = true
 			return report, nil
 		}
 		return SSMHostPollReport{}, fmt.Errorf("ssm host inventory: discover managed nodes: %w", err)

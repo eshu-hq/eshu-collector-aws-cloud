@@ -21,7 +21,7 @@ import (
 	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
 )
 
-// TestAttackSurfaceAcceptanceSupportedServices pins the 29-service sorted
+// TestAttackSurfaceAcceptanceSupportedServices pins the 30-service sorted
 // inventory and verifies ParseConfig + the live loader registry accept all
 // attack-surface and security-finding services.
 func TestAttackSurfaceAcceptanceSupportedServices(t *testing.T) {
@@ -34,12 +34,13 @@ func TestAttackSurfaceAcceptanceSupportedServices(t *testing.T) {
 		"inspector2",
 		"opensearch",
 		"securityhub",
+		"ssm_host_inventory",
 		"trustedadvisor",
 		"vpc",
 		"wafv2",
 	}
-	if len(SupportedServices) != 29 {
-		t.Fatalf("len(SupportedServices) = %d, want 29 (%v)", len(SupportedServices), SupportedServices)
+	if len(SupportedServices) != 30 {
+		t.Fatalf("len(SupportedServices) = %d, want 30 (%v)", len(SupportedServices), SupportedServices)
 	}
 	if !slices.IsSorted(SupportedServices) {
 		t.Fatalf("SupportedServices is not sorted: %v", SupportedServices)
@@ -58,12 +59,15 @@ func TestAttackSurfaceAcceptanceSupportedServices(t *testing.T) {
 		allowed = append(allowed, svc)
 	}
 	cfg["allowed_services"] = allowed
+	// ssm_host_inventory has no defaults: selecting it requires its explicit
+	// targets-and-limits block.
+	cfg["ssm_host_inventory"] = ssmHostInventoryBlock()
 	parsed, err := ParseConfig(cfg)
 	if err != nil {
-		t.Fatalf("ParseConfig(29 services) error = %v", err)
+		t.Fatalf("ParseConfig(30 services) error = %v", err)
 	}
-	if len(parsed.Services) != 29 {
-		t.Fatalf("len(parsed.Services) = %d, want 29", len(parsed.Services))
+	if len(parsed.Services) != 30 {
+		t.Fatalf("len(parsed.Services) = %d, want 30", len(parsed.Services))
 	}
 }
 

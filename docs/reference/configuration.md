@@ -15,7 +15,7 @@ before it reads anything, which is what you'd hope for.
 |---|---|---|
 | `target_scopes.account_id` | Yes | One 12-digit AWS account per claim |
 | `allowed_regions` | Yes | Non-empty region allowlist |
-| `allowed_services` | Yes | Non-empty list, drawn from the 29 supported names |
+| `allowed_services` | Yes | Non-empty list, drawn from the 30 supported names |
 | `target_scopes.assume_role` | No | Cross-account mode: `mode: central_assume_role`, `role_arn`, `external_id` |
 | `source.sourceURI` | No | Label for emitted facts. Defaults to `aws://<account>`. Must carry no credentials |
 | `source.redactionKeyEnv` | With `ecs` | Must be exactly `ESHU_AWS_REDACTION_KEY`. It names the env var, never the key value |
@@ -48,6 +48,7 @@ before it reads anything, which is what you'd hope for.
 | `trustedadvisor.include_ok_resources` | No | Whether `OK` recommendation resources are emitted alongside `ERROR` and `WARNING` resources. Default `true` |
 | `trustedadvisor.pillars` | No | Optional Trusted Advisor pillar allowlist (`security`, `fault_tolerance`, `operational_excellence`, `performance`, `service_limits`, `cost_optimizing`). Defaults to all pillars |
 | `trustedadvisor.control_plane_region` | No | Optional control-plane region override for global Trusted Advisor reads. Defaults to `us-east-1` on commercial AWS |
+| `ssm_host_inventory.*` | With `ssm_host_inventory` | Explicit targets and limits for SSM host inventory. Every field is required and none has a default. See [SSM host inventory](#ssm-host-inventory) |
 
 The supported service names are listed in
 [how it works](../concepts/contracts.md). Anything else in
@@ -94,6 +95,103 @@ What this means in practice:
   supported. Treat it as a follow-up, not a setting you can turn on.
 - `affected_resources` is unchanged: a finding in the claim account can
   still point at a resource that lives in another account.
+
+## SSM host inventory
+
+`ssm_host_inventory` is its own service name. Selecting `ssm` alone reads
+Parameter Store metadata and nothing about managed nodes. Add
+`ssm_host_inventory` to `allowed_services` to collect, for the EC2 instances
+you name, the installed-application inventory (`aws_ssm_host_application`)
+and the platform observation (`aws_ssm_host_platform`).
+
+There is no fleet discovery. The accepted design record
+([eshu-hq/eshu#9302](https://github.com/eshu-hq/eshu/issues/9302)) binds
+collection to an explicit target list that fails closed, so the collector
+polls exactly the instance IDs you configure and nothing else. Selecting the
+service without the block, or with any field missing, fails the claim before
+it reads anything.
+
+```yaml
+allowed_services:
+  - ssm_host_inventory
+ssm_host_inventory:
+  targets:
+    us-east-1:
+      - i-0123456789abcdef0
+  max_hosts_per_poll: 25
+  max_pages_per_host_per_type_per_poll: 100
+  max_entries_per_host_per_capture: 5000
+  max_entry_bytes: 1024
+  max_page_bytes: 51200
+  capture_interval: 30m
+  max_capture_age: 24h
+  max_cross_type_skew: 1h
+  max_platform_observation_age: 72h
+  retention_days: 30
+  allowed_source_types:
+    - AWS:Application
+```
+
+The block may sit at the top level, under `source`, or inside the
+`target_scopes` object next to `account_id`. The scope object wins when
+more than one is present, because instance IDs belong to one account.
+
+| Field | What it means |
+|---|---|
+| `targets` | Object mapping a region to its EC2 instance IDs (`i-` plus 8 or 17 hex digits). Each region must be in `allowed_regions`. A region with no entry is not polled and makes no SSM call. Duplicates collapse |
+| `max_hosts_per_poll` | Hosts polled per region per claim, `1..100`. The upper bound is the AWS limit on the `InstanceIds` filter of `DescribeInstanceInformation`. A region listing more targets than this fails the config: the claim path keeps no cursor between claims, so a tail past the cap would never be polled |
+| `max_pages_per_host_per_type_per_poll` | `ListInventoryEntries` pages read per host, at most `100` |
+| `max_entries_per_host_per_capture` | Application rows admitted per host, at most `5000` |
+| `max_entry_bytes` | Planning bytes for one row, at most `1024` |
+| `max_page_bytes` | Planning bytes for one page, at most `51200` |
+| `capture_interval` | Your SSM inventory collection cadence, as a duration string |
+| `max_capture_age` | A capture older than this at read time is stale and emits nothing. At least `capture_interval` |
+| `max_cross_type_skew` | Bound on the capture-time gap between platform and application evidence. At most `max_capture_age`. Enforced where the two are paired, in core |
+| `max_platform_observation_age` | Bound on the age of a platform observation. Enforced at read time, in core |
+| `retention_days` | Retention bound for admitted observations. Enforced by the store |
+| `allowed_source_types` | Must be exactly `[AWS:Application]`. Required so the allowlist is never implied |
+
+The ceilings are the measured bounds from the design record. A host whose
+capture breaches one is reported, never truncated: it emits no facts for
+that claim. Keep the three freshness values in step with core's
+`ESHU_SSM_HOST_MAX_CAPTURE_AGE`, `ESHU_SSM_HOST_MAX_CROSS_TYPE_SKEW`, and
+`ESHU_SSM_HOST_MAX_PLATFORM_OBSERVATION_AGE`.
+
+What you need outside this config:
+
+- An SSM State Manager association of `AWS-GatherSoftwareInventory` that
+  collects applications on each target. Without a dated `AWS:Application`
+  capture a host emits no facts, including no platform fact. The collector
+  never creates or changes an association.
+- `ssm:DescribeInstanceInformation` and `ssm:ListInventoryEntries` on the
+  collector role ([IAM policy](iam-readonly-policy.md)).
+- Producer grants in core for `aws_ssm_host_application` and
+  `aws_ssm_host_platform` ([seed guide](../guides/seed.md)).
+- Room in `limits.maxRecordsPerClaim`. Every application row is one fact, and
+  a populated Linux host is on the order of a thousand rows. The default of
+  `5000` covers very few hosts. A claim that outgrows the limit ends with
+  `record-budget-exceeded` for every service in it, as it does for any other
+  fact family.
+
+What gets emitted and what does not:
+
+- A platform fact carries `source_type: describe_instance_information` and an
+  `observation_time`. It never carries `capture_time`: that field is reserved
+  for inventory-sourced evidence.
+- Only six row fields leave the response: name, version, release, epoch,
+  package ID, and architecture. Hostnames, IP addresses, URLs, summaries, and
+  publishers are dropped.
+- A host that is denied, offline, not SSM-managed, not an EC2 node, without a
+  dated capture, stale, or incomplete emits nothing. The targets in each of
+  those states are counted into one `aws_warning` per reason, the claim
+  becomes partial, and the other hosts keep their facts. See
+  [contracts](../concepts/contracts.md#when-aws-says-no).
+
+Each poll logs one `ssm host inventory poll` line with `account_id`,
+`region`, and counts only: `targets`, `managed`, `captured`, `excluded`,
+`successful_hosts`, `suppressed_hosts`, `denied_hosts`, `partial_hosts`,
+`stale_hosts`, `entries`, `pages`, `response_bytes`, and `outcome`. It never logs an
+instance ID or a row.
 
 ## Time and size budgets
 
@@ -350,7 +448,7 @@ credentials it ended up with really belong to the target account.
 Wrong account, no reads.
 
 See the [IAM read-only policy](iam-readonly-policy.md) for the complete
-list of least-privilege read actions across all 29 supported services,
+list of least-privilege read actions across all 30 supported services,
 including the attack-surface additions (`autoscaling`, `cloudtrail`,
 `guardduty`, `inspector2`, `opensearch`, `securityhub`, `trustedadvisor`, `vpc`, `wafv2`, EC2 launch templates, ELBv2 access
 logs and target health, and Route 53 private zone VPC associations). Denials

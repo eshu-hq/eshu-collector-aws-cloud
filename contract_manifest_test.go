@@ -36,6 +36,12 @@ var wave0CoreKinds = []string{
 	CloudKindResourceVulnerabilityPosture,
 	CloudKindTrustedAdvisorCheck,
 	CloudKindTrustedAdvisorResource,
+	// The aws_ssm_host pair (eshu-hq/eshu-collector-aws-cloud#107) is
+	// declared without a manifest payloadSchemaRef: the pinned fixture pack
+	// ships no schema for it, so its payloads are validated against the
+	// vendored core copy in testdata/schema (ssm_host_schema_test.go).
+	AWSKindSSMHostApplication,
+	AWSKindSSMHostPlatform,
 }
 
 var wave0TransitionalKinds = []string{

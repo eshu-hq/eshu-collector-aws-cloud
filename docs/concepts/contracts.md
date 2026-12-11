@@ -36,12 +36,12 @@ and local runs. A present-but-empty value counts as absent.
 
 ## What it can read
 
-The collector can read 29 services, per `SupportedServices`
+The collector can read 30 services, per `SupportedServices`
 in `internal/live/config.go`: `apigateway`, `autoscaling`, `cloudfront`,
 `cloudtrail`, `cloudwatchlogs`, `dynamodb`, `ec2`, `ecr`, `ecs`, `eks`,
 `elbv2`, `eventbridge`, `guardduty`, `iam`, `inspector2`, `kms`, `lambda`, `opensearch`,
 `rds`, `route53`, `s3`, `secretsmanager`, `securityhub`, `sns`, `sqs`, `ssm`,
-`trustedadvisor`, `vpc`, and `wafv2`.
+`ssm_host_inventory`, `trustedadvisor`, `vpc`, and `wafv2`.
 Other names are rejected. Reader depth varies by service,
 so read that list as "what the code can read," not "every
 setting gets reported."
@@ -94,6 +94,18 @@ a `service_skipped` `aws_warning`, and `AccessDeniedException` on
 `ListRecommendations` or `ListRecommendationResources` degrades to a
 `permission_denied` `aws_warning` while preserving any emitted
 `cloud_trusted_advisor_check` facts).
+
+SSM host inventory (`ssm_host_inventory`) degrades per host. Each
+configured target that is not admitted contributes no fact, and the
+targets are counted into one `aws_warning` per reason: a denied
+`DescribeInstanceInformation` or `ListInventoryEntries` is
+`permission_denied`; a target that is not an online SSM-managed EC2
+node, or has no current dated capture, is `service_skipped`; a read
+that broke off, came back incoherent, or breached a ceiling is
+`loader_failed`. Hosts that were admitted keep their facts. Only a
+non-denial failure of the discovery call itself (a throttle, say) fails
+the service's read like any other loader. These warnings never name an
+instance.
 
 Hold onto this rule: a warning proves a thing was unread. It
 never proves the thing is absent.

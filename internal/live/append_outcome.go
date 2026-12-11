@@ -82,6 +82,12 @@ func AppendOutcomeFacts(result sdk.Result, outcome Outcome, sourceURI string, li
 	if result, err = collector.AppendLiveTrustedAdvisorResources(result, outcome.TrustedAdvisorResources, sourceURI, limits); err != nil {
 		return result, "", err
 	}
+	if result, err = collector.AppendLiveSSMHostApplications(result, outcome.SSMHostApplications, sourceURI, limits); err != nil {
+		return result, "", err
+	}
+	if result, err = collector.AppendLiveSSMHostPlatforms(result, outcome.SSMHostPlatforms, sourceURI, limits); err != nil {
+		return result, "", err
+	}
 	if result, err = collector.AppendLiveWarnings(result, outcome.WarningObservations, sourceURI, limits); err != nil {
 		return result, "", err
 	}

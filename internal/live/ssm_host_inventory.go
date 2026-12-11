@@ -265,6 +265,10 @@ type SSMHostPollReport struct {
 	Platforms []collector.SSMHostPlatformObservation
 	// Aggregates is the aggregate-only operator telemetry.
 	Aggregates SSMHostInventoryAggregates
+	// DiscoveryDenied reports that DescribeInstanceInformation itself was
+	// denied, so every polled host carries a denied verdict it never
+	// reached an inventory read for.
+	DiscoveryDenied bool
 }
 
 // ssmAllowlistedRowKeys is the exact application allowlist: six fields in

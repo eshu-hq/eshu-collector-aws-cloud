@@ -120,6 +120,21 @@ spec:
         - 1.0.0
       sourceConfidence:
         - reported
+    # SSM host inventory (eshu-hq/eshu-collector-aws-cloud#107, contracts
+    # eshu-hq/eshu#9556). No payloadSchemaRef: the pinned eshu-sdk fixture
+    # pack ships no schema for these two kinds, and a ref the pack cannot
+    # resolve fails component validation. Add the refs when an SDK release
+    # carries the schemas (testdata/schema/README.md).
+    - kind: aws_ssm_host_application
+      schemaVersions:
+        - 1.0.0
+      sourceConfidence:
+        - reported
+    - kind: aws_ssm_host_platform
+      schemaVersions:
+        - 1.0.0
+      sourceConfidence:
+        - reported
     # TRANSITIONAL placeholder families: emitted by the scaffold pipeline
     # until the AWS logic port lands (PORT_PLAN.md). The port removes these
     # and declares the thirteen bare AWS kinds (schema 1.0.0, reported)

@@ -29,6 +29,14 @@ type fakeSSMInventoryAPI struct {
 	// keyed by another host's id, proving a wrong-instance stream is
 	// partial and never a successful empty capture.
 	wrongInstance map[string]string
+	// discoveryErr fails every DescribeInstanceInformation call with a
+	// non-denial error (a throttle, for example).
+	discoveryErr error
+	// listErr fails ListInventoryEntries for the listed hosts with a
+	// non-denial error.
+	listErr map[string]error
+	// describeCalls and listCalls count the API calls made.
+	describeCalls, listCalls int
 }
 
 type fakeInventoryStream struct {
@@ -38,6 +46,10 @@ type fakeInventoryStream struct {
 }
 
 func (f *fakeSSMInventoryAPI) DescribeInstanceInformation(ctx context.Context, params *awsssm.DescribeInstanceInformationInput, optFns ...func(*awsssm.Options)) (*awsssm.DescribeInstanceInformationOutput, error) {
+	f.describeCalls++
+	if f.discoveryErr != nil {
+		return nil, f.discoveryErr
+	}
 	if f.denyDII {
 		return nil, fakeDenied("DescribeInstanceInformation")
 	}
@@ -64,6 +76,10 @@ func (f *fakeSSMInventoryAPI) DescribeInstanceInformation(ctx context.Context, p
 
 func (f *fakeSSMInventoryAPI) ListInventoryEntries(ctx context.Context, params *awsssm.ListInventoryEntriesInput, optFns ...func(*awsssm.Options)) (*awsssm.ListInventoryEntriesOutput, error) {
 	id := aws.ToString(params.InstanceId)
+	f.listCalls++
+	if err, failing := f.listErr[id]; failing {
+		return nil, err
+	}
 	if f.denyList[id] {
 		return nil, fakeDenied("ListInventoryEntries")
 	}

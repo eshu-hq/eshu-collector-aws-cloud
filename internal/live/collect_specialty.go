@@ -27,6 +27,8 @@ func newEmptyOutcome() Outcome {
 		VulnerabilityPostures:     []collector.VulnerabilityPostureObservation{},
 		TrustedAdvisorChecks:      []collector.TrustedAdvisorCheckObservation{},
 		TrustedAdvisorResources:   []collector.TrustedAdvisorResourceObservation{},
+		SSMHostApplications:       []collector.SSMHostApplicationObservation{},
+		SSMHostPlatforms:          []collector.SSMHostPlatformObservation{},
 	}
 }
 
@@ -75,6 +77,7 @@ func (o *Outcome) appendRecordObservations(item collector.Record, accountID stri
 	o.VulnerabilityPostures, skippedPostures = appendRecordVulnerabilityPostures(o.VulnerabilityPostures, item.VulnerabilityPostures, accountID)
 	o.SkippedForeignAccount += skippedFindings + skippedPostures
 	appendRecordTrustedAdvisorObservations(&o.TrustedAdvisorChecks, &o.TrustedAdvisorResources, item, accountID)
+	o.SkippedForeignAccount += o.appendRecordSSMHostObservations(item, accountID)
 	if !item.TypedOnly {
 		o.Report.Records = append(o.Report.Records, item)
 	}
@@ -104,5 +107,7 @@ func (o Outcome) readNothing() bool {
 		len(o.SecurityFindings) == 0 &&
 		len(o.VulnerabilityPostures) == 0 &&
 		len(o.TrustedAdvisorChecks) == 0 &&
-		len(o.TrustedAdvisorResources) == 0
+		len(o.TrustedAdvisorResources) == 0 &&
+		len(o.SSMHostApplications) == 0 &&
+		len(o.SSMHostPlatforms) == 0
 }

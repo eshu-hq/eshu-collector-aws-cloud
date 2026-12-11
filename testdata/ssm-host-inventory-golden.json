@@ -1,0 +1,184 @@
+{
+  "facts": [
+    {
+      "kind": "aws_ssm_host_application",
+      "schema_version": "1.0.0",
+      "stable_key": "aws_ssm_host_application/aws/111111111111/us-east-1/i-0123456789abcdef0/2026-12-01T11:40:00Z/7b8fa70beba1355b736807d2ea5d8166f9ddc6c574d14faa403f27fa7a35b329",
+      "payload": {
+        "account_id": "111111111111",
+        "architecture": "x86_64",
+        "capture_time": "2026-12-01T11:40:00Z",
+        "collector_instance_id": "aws-cloud-cassette",
+        "epoch": "0",
+        "instance_id": "i-0123456789abcdef0",
+        "name": "bash",
+        "package_id": "bash-5.2.15-1.amzn2023.0.2.src.rpm",
+        "partition": "aws",
+        "region": "us-east-1",
+        "release": "1.amzn2023.0.2",
+        "resource_type": "AWS::EC2::Instance",
+        "schema_version": "1.1",
+        "source_type": "AWS:Application",
+        "version": "5.2.15"
+      }
+    },
+    {
+      "kind": "aws_ssm_host_application",
+      "schema_version": "1.0.0",
+      "stable_key": "aws_ssm_host_application/aws/111111111111/us-east-1/i-0123456789abcdef0/2026-12-01T11:40:00Z/9b3d6f0ebdcb4b2910fbda40cb2d2f11c44b761975c501a6953789c3a53b1adb",
+      "payload": {
+        "account_id": "111111111111",
+        "architecture": "x86_64",
+        "capture_time": "2026-12-01T11:40:00Z",
+        "collector_instance_id": "aws-cloud-cassette",
+        "epoch": "1",
+        "instance_id": "i-0123456789abcdef0",
+        "name": "openssl",
+        "package_id": "openssl-3.0.8-1.amzn2023.0.3.src.rpm",
+        "partition": "aws",
+        "region": "us-east-1",
+        "release": "1.amzn2023.0.3",
+        "resource_type": "AWS::EC2::Instance",
+        "schema_version": "1.1",
+        "source_type": "AWS:Application",
+        "version": "3.0.8"
+      }
+    },
+    {
+      "kind": "aws_ssm_host_application",
+      "schema_version": "1.0.0",
+      "stable_key": "aws_ssm_host_application/aws/111111111111/us-east-1/i-0123456789abcdef0/2026-12-01T11:40:00Z/af417611a1773a38d513a06699f34c06f7aa7039fc51ed98ec70b020c37e925a",
+      "payload": {
+        "account_id": "111111111111",
+        "architecture": "x86_64",
+        "capture_time": "2026-12-01T11:40:00Z",
+        "collector_instance_id": "aws-cloud-cassette",
+        "epoch": "",
+        "instance_id": "i-0123456789abcdef0",
+        "name": "curl",
+        "package_id": "curl-8.5.0-1.amzn2023.0.4.src.rpm",
+        "partition": "aws",
+        "region": "us-east-1",
+        "release": "1.amzn2023.0.4",
+        "resource_type": "AWS::EC2::Instance",
+        "schema_version": "1.1",
+        "source_type": "AWS:Application",
+        "version": "8.5.0"
+      }
+    },
+    {
+      "kind": "aws_ssm_host_application",
+      "schema_version": "1.0.0",
+      "stable_key": "aws_ssm_host_application/aws/111111111111/us-east-1/i-0123456789abcdef4/2026-12-01T11:55:30Z/078870759a5f1535841a887070befb0311aedbce4d553ed4f832f58980ddfb80",
+      "payload": {
+        "account_id": "111111111111",
+        "architecture": "x86_64",
+        "capture_time": "2026-12-01T11:55:30Z",
+        "collector_instance_id": "aws-cloud-cassette",
+        "instance_id": "i-0123456789abcdef4",
+        "name": "Example Runtime 8.0",
+        "package_id": "{00000000-0000-0000-0000-000000000001}",
+        "partition": "aws",
+        "region": "us-east-1",
+        "resource_type": "AWS::EC2::Instance",
+        "schema_version": "1.1",
+        "source_type": "AWS:Application",
+        "version": "8.0.11"
+      }
+    },
+    {
+      "kind": "aws_ssm_host_platform",
+      "schema_version": "1.0.0",
+      "stable_key": "aws_ssm_host_platform/aws/111111111111/us-east-1/i-0123456789abcdef0/describe_instance_information",
+      "payload": {
+        "account_id": "111111111111",
+        "collector_instance_id": "aws-cloud-cassette",
+        "instance_id": "i-0123456789abcdef0",
+        "observation_time": "2026-12-01T12:00:00Z",
+        "partition": "aws",
+        "platform_name": "Amazon Linux",
+        "platform_type": "Linux",
+        "platform_version": "2023",
+        "region": "us-east-1",
+        "resource_type": "AWS::EC2::Instance",
+        "source_type": "describe_instance_information"
+      }
+    },
+    {
+      "kind": "aws_ssm_host_platform",
+      "schema_version": "1.0.0",
+      "stable_key": "aws_ssm_host_platform/aws/111111111111/us-east-1/i-0123456789abcdef4/describe_instance_information",
+      "payload": {
+        "account_id": "111111111111",
+        "collector_instance_id": "aws-cloud-cassette",
+        "instance_id": "i-0123456789abcdef4",
+        "observation_time": "2026-12-01T12:00:00Z",
+        "partition": "aws",
+        "platform_name": "Microsoft Windows Server 2022 Datacenter",
+        "platform_type": "Windows",
+        "platform_version": "10.0.20348",
+        "region": "us-east-1",
+        "resource_type": "AWS::EC2::Instance",
+        "source_type": "describe_instance_information"
+      }
+    }
+  ],
+  "warnings": [
+    {
+      "service_kind": "ssm_host_inventory",
+      "warning_kind": "service_skipped",
+      "error_class": "not_found",
+      "message": "SSM host inventory not admitted for 1 configured host(s) in us-east-1: missing or invalid capture time; no inventory emitted for them",
+      "attributes": {
+        "effect": "ssm-host-inventory-capture-missing",
+        "host_count": 1,
+        "operation": "ListInventoryEntries",
+        "outcome": "partial",
+        "reason": "missing or invalid capture time",
+        "resource": "region:us-east-1"
+      }
+    },
+    {
+      "service_kind": "ssm_host_inventory",
+      "warning_kind": "permission_denied",
+      "error_class": "access_denied",
+      "message": "SSM host inventory not admitted for 1 configured host(s) in us-east-1: inventory read denied; no inventory emitted for them",
+      "attributes": {
+        "effect": "ssm-host-inventory-denied",
+        "host_count": 1,
+        "operation": "ListInventoryEntries",
+        "outcome": "denied",
+        "reason": "inventory read denied",
+        "resource": "region:us-east-1"
+      }
+    },
+    {
+      "service_kind": "ssm_host_inventory",
+      "warning_kind": "service_skipped",
+      "error_class": "not_found",
+      "message": "SSM host inventory not admitted for 1 configured host(s) in us-east-1: host is not online; no inventory emitted for them",
+      "attributes": {
+        "effect": "ssm-host-inventory-offline",
+        "host_count": 1,
+        "operation": "DescribeInstanceInformation",
+        "outcome": "excluded",
+        "reason": "host is not online",
+        "resource": "region:us-east-1"
+      }
+    },
+    {
+      "service_kind": "ssm_host_inventory",
+      "warning_kind": "service_skipped",
+      "error_class": "not_found",
+      "message": "SSM host inventory not admitted for 1 configured host(s) in us-east-1: host not SSM-managed; no inventory emitted for them",
+      "attributes": {
+        "effect": "ssm-host-inventory-unmanaged",
+        "host_count": 1,
+        "operation": "DescribeInstanceInformation",
+        "outcome": "excluded",
+        "reason": "host not SSM-managed",
+        "resource": "region:us-east-1"
+      }
+    }
+  ]
+}
