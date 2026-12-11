@@ -47,7 +47,12 @@
 //
 // The GuardDuty, Security Hub, and Inspector v2 finding loaders read the claim
 // account only. Each asks AWS for that account server side, drops any finding
-// whose non-blank account differs, and logs one record per service-region
-// with the skipped count. The fan-out into Outcome never rewrites a boundary
-// account: a mismatch is skipped and counted in Outcome.SkippedForeignAccount.
+// whose non-blank account differs, and counts the skips in a tally the
+// collector attaches to each read. Outcome.recordServiceResult folds the tally
+// of the read whose result it keeps into Outcome.SkippedForeignFindings and
+// SkippedForeignPostures and logs one record per service-region, so a
+// throttled read that the end-of-pass retry re-reads is counted once, from the
+// retry. The fan-out into Outcome never rewrites a boundary account: a
+// mismatch that still reaches it is skipped and counted in
+// Outcome.SkippedForeignAccount.
 package live

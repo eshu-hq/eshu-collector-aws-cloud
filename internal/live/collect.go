@@ -105,6 +105,14 @@ type Outcome struct {
 	// (findings by their resolved account, Inspector v2 postures by their
 	// resource account), so a non-zero count means a loader let one through.
 	SkippedForeignAccount int
+	// SkippedForeignFindings and SkippedForeignPostures count what the
+	// GuardDuty, Security Hub, and Inspector v2 loaders dropped because the
+	// finding or its resource belongs to another account, as a delegated
+	// administrator reads member accounts. They sum the read whose result was
+	// recorded for each service-region: a throttled read that the end-of-pass
+	// retry re-reads is counted once, from the retry.
+	SkippedForeignFindings int
+	SkippedForeignPostures int
 }
 
 func (c Collector) now() time.Time {
@@ -201,15 +209,15 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 				ordinaryFailure = true
 				continue
 			}
-			listed, deadlineHit, err := c.readService(ctx, config.AccountID, reader, service, region, readRoundInitial, load)
+			listed, tally, deadlineHit, err := c.readService(ctx, config.AccountID, reader, service, region, readRoundInitial, load)
 			if deadlineHit && inFlight == "" {
 				inFlight = service
 			}
 			if err != nil && isThrottledFailure(err) {
-				deferred = append(deferred, deferredService{service: service, load: load, err: err})
+				deferred = append(deferred, deferredService{service: service, load: load, err: err, tally: tally})
 				continue
 			}
-			if outcome.recordServiceResult(ctx, config.AccountID, service, region, listed, err) {
+			if outcome.recordServiceResult(ctx, config.AccountID, service, region, listed, tally, err) {
 				ordinaryFailure = true
 			}
 		}

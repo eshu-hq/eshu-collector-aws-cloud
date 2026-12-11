@@ -47,45 +47,10 @@ func requireOneSkipRecord(t *testing.T, sink *syncBuffer, service string, want f
 func TestSecurityHubThrottledRetryCountsForeignSkipsOnce(t *testing.T) {
 	t.Parallel()
 
-	const finding = `{"Id":%q,"AwsAccountId":%q,"GeneratorId":"g","Types":["t"],"Title":"t","UpdatedAt":"2026-12-08T17:00:00Z","RecordState":"ACTIVE","Workflow":{"Status":"NEW"},"Severity":{"Label":"HIGH","Normalized":75}}`
 	var configCalls atomic.Int32
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/accounts":
-			serveJSON(t, `{"HubArn":"arn:aws:securityhub:us-east-1:123456789012:hub/default"}`)(w, r)
-		case r.Method == http.MethodPost && r.URL.Path == "/standards/get":
-			serveJSON(t, `{"StandardsSubscriptions":[]}`)(w, r)
-		case r.Method == http.MethodGet && r.URL.Path == "/productSubscriptions":
-			serveJSON(t, `{"ProductSubscriptions":[]}`)(w, r)
-		case r.Method == http.MethodPost && r.URL.Path == "/findings":
-			var body struct {
-				Filters struct {
-					ProductName []struct {
-						Value string `json:"Value"`
-					} `json:"ProductName"`
-				} `json:"Filters"`
-			}
-			mustDecodeJSON(t, r, &body)
-			if body.Filters.ProductName[0].Value == "GuardDuty" {
-				serveJSON(t, `{"Findings":[`+sprintfFinding(t, finding, "own-1", claimAccount)+`,`+sprintfFinding(t, finding, "member-1", memberAccount)+`]}`)(w, r)
-				return
-			}
-			if configCalls.Add(1) == 1 {
-				serveJSONError(t, w, http.StatusTooManyRequests, "ThrottlingException")
-				return
-			}
-			serveJSON(t, `{"Findings":[]}`)(w, r)
-		default:
-			w.WriteHeader(http.StatusBadRequest)
-		}
-	})
 	sink := &syncBuffer{}
-	config := Config{
-		AccountID: claimAccount, Regions: []string{"us-east-1"}, Services: []string{"securityhub"},
-		Limits: collector.DefaultResourceUse(), Retry: RetryConfig{MaxAttempts: 1},
-		SecurityHubFindings: SecurityHubFindingsConfig{MaxFindings: 200, MaxFindingsPerProduct: 50, Products: []string{"GuardDuty", "Config"}},
-	}
-	outcome, err := foreignRetryCollector(sink, handler, t).CollectReport(context.Background(), config)
+	outcome, err := foreignRetryCollector(sink, securityHubForeignHandler(t, &configCalls, 1), t).
+		CollectReport(context.Background(), securityHubForeignConfig("us-east-1"))
 	if err != nil {
 		t.Fatalf("CollectReport() error = %v", err)
 	}
@@ -96,6 +61,9 @@ func TestSecurityHubThrottledRetryCountsForeignSkipsOnce(t *testing.T) {
 		t.Fatalf("findings = %+v, want only the claim-account finding", outcome.SecurityFindings)
 	}
 	requireOneSkipRecord(t, sink, "securityhub", 1)
+	if outcome.SkippedForeignFindings != 1 {
+		t.Fatalf("SkippedForeignFindings = %d, want 1 counted once across the retry", outcome.SkippedForeignFindings)
+	}
 }
 
 // TestGuardDutyThrottledRetryCountsForeignSkipsOnce is the GuardDuty twin: the
@@ -130,4 +98,96 @@ func TestGuardDutyThrottledRetryCountsForeignSkipsOnce(t *testing.T) {
 		t.Fatalf("findings = %+v, want only the claim-account finding", outcome.SecurityFindings)
 	}
 	requireOneSkipRecord(t, sink, "guardduty", 1)
+	if outcome.SkippedForeignFindings != 1 {
+		t.Fatalf("SkippedForeignFindings = %d, want 1 counted once across the retry", outcome.SkippedForeignFindings)
+	}
+}
+
+// securityHubForeignHandler serves one hub whose GuardDuty product returns one
+// own and one member-account finding and whose Config product throttles its
+// first throttleReads reads, then answers an empty page.
+func securityHubForeignHandler(t *testing.T, configCalls *atomic.Int32, throttleReads int32) http.Handler {
+	t.Helper()
+	const finding = `{"Id":%q,"AwsAccountId":%q,"GeneratorId":"g","Types":["t"],"Title":"t","UpdatedAt":"2026-12-08T17:00:00Z","RecordState":"ACTIVE","Workflow":{"Status":"NEW"},"Severity":{"Label":"HIGH","Normalized":75}}`
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/accounts":
+			serveJSON(t, `{"HubArn":"arn:aws:securityhub:us-east-1:123456789012:hub/default"}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/standards/get":
+			serveJSON(t, `{"StandardsSubscriptions":[]}`)(w, r)
+		case r.Method == http.MethodGet && r.URL.Path == "/productSubscriptions":
+			serveJSON(t, `{"ProductSubscriptions":[]}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/findings":
+			var body struct {
+				Filters struct {
+					ProductName []struct {
+						Value string `json:"Value"`
+					} `json:"ProductName"`
+				} `json:"Filters"`
+			}
+			mustDecodeJSON(t, r, &body)
+			if body.Filters.ProductName[0].Value == "GuardDuty" {
+				serveJSON(t, `{"Findings":[`+sprintfFinding(t, finding, "own-1", claimAccount)+`,`+sprintfFinding(t, finding, "member-1", memberAccount)+`]}`)(w, r)
+				return
+			}
+			if configCalls.Add(1) <= throttleReads {
+				serveJSONError(t, w, http.StatusTooManyRequests, "ThrottlingException")
+				return
+			}
+			serveJSON(t, `{"Findings":[]}`)(w, r)
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+}
+
+func securityHubForeignConfig(regions ...string) Config {
+	return Config{
+		AccountID: claimAccount, Regions: regions, Services: []string{"securityhub"},
+		Limits: collector.DefaultResourceUse(), Retry: RetryConfig{MaxAttempts: 1},
+		SecurityHubFindings: SecurityHubFindingsConfig{MaxFindings: 200, MaxFindingsPerProduct: 50, Products: []string{"GuardDuty", "Config"}},
+	}
+}
+
+// TestSecurityHubPersistentThrottleCountsForeignSkipsOnce proves that when the
+// end-of-pass retry throttles too, the pair's one failure is recorded with one
+// skip record, not one per read.
+func TestSecurityHubPersistentThrottleCountsForeignSkipsOnce(t *testing.T) {
+	t.Parallel()
+
+	var configCalls atomic.Int32
+	sink := &syncBuffer{}
+	outcome, err := foreignRetryCollector(sink, securityHubForeignHandler(t, &configCalls, 99), t).
+		CollectReport(context.Background(), securityHubForeignConfig("us-east-1"))
+	if err == nil {
+		t.Fatalf("CollectReport() error = nil, want a failed claim: the only service never read (outcome %+v)", outcome.Warnings)
+	}
+	if configCalls.Load() != 2 {
+		t.Fatalf("throttled product reads = %d, want the first attempt plus one end-of-pass retry", configCalls.Load())
+	}
+	requireOneSkipRecord(t, sink, "securityhub", 1)
+}
+
+// TestSecurityHubForeignSkipsCountOncePerRegion proves two regions each report
+// their own skip record and the Outcome sums them without double counting.
+func TestSecurityHubForeignSkipsCountOncePerRegion(t *testing.T) {
+	t.Parallel()
+
+	var configCalls atomic.Int32
+	sink := &syncBuffer{}
+	outcome, err := foreignRetryCollector(sink, securityHubForeignHandler(t, &configCalls, 0), t).
+		CollectReport(context.Background(), securityHubForeignConfig("us-east-1", "us-west-2"))
+	if err != nil {
+		t.Fatalf("CollectReport() error = %v", err)
+	}
+	regions := map[any]int{}
+	for _, rec := range foreignSkipRecords(t, sink) {
+		regions[rec["region"]]++
+	}
+	if len(regions) != 2 || regions["us-east-1"] != 1 || regions["us-west-2"] != 1 {
+		t.Fatalf("skip records by region = %v, want one per region", regions)
+	}
+	if outcome.SkippedForeignFindings != 2 {
+		t.Fatalf("SkippedForeignFindings = %d, want 2 (one member finding per region)", outcome.SkippedForeignFindings)
+	}
 }

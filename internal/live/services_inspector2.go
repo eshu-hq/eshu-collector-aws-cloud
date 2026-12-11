@@ -31,8 +31,7 @@ func listInspector2WithBudget(ctx context.Context, cfg aws.Config, identity Veri
 	client := awsinspector2.NewFromConfig(cfg)
 	region := cfg.Region
 	accountID := strings.TrimSpace(identity.AccountID)
-	tally := &foreignAccountTally{}
-	defer logForeignAccountSkips(ctx, "inspector2", region, identity.AccountID, tally)
+	tally := foreignAccountTallyFrom(ctx)
 	accountResource := "account:" + firstNonBlankString(accountID, region)
 
 	statusIn := &awsinspector2.BatchGetAccountStatusInput{}

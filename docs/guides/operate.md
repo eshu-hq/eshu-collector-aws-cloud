@@ -37,7 +37,9 @@ Each run leaves you three things:
 
 Every GuardDuty, Security Hub, and Inspector v2 read of a service and
 region also writes one JSON log line to stderr, whether or not it found
-anything and whatever way it exited (success, denied call, or error).
+anything and whatever way it exited (success, denied call, or error). A
+read that throttles and is retried at the end of the region's pass writes
+the line once, with the counts of the read whose result the claim kept.
 The line carries `account_id`, `region`, `service`,
 `skipped_foreign_account` (findings from other accounts that were
 dropped), and `skipped_foreign_account_postures` (Inspector v2 posture

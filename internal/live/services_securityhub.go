@@ -31,8 +31,7 @@ func listSecurityHubWithConfig(ctx context.Context, cfg aws.Config, identity Ver
 func listSecurityHubWithBudget(ctx context.Context, cfg aws.Config, identity VerifiedIdentity, findingsCfg SecurityHubFindingsConfig, budget *findingBudget, now time.Time) ([]collector.Record, error) {
 	client := awssecurityhub.NewFromConfig(cfg)
 	region := cfg.Region
-	tally := &foreignAccountTally{}
-	defer logForeignAccountSkips(ctx, "securityhub", region, identity.AccountID, tally)
+	tally := foreignAccountTallyFrom(ctx)
 
 	hubOut, err := client.DescribeHub(ctx, &awssecurityhub.DescribeHubInput{})
 	if err != nil {

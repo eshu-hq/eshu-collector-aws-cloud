@@ -45,8 +45,36 @@ func loggerFromContext(ctx context.Context) *slog.Logger {
 // foreignAccountTally counts what a loader skipped because it belongs to an
 // account other than the claim account: findings, and for Inspector v2 the
 // vulnerability postures whose resource lives in another account. One tally
-// covers one service-region read; a nil tally discards counts.
-type foreignAccountTally struct{ skipped, skippedPostures int }
+// covers one read attempt of one service-region. The collector attaches it to
+// the read context (contextWithForeignAccountTally) and folds it into the
+// Outcome only for the attempt whose result is recorded, so a throttled
+// attempt that the end-of-pass retry re-reads is never counted twice. A nil
+// tally discards counts.
+type foreignAccountTally struct {
+	skipped, skippedPostures int
+	// ran is set when a loader took the tally, so the collector logs a skip
+	// record (zero counts included) only for services that filter by account.
+	ran bool
+}
+
+type foreignTallyContextKey struct{}
+
+// contextWithForeignAccountTally attaches the per-attempt tally the loader
+// counts into.
+func contextWithForeignAccountTally(ctx context.Context, tally *foreignAccountTally) context.Context {
+	return context.WithValue(ctx, foreignTallyContextKey{}, tally)
+}
+
+// foreignAccountTallyFrom returns the per-attempt tally and marks it as taken
+// by a loader. A context without one (a loader called outside the collector)
+// gets a throwaway tally that nothing reads.
+func foreignAccountTallyFrom(ctx context.Context) *foreignAccountTally {
+	if tally, ok := ctx.Value(foreignTallyContextKey{}).(*foreignAccountTally); ok && tally != nil {
+		tally.ran = true
+		return tally
+	}
+	return &foreignAccountTally{ran: true}
+}
 
 func (t *foreignAccountTally) skip() {
 	if t != nil {
@@ -85,8 +113,8 @@ func findingAccountIsForeign(findingAccount, claimAccount string) bool {
 
 // logForeignAccountSkips emits the one structured record per service-region
 // that tells an operator how many foreign-account findings and postures the
-// loader dropped. Loaders defer it at entry, so the record appears whenever the
-// loader runs, on every exit path, with zero counts when nothing was skipped.
+// loader dropped. The collector emits it when it records the service result,
+// once per service-region, with zero counts when nothing was skipped.
 func logForeignAccountSkips(ctx context.Context, service, region, accountID string, tally *foreignAccountTally) {
 	loggerFromContext(ctx).LogAttrs(ctx, slog.LevelInfo, "skipped foreign-account findings",
 		slog.String("account_id", accountID),
@@ -115,6 +143,18 @@ func dropForeignAccountPostures(
 		kept = append(kept, posture)
 	}
 	return kept
+}
+
+// recordForeignAccountSkips adds the recorded read's tally to the Outcome and
+// logs the one skip record for the service-region. A read whose loader never
+// took a tally (a service that does not filter by account) records nothing.
+func (o *Outcome) recordForeignAccountSkips(ctx context.Context, accountID, service, region string, tally *foreignAccountTally) {
+	if tally == nil || !tally.ran {
+		return
+	}
+	o.SkippedForeignFindings += tally.count()
+	o.SkippedForeignPostures += tally.postureCount()
+	logForeignAccountSkips(ctx, service, region, accountID, tally)
 }
 
 // logFanOutForeignAccountSkips reports observations the fan-out guard rejected

@@ -26,8 +26,7 @@ func listGuardDutyWithConfig(ctx context.Context, cfg aws.Config, identity Verif
 func listGuardDutyWithBudget(ctx context.Context, cfg aws.Config, identity VerifiedIdentity, findingsCfg GuardDutyFindingsConfig, budget *findingBudget, now time.Time) ([]collector.Record, error) {
 	client := awsguardduty.NewFromConfig(cfg)
 	region := cfg.Region
-	tally := &foreignAccountTally{}
-	defer logForeignAccountSkips(ctx, "guardduty", region, identity.AccountID, tally)
+	tally := foreignAccountTallyFrom(ctx)
 	var denials []optionalDenial
 	var detectorIDs []string
 	if budget == nil {
