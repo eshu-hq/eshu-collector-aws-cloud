@@ -107,8 +107,8 @@ the reserve and the warnings. Defaults live in `DefaultResourceUse`
 
 A claim whose facts pass `maxRecordsPerClaim` fails and commits nothing.
 The Inspector v2 vulnerability posture read does not cause that: its rows are
-cut to the room the other facts leave, and its warnings go above the budget
-when the other facts already fill it (see
+cut to the room the other facts and the posture read's own warnings leave, and
+those warnings go above the budget when the other facts already fill it (see
 [Inspector v2 reads](#inspector-v2-reads)).
 
 `maxPageBytes` needs a word of care. Its default, `4128768`, is the
@@ -282,10 +282,12 @@ were never read, so those rows carry zero finding counts. A canceled claim
 is not truncation: it fails.
 
 The posture read also does not fail a claim on `limits.maxRecordsPerClaim`.
-Its rows are cut, in row order, to the room the other facts leave, and the rows
-that stay in a region that lost some are marked truncated too. The warnings the
-posture read raises (`posture-truncated`, and the page-limit, token-cycle, and
-denial warnings below), plus the partial-result warning when nothing else
+Its rows are cut to the room the other facts leave after the posture read's
+own warnings are reserved, and the rows that stay in a region that lost some
+are marked truncated too. The warnings the posture read raises
+(`posture-truncated`; the page-limit, token-cycle, and denied `ListFindings`
+warnings below; and `inspector2-coverage-unavailable` for a denied
+`ListCoverage`), plus the partial-result warning when nothing else
 caused one, may go above the budget when the other facts already fill it,
 rather than failing the claim. A claim whose other facts alone pass the budget
 still fails.
@@ -322,9 +324,11 @@ for the resources this claim did not reach"
 ([eshu-hq/eshu#12540](https://github.com/eshu-hq/eshu/issues/12540)). With a
 core that does not, a truncated read retracts the posture of the resources
 it did not reach. Core expires carried rows after
-`ESHU_AWS_CARRY_FORWARD_MAX_AGE`, and the record-budget cut is deterministic
-by row-key order, so the same tail rows drop each claim; reading the complete
-posture of the largest accounts is a follow-up that is not done.
+`ESHU_AWS_CARRY_FORWARD_MAX_AGE`. The record-budget cut is deterministic:
+rows drop from the end, in the activation's region order and then by resource
+type and ID within a region, so the same tail rows drop each claim. Reading
+the complete posture of the largest accounts is not done yet
+([#108](https://github.com/eshu-hq/eshu-collector-aws-cloud/issues/108)).
 
 ## Credentials, exactly as the code allows
 
