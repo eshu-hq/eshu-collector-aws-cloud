@@ -35,17 +35,16 @@ type Inspector2FindingsConfig struct {
 	FixAvailable     *bool
 	// ResourceTypes, when non-empty, restricts raw cloud_security_finding
 	// emission to findings with at least one resource of a listed Inspector
-	// ResourceType. Emission then comes only from dedicated ListFindings
-	// streams, one per type and severity label, each filtered to a single
-	// resourceType and severity. It never narrows the shared posture stream,
-	// the posture fold, or the ListFindingAggregations account totals.
+	// ResourceType, by adding a resourceType criterion to each emission stream
+	// (one per type and severity label). It never narrows the posture read or
+	// the ListFindingAggregations account totals.
 	ResourceTypes []string
 	// ExploitAvailable, when set, restricts raw cloud_security_finding
 	// emission to findings whose exploitAvailable attribute is YES (true) or
 	// NO (false); findings without the attribute are excluded. It is applied
-	// locally only, never in a ListFindings request, so without ResourceTypes
-	// MaxFindingPages bounds how far the shared stream is read for it. It
-	// never narrows posture or account totals.
+	// locally only, never in a ListFindings request, so MaxFindingPages bounds
+	// how far each emission stream is read for it. It never narrows posture or
+	// account totals.
 	ExploitAvailable *bool
 	MaxFindingPages  int
 	MaxCoveragePages int

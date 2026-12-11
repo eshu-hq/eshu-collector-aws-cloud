@@ -113,6 +113,12 @@ type Outcome struct {
 	// retry re-reads is counted once, from the retry.
 	SkippedForeignFindings int
 	SkippedForeignPostures int
+	// postureTails queues the posture reads left for the end of the claim,
+	// postureRegions locates their rows in VulnerabilityPostures, and
+	// postureWarnings counts their truncation warnings.
+	postureTails    []postureTail
+	postureRegions  []postureRegion
+	postureWarnings int
 }
 
 func (c Collector) now() time.Time {
@@ -157,7 +163,9 @@ func (c Collector) loaders() map[string]Loader {
 // ctx carries the collection deadline. Throttled pairs get one more read at
 // the end of their region's pass while the budget allows (collect_retry.go),
 // and once ctx expires the remaining pairs degrade to warnings instead of
-// failing the claim.
+// failing the claim. Vulnerability posture is read after all of that, so it
+// spends only the time nothing else needs (inspector2_posture_tail.go); a
+// canceled ctx during that read fails the claim.
 func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, error) {
 	ctx = contextWithLogger(ctx, c.Logger)
 	registry := c.loaders()
@@ -186,6 +194,7 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 	// inFlight names the first service whose read the claim deadline cut
 	// off, so every later skip line says where the budget died.
 	inFlight := ""
+	readers := make(map[string]regionReader, len(config.Regions))
 	for i, region := range config.Regions {
 		var reader regionReader
 		if ctx.Err() == nil {
@@ -194,6 +203,7 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 				return Outcome{}, err
 			}
 		}
+		readers[region] = reader
 		var deferred []deferredService
 		for _, service := range config.Services {
 			if i > 0 && globalServices[service] {
@@ -229,8 +239,15 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 			inFlight = retryInFlight
 		}
 	}
+	if err := c.readPostureTails(ctx, &outcome, config, readers); err != nil {
+		return Outcome{}, err
+	}
 	if outcome.readNothing() && len(outcome.Warnings) > 0 && (ordinaryFailure || len(outcome.WarningObservations) == 0) {
 		return Outcome{}, fmt.Errorf("live collection read nothing: %s", strings.Join(outcome.Warnings, "; "))
+	}
+	if dropped := outcome.boundPostureRows(config.AccountID, config.Limits.MaxRecordsPerClaim); dropped > 0 {
+		c.logger().Warn("posture rows cut to the record budget", "account_id", config.AccountID,
+			"dropped_rows", dropped, "max_records_per_claim", config.Limits.MaxRecordsPerClaim)
 	}
 	outcome.Report.GeneratedAt = c.now()
 	outcome.Report.Source = "aws-live:" + config.AccountID + "/" + strings.Join(config.Regions, ",")

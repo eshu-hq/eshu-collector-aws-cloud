@@ -17,9 +17,10 @@ import (
 	securityfindingv1 "github.com/eshu-hq/eshu-sdk/factschema/securityfinding/v1"
 )
 
-// inspector2AnySeverity names the severity attribute of an emission stream
-// that sends no severity criterion (min_severity INFORMATIONAL).
-const inspector2AnySeverity = "ANY"
+// inspector2Any names the resource_type or severity attribute of an emission
+// stream that sends no such criterion: no resource_types configured, or
+// min_severity INFORMATIONAL.
+const inspector2Any = "ANY"
 
 // inspector2EmissionResult is the merged outcome of every emission stream for
 // one region.
@@ -30,7 +31,7 @@ type inspector2EmissionResult struct {
 	// budget was observed.
 	capped bool
 	// accessDenied reports that ListFindings was denied on an emission
-	// stream, which suppresses the cap warning like the shared stream does.
+	// stream, which suppresses the cap warning.
 	accessDenied bool
 }
 
@@ -69,16 +70,18 @@ func inspector2EmissionSeverityLabels(minSeverity string) []string {
 }
 
 // inspector2EmissionFilters builds the FilterCriteria for one emission
-// stream: active findings for the account, exactly one resource type, and at
+// stream: active findings for the account, at most one resource type, and at
 // most one severity, each as a single EQUALS value. Multi-value lists are
 // never sent because AWS does not document how values within one criterion
 // field combine.
 func inspector2EmissionFilters(accountID, resourceType, severity string) *inspectortypes.FilterCriteria {
 	criteria := inspector2ActiveFindingFilters(accountID)
-	criteria.ResourceType = []inspectortypes.StringFilter{{
-		Comparison: inspectortypes.StringComparisonEquals,
-		Value:      aws.String(resourceType),
-	}}
+	if resourceType != "" {
+		criteria.ResourceType = []inspectortypes.StringFilter{{
+			Comparison: inspectortypes.StringComparisonEquals,
+			Value:      aws.String(resourceType),
+		}}
+	}
 	if severity != "" {
 		criteria.Severity = []inspectortypes.StringFilter{{
 			Comparison: inspectortypes.StringComparisonEquals,
@@ -90,21 +93,23 @@ func inspector2EmissionFilters(accountID, resourceType, severity string) *inspec
 
 // inspector2StreamEmission reads one dedicated ListFindings stream per
 // (resource type, severity label) pair, in configuration order and one at a
-// time, and merges the matches into at most remaining findings.
+// time, and merges the matches into at most remaining findings. Without
+// resource_types there is one stream per severity label with no resource-type
+// criterion.
 //
-// Each stream is filtered server side to one resource type and one severity,
-// so a selected type ranked past max_finding_pages of the shared posture
-// stream is still reached. A stream stops after the page that brings it to
-// remaining+1 local matches, on an empty token, at max_finding_pages, or on a
-// repeated token. Every returned item still passes
-// inspector2FindingMeetsFilters, so a server that ignores a criterion cannot
-// widen emission. The merge orders by Inspector score descending (missing
-// score last) then finding ARN ascending, dedupes by finding ARN and DedupKey,
-// and keeps the first remaining findings; capped is set only when a further
-// match was observed. Stream truncation, token cycles, and AccessDenied raise
-// the existing warnings tagged stream=emission and never touch the posture
-// accumulator. Any other error is returned wrapped so the end-of-pass
-// throttle retry sees its class; nothing is charged to the budget here.
+// Each stream is filtered server side, so a selected type or severity ranked
+// past max_finding_pages of the unfiltered findings is still reached. A stream
+// stops after the page that brings it to remaining+1 local matches, on an
+// empty token, at max_finding_pages, or on a repeated token. Every returned
+// item still passes inspector2FindingMeetsFilters, so a server that ignores a
+// criterion cannot widen emission. The merge orders by Inspector score
+// descending (missing score last) then finding ARN ascending, dedupes by
+// finding ARN and DedupKey, and keeps the first remaining findings; capped is
+// set only when a further match was observed. Stream truncation, token cycles,
+// and AccessDenied raise the existing warnings tagged stream=emission and never
+// touch the posture accumulator. Any other error is returned wrapped so the
+// end-of-pass throttle retry sees its class; nothing is charged to the budget
+// here.
 func inspector2StreamEmission(
 	ctx context.Context,
 	client *awsinspector2.Client,
@@ -113,16 +118,19 @@ func inspector2StreamEmission(
 	cfg Inspector2FindingsConfig,
 	remaining int,
 	now time.Time,
-	foreignSeen map[[16]byte]struct{},
 	tally *foreignAccountTally,
 ) (inspector2EmissionResult, error) {
 	var result inspector2EmissionResult
 	labels := inspector2EmissionSeverityLabels(cfg.effectiveMinSeverity())
+	resourceTypes := cfg.ResourceTypes
+	if len(resourceTypes) == 0 {
+		resourceTypes = []string{""}
+	}
 	var matches []inspector2EmissionMatch
 streams:
-	for _, resourceType := range cfg.ResourceTypes {
+	for _, resourceType := range resourceTypes {
 		for _, label := range labels {
-			streamMatches, denial, err := inspector2ReadEmissionStream(ctx, client, region, identity, cfg, resourceType, label, remaining+1, now, foreignSeen, tally)
+			streamMatches, denial, err := inspector2ReadEmissionStream(ctx, client, region, identity, cfg, resourceType, label, remaining+1, now, tally)
 			if err != nil {
 				return inspector2EmissionResult{}, err
 			}
@@ -159,7 +167,6 @@ func inspector2ReadEmissionStream(
 	resourceType, severity string,
 	want int,
 	now time.Time,
-	foreignSeen map[[16]byte]struct{},
 	tally *foreignAccountTally,
 ) ([]inspector2EmissionMatch, *inspector2EmissionStreamDenial, error) {
 	accountID := strings.TrimSpace(identity.AccountID)
@@ -189,10 +196,10 @@ func inspector2ReadEmissionStream(
 				denial := tag(newPermissionDenial("ListFindings", "region:"+region, "inspector2-findings-unavailable", code))
 				return matches, &inspector2EmissionStreamDenial{denial: denial, accessDenied: true}, nil
 			}
-			return nil, nil, fmt.Errorf("inspector2 list findings (emission resource_type=%s severity=%s): %w", resourceType, inspector2EmissionSeverityAttr(severity), err)
+			return nil, nil, fmt.Errorf("inspector2 list findings (emission resource_type=%s severity=%s): %w", inspector2EmissionAttr(resourceType), inspector2EmissionAttr(severity), err)
 		}
 		for _, item := range out.Findings {
-			if inspector2SkipForeignFinding(item, identity, accountID, foreignSeen, tally) {
+			if inspector2SkipForeignFinding(item, identity, accountID, tally) {
 				continue
 			}
 			findingKey := strings.TrimSpace(aws.ToString(item.FindingArn))
@@ -265,18 +272,20 @@ func inspector2MergeEmissionMatches(matches []inspector2EmissionMatch, limit int
 	return findings, false
 }
 
-func inspector2EmissionSeverityAttr(severity string) string {
-	if severity == "" {
-		return inspector2AnySeverity
+// inspector2EmissionAttr renders one stream criterion for warnings and errors.
+func inspector2EmissionAttr(value string) string {
+	if value == "" {
+		return inspector2Any
 	}
-	return severity
+	return value
 }
 
 // inspector2EmissionDenial tags a shared pagination or permission denial with
 // the emission stream that raised it, so an operator can tell it from the
 // posture stream's warning and see which resource type and severity were cut.
 func inspector2EmissionDenial(base optionalDenial, region, resourceType, severity string) optionalDenial {
-	label := inspector2EmissionSeverityAttr(severity)
+	label := inspector2EmissionAttr(severity)
+	resourceType = inspector2EmissionAttr(resourceType)
 	attrs := make(map[string]any, len(base.attributes)+3)
 	for key, value := range base.attributes {
 		attrs[key] = value

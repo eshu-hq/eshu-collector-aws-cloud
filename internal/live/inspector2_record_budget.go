@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2025-2026 eshu-hq
+
+package live
+
+import (
+	"slices"
+
+	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
+	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
+	securityfindingv1 "github.com/eshu-hq/eshu-sdk/factschema/securityfinding/v1"
+)
+
+// The claim ends with record-budget-exceeded, and commits nothing, when its
+// facts pass maxRecordsPerClaim. Vulnerability posture is the one fact family
+// whose size has no configured bound, so it is cut to what the other facts of
+// the claim leave and marked truncated.
+
+// postureRegion locates one region's posture rows in
+// Outcome.VulnerabilityPostures, with what its warning would report.
+type postureRegion struct {
+	region                         string
+	start, end                     int
+	findingPages, findingPageLimit int
+	// warned is set when the region already carries its truncation warning.
+	warned bool
+}
+
+// factsWithoutPosture is an upper bound of the facts the claim emits besides
+// its posture: every record, the snapshot, every other typed observation, every
+// warning that is not a posture truncation, and the transitional partial
+// warning when something besides the posture is degraded.
+func (o Outcome) factsWithoutPosture() int {
+	n := len(o.Report.Records) + 1 +
+		len(o.Resources) + len(o.Relationships) + len(o.ImageReferences) +
+		len(o.S3Postures) + len(o.S3Grants) + len(o.ResourcePolicyPermissions) +
+		len(o.IAMPermissions) + len(o.SGPostures) + len(o.EC2Postures) + len(o.RDSPostures) +
+		len(o.DNSRecords) + len(o.SecurityFindings) +
+		len(o.TrustedAdvisorChecks) + len(o.TrustedAdvisorResources) +
+		len(o.WarningObservations) - o.postureWarnings
+	if len(o.Warnings) > o.postureWarnings {
+		n++
+	}
+	return n
+}
+
+// postureSignalFacts counts the facts that exist only because a posture was
+// truncated: its warnings and, when nothing else is degraded, the transitional
+// partial warning.
+func (o Outcome) postureSignalFacts() int {
+	n := o.postureWarnings
+	if n > 0 && len(o.Warnings) == o.postureWarnings {
+		n++
+	}
+	return n
+}
+
+// boundPostureRows drops the posture rows that do not fit in limit facts beside
+// the rest of the claim, marks every kept row of a region that lost rows as
+// truncated, and raises the region's warning when it has none. It returns the
+// number of rows dropped.
+func (o *Outcome) boundPostureRows(accountID string, limit int) int {
+	if limit <= 0 {
+		limit = collector.DefaultResourceUse().MaxRecordsPerClaim
+	}
+	rows := len(o.VulnerabilityPostures)
+	if o.factsWithoutPosture()+o.postureSignalFacts()+rows <= limit {
+		return 0
+	}
+	// Cutting rows makes the claim partial and warns every region that loses
+	// some, so room for both is held back before the rows are counted.
+	reserved := o.factsWithoutPosture() + o.postureWarnings
+	if len(o.Warnings) == o.postureWarnings {
+		reserved++
+	}
+	for _, region := range o.postureRegions {
+		if !region.warned && region.end > region.start {
+			reserved++
+		}
+	}
+	keep := max(0, limit-reserved)
+	o.VulnerabilityPostures = slices.Clip(o.VulnerabilityPostures[:keep])
+	for _, region := range o.postureRegions {
+		if region.end <= max(region.start, keep) {
+			continue
+		}
+		for i := region.start; i < min(region.end, keep); i++ {
+			markPostureRecordBudget(&o.VulnerabilityPostures[i])
+		}
+		if !region.warned {
+			o.recordPostureWarning(accountID, region.region, postureCut{
+				stream: postureStreamFindings, stopReason: stopRecordBudget,
+				errorClass: awsv1.ErrorClassLoaderError, reason: reasonRecordBudget,
+				pagesRead: region.findingPages, pageLimit: region.findingPageLimit,
+			})
+		}
+	}
+	return rows - keep
+}
+
+// markPostureRecordBudget marks one kept row of a region that lost rows.
+func markPostureRecordBudget(row *collector.VulnerabilityPostureObservation) {
+	reason := reasonRecordBudget
+	if row.Truncated != nil && *row.Truncated && row.ScanStatusReason != "" {
+		reason = row.ScanStatusReason + "," + reason
+	}
+	truncated := true
+	row.ScanStatus = securityfindingv1.ScanStatusTruncated
+	row.ScanStatusReason = reason
+	row.Truncated = &truncated
+}

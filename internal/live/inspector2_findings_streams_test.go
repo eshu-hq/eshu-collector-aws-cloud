@@ -30,7 +30,7 @@ func TestInspector2PostureRequestIsUnfilteredAndByteIdentical(t *testing.T) {
 	} {
 		run := runInspector2WithFixture(t, cfg)
 		if run.requestBody != want {
-			t.Errorf("%s: first ListFindings request =\n%s\nwant\n%s", name, run.requestBody, want)
+			t.Errorf("%s: posture ListFindings request =\n%s\nwant\n%s", name, run.requestBody, want)
 		}
 	}
 }
@@ -110,19 +110,20 @@ func TestInspector2EmissionRequestsCarryOneValuePerField(t *testing.T) {
 	}
 }
 
-// TestInspector2ExploitAvailableAloneKeepsSingleStream proves exploit_available
-// and fix_available without resource_types change nothing about the request
-// shape: one posture stream, no emission streams, no resourceType or severity.
-func TestInspector2ExploitAvailableAloneKeepsSingleStream(t *testing.T) {
+// TestInspector2ExploitAndFixFiltersStayLocal proves exploit_available and
+// fix_available without resource_types change nothing about the request shape:
+// one stream per severity label with no resourceType criterion, plus the
+// posture stream; neither filter is sent.
+func TestInspector2ExploitAndFixFiltersStayLocal(t *testing.T) {
 	t.Parallel()
 
 	yes := true
 	run, stub := runInspector2Stub(t, Inspector2FindingsConfig{MaxFindings: 50, ExploitAvailable: &yes, FixAvailable: &yes}, inspector2PostureFixtureFindingsJSON(), 100)
-	if got := len(stub.emissionCalls()); got != 0 {
-		t.Fatalf("emission streams without resource_types = %d calls, want 0", got)
+	if want := [][2]string{{"", "CRITICAL"}, {"", "HIGH"}}; !reflect.DeepEqual(stub.emissionPairs(), want) {
+		t.Fatalf("emission streams = %v, want %v", stub.emissionPairs(), want)
 	}
-	if got := len(stub.snapshot()); got != 1 {
-		t.Fatalf("ListFindings calls = %d, want the single shared stream", got)
+	if got := len(stub.snapshot()); got != 3 {
+		t.Fatalf("ListFindings calls = %d, want two emission streams and the posture stream", got)
 	}
 	if want := []string{"f-ec2-crit", "f-ecr-crit"}; !reflect.DeepEqual(run.emitted, want) {
 		t.Fatalf("emitted = %v, want %v", run.emitted, want)

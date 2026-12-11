@@ -205,8 +205,8 @@ func TestInspector2GracefulDegradationOnUnsubscribedAndAccessDenied(t *testing.T
 		t.Fatal("expected aws_inspector2_account despite aggregation/coverage/findings denials")
 	}
 	partialWarnings := findWarningFacts(partialRes.Facts)
-	if len(partialWarnings) != 3 {
-		t.Fatalf("got %d warnings, want 3 (ListFindingAggregations, ListCoverage, ListFindings)", len(partialWarnings))
+	if len(partialWarnings) != 4 {
+		t.Fatalf("got %d warnings, want 4 (ListFindingAggregations, emission ListFindings, ListCoverage, posture ListFindings)", len(partialWarnings))
 	}
 	for _, wf := range partialWarnings {
 		if wf.Payload["warning_kind"] != awsv1.WarningKindPermissionDenied || wf.Payload["error_class"] != awsv1.ErrorClassAccessDenied {

@@ -56,6 +56,13 @@ type foreignAccountTally struct {
 	// ran is set when a loader took the tally, so the collector logs a skip
 	// record (zero counts included) only for services that filter by account.
 	ran bool
+	// counted holds the ARN digests of the foreign findings already counted,
+	// so the overlapping reads of one attempt count each finding once.
+	counted map[[16]byte]struct{}
+	// posturePending is set by the Inspector v2 loader when its bounded read
+	// succeeded and left the region's vulnerability posture to be read at the
+	// end of the claim, with this same tally.
+	posturePending bool
 }
 
 type foreignTallyContextKey struct{}
@@ -81,6 +88,21 @@ func (t *foreignAccountTally) skip() {
 	if t != nil {
 		t.skipped++
 	}
+}
+
+// skipFinding counts one foreign finding once, however many reads return it.
+func (t *foreignAccountTally) skipFinding(digest [16]byte) {
+	if t == nil {
+		return
+	}
+	if _, done := t.counted[digest]; done {
+		return
+	}
+	if t.counted == nil {
+		t.counted = make(map[[16]byte]struct{})
+	}
+	t.counted[digest] = struct{}{}
+	t.skip()
 }
 
 func (t *foreignAccountTally) skipPosture() {
@@ -191,30 +213,21 @@ func guardDutyAccountCondition(accountID string) guarddutytypes.Condition {
 // inspector2SkipForeignFinding reports whether an Inspector v2 finding belongs
 // to an account other than the claim account, judged by the same account the
 // mapper would stamp (awsAccountId, else the finding ARN's account). The
-// posture stream and the resource_types emission streams read overlapping
-// findings, so foreignSeen, keyed by finding ARN digest and shared across
-// them, makes each foreign finding count once in the tally. A foreign finding
-// with no finding ARN is skipped without counting: every stream drops it
-// anyway, and without an ARN it cannot be deduplicated across streams.
+// emission streams and the posture fold read overlapping findings, so the
+// tally they share counts each foreign finding once. A foreign finding with no
+// finding ARN is skipped without counting: every stream drops it anyway, and
+// without an ARN it cannot be deduplicated across streams.
 func inspector2SkipForeignFinding(
 	item inspectortypes.Finding,
 	identity VerifiedIdentity,
 	claimAccount string,
-	foreignSeen map[[16]byte]struct{},
 	tally *foreignAccountTally,
 ) bool {
 	if !findingAccountIsForeign(inspector2FindingAccount(item, identity), claimAccount) {
 		return false
 	}
-	arn := strings.TrimSpace(aws.ToString(item.FindingArn))
-	if arn == "" {
-		return true
+	if arn := strings.TrimSpace(aws.ToString(item.FindingArn)); arn != "" {
+		tally.skipFinding(inspector2FindingDigestKey(arn))
 	}
-	digest := inspector2FindingDigestKey(arn)
-	if _, counted := foreignSeen[digest]; counted {
-		return true
-	}
-	foreignSeen[digest] = struct{}{}
-	tally.skip()
 	return true
 }

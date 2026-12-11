@@ -87,27 +87,25 @@ func (c Collector) openRegion(ctx context.Context, config Config, region string)
 // foreign-account skips are counted and logged: once per service-region, from
 // the read whose result is kept, never from a throttled read that is retried.
 func (o *Outcome) recordServiceResult(ctx context.Context, accountID, service, region string, listed []collector.Record, tally *foreignAccountTally, err error) (failed bool) {
-	o.recordForeignAccountSkips(ctx, accountID, service, region, tally)
-	if err != nil {
-		var denied *optionalReadDenied
-		if errors.As(err, &denied) && len(denied.denials) > 0 {
-			o.Warnings = append(o.Warnings, fmt.Sprintf("%s/%s: %s", service, region, denied.Error()))
-			for _, entry := range denied.denials {
-				o.WarningObservations = append(o.WarningObservations, collector.WarningObservation{
-					Boundary:    collector.Boundary{AccountID: accountID, Region: region, ServiceKind: service},
-					WarningKind: optionalDenialWarningKind(entry), ErrorClass: optionalDenialErrorClass(entry),
-					Message:        optionalDenialMessage(entry),
-					SourceRecordID: entry.operation + ":" + entry.resource,
-					Attributes:     optionalDenialAttributes(entry),
-				})
-			}
-		} else {
-			o.Warnings = append(o.Warnings, fmt.Sprintf("%s/%s: %s", service, region, firstLine(err.Error())))
-			observation := loaderFailedObservation(service, region, err)
-			observation.Boundary.AccountID = accountID
-			o.WarningObservations = append(o.WarningObservations, observation)
-			return true
-		}
+	var denied *optionalReadDenied
+	partial := errors.As(err, &denied) && len(denied.denials) > 0
+	if err != nil && !partial {
+		o.recordForeignAccountSkips(ctx, accountID, service, region, tally)
+		o.Warnings = append(o.Warnings, fmt.Sprintf("%s/%s: %s", service, region, firstLine(err.Error())))
+		observation := loaderFailedObservation(service, region, err)
+		observation.Boundary.AccountID = accountID
+		o.WarningObservations = append(o.WarningObservations, observation)
+		return true
+	}
+	// A read that left a posture to read keeps its tally open: the posture
+	// read adds to it and records it (inspector2_posture_tail.go).
+	if tally != nil && tally.posturePending {
+		o.postureTails = append(o.postureTails, postureTail{region: region, tally: tally})
+	} else {
+		o.recordForeignAccountSkips(ctx, accountID, service, region, tally)
+	}
+	if partial {
+		o.recordDenials(accountID, service, region, denied)
 	}
 	skippedBefore := o.SkippedForeignAccount
 	for _, item := range listed {
@@ -117,6 +115,21 @@ func (o *Outcome) recordServiceResult(ctx context.Context, accountID, service, r
 		logFanOutForeignAccountSkips(ctx, service, region, accountID, n)
 	}
 	return false
+}
+
+// recordDenials adds one warning per optional denial beside the surviving
+// records of a service-region.
+func (o *Outcome) recordDenials(accountID, service, region string, denied *optionalReadDenied) {
+	o.Warnings = append(o.Warnings, fmt.Sprintf("%s/%s: %s", service, region, denied.Error()))
+	for _, entry := range denied.denials {
+		o.WarningObservations = append(o.WarningObservations, collector.WarningObservation{
+			Boundary:    collector.Boundary{AccountID: accountID, Region: region, ServiceKind: service},
+			WarningKind: optionalDenialWarningKind(entry), ErrorClass: optionalDenialErrorClass(entry),
+			Message:        optionalDenialMessage(entry),
+			SourceRecordID: entry.operation + ":" + entry.resource,
+			Attributes:     optionalDenialAttributes(entry),
+		})
+	}
 }
 
 // recordBudgetExhausted degrades one service-region pair that was never read

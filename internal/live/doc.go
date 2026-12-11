@@ -27,24 +27,31 @@
 // end of its region's pass when the claim budget allows, and a spent budget
 // degrades the claim to a partial result instead of failing it.
 //
-// Inspector v2 emission filters (min_severity, lookback_days, fix_available,
-// exploit_available, resource_types) narrow only the raw cloud_security_finding
-// rows. The shared ListFindings stream feeds the per-resource
-// cloud_resource_vulnerability_posture fold, so its request stays the
-// unfiltered active-account query; ListFindingAggregations account totals use
-// a separate call. Without resource_types that stream also emits, bounded by
-// max_finding_pages. With resource_types it emits nothing and emission comes
-// from dedicated streams, one per resource type and severity label at or above
-// min_severity, each filtered server side to one resourceType and at most one
-// severity (single EQUALS values, never a multi-value list) and read
-// sequentially until the claim's remaining finding budget plus one local
-// matches, an empty token, max_finding_pages, or a token cycle. Their results
-// merge by score then finding ARN under the claim budget, and a truncated,
-// cycling, or denied emission stream warns with stream=emission without
-// marking posture
-// truncated. fix_available, exploit_available, and lookback_days are always
-// applied locally. An explicit null for resource_types or exploit_available
-// fails closed rather than meaning unset.
+// Inspector v2 reads a region in two parts. The first, in its normal turn, is
+// the account status, the ListFindingAggregations account totals, and the raw
+// cloud_security_finding rows. Those rows come only from dedicated,
+// server-filtered ListFindings streams, one per severity label at or above
+// min_severity (and per resource type when resource_types is set), each
+// filtered to at most one resourceType and one severity (single EQUALS values,
+// never a multi-value list) and read sequentially until the claim's remaining
+// finding budget plus one local matches, an empty token, max_finding_pages, or
+// a token cycle. Their results merge by score then finding ARN under the claim
+// budget, and a truncated, cycling, or denied stream warns with stream=emission
+// without marking posture truncated. The emission filters (min_severity,
+// lookback_days, fix_available, exploit_available, resource_types) narrow only
+// these rows; fix_available, exploit_available, and lookback_days are applied
+// locally. An explicit null for resource_types or exploit_available fails
+// closed rather than meaning unset.
+//
+// The second part is the vulnerability posture: ListCoverage, then a fold of
+// the unfiltered active findings of the account into
+// cloud_resource_vulnerability_posture rows. It never emits findings. It runs
+// after every service of every region (inspector2_posture_tail.go), so the
+// claim deadline, or any other read error, truncates only the posture: the
+// rows read are kept and marked TRUNCATED, and the region raises one
+// loader_failed warning with effect posture-truncated. The rows are also cut
+// to the room maxRecordsPerClaim leaves (inspector2_record_budget.go), so the
+// posture never makes a claim terminal.
 //
 // The GuardDuty, Security Hub, and Inspector v2 finding loaders read the claim
 // account only. Each asks AWS for that account server side, drops any finding
@@ -53,7 +60,8 @@
 // of the read whose result it keeps into Outcome.SkippedForeignFindings and
 // SkippedForeignPostures and logs one record per service-region, so a
 // throttled read that the end-of-pass retry re-reads is counted once, from the
-// retry. The fan-out into Outcome never rewrites a boundary account: a
+// retry. An Inspector v2 tally stays open until the region's posture read has
+// added to it. The fan-out into Outcome never rewrites a boundary account: a
 // mismatch that still reaches it is skipped and counted in
 // Outcome.SkippedForeignAccount.
 package live
