@@ -84,6 +84,7 @@ func inspector2StreamFindings(
 	var denials []optionalDenial
 	var findings []collector.SecurityFindingObservation
 	seenFindings := make(map[[16]byte]struct{})
+	foreignSeen := make(map[[16]byte]struct{})
 	seenDedup := make(map[string]struct{})
 	seenTokens := make(map[string]struct{})
 	var nextToken *string
@@ -117,8 +118,7 @@ func inspector2StreamFindings(
 		}
 
 		for _, item := range out.Findings {
-			if findingAccountIsForeign(inspector2FindingAccount(item, identity), accountID) {
-				tally.skip()
+			if inspector2SkipForeignFinding(item, identity, accountID, foreignSeen, tally) {
 				continue
 			}
 			findingKey := strings.TrimSpace(aws.ToString(item.FindingArn))
@@ -173,7 +173,7 @@ func inspector2StreamFindings(
 	}
 
 	if !cfg.FindingsDisabled && !emitInline {
-		emission, err := inspector2StreamEmission(ctx, client, region, identity, cfg, remainingClaim, now)
+		emission, err := inspector2StreamEmission(ctx, client, region, identity, cfg, remainingClaim, now, foreignSeen, tally)
 		if err != nil {
 			return nil, nil, err
 		}

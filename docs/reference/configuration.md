@@ -77,7 +77,9 @@ What this means in practice:
   per-service-region `skipped foreign-account findings` log record, next to
   `skipped_foreign_account`, the findings count.
 - An Inspector v2 finding with no `awsAccountId` is judged by the account in
-  its finding ARN, the same account it would be stamped with.
+  its finding ARN, the same account it would be stamped with. The
+  `resource_types` emission streams apply the same check, and a foreign
+  finding seen by both the posture stream and an emission stream counts once.
 - The GuardDuty archived-findings count on the detector resource covers the
   claim account only, like the findings. It sends an `accountId` criterion to
   `GetFindingsStatistics`, which AWS documents only for `ListFindings`. If

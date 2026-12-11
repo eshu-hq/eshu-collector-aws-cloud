@@ -10,6 +10,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	guarddutytypes "github.com/aws/aws-sdk-go-v2/service/guardduty/types"
+	inspectortypes "github.com/aws/aws-sdk-go-v2/service/inspector2/types"
 	securityhubtypes "github.com/aws/aws-sdk-go-v2/service/securityhub/types"
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 )
@@ -185,4 +186,31 @@ func securityHubAccountFilter(accountID string) []securityhubtypes.StringFilter 
 // guardDutyAccountCondition restricts ListFindings to the claim account.
 func guardDutyAccountCondition(accountID string) guarddutytypes.Condition {
 	return guarddutytypes.Condition{Equals: []string{strings.TrimSpace(accountID)}}
+}
+
+// inspector2SkipForeignFinding reports whether an Inspector v2 finding belongs
+// to an account other than the claim account, judged by the same account the
+// mapper would stamp (awsAccountId, else the finding ARN's account). The
+// posture stream and the resource_types emission streams read overlapping
+// findings, so foreignSeen, keyed by finding ARN digest and shared across
+// them, makes each foreign finding count once in the tally.
+func inspector2SkipForeignFinding(
+	item inspectortypes.Finding,
+	identity VerifiedIdentity,
+	claimAccount string,
+	foreignSeen map[[16]byte]struct{},
+	tally *foreignAccountTally,
+) bool {
+	if !findingAccountIsForeign(inspector2FindingAccount(item, identity), claimAccount) {
+		return false
+	}
+	if arn := strings.TrimSpace(aws.ToString(item.FindingArn)); arn != "" {
+		digest := inspector2FindingDigestKey(arn)
+		if _, counted := foreignSeen[digest]; counted {
+			return true
+		}
+		foreignSeen[digest] = struct{}{}
+	}
+	tally.skip()
+	return true
 }
