@@ -27,11 +27,11 @@ import (
 // silently shifting what freshness compares.
 func AppendOutcomeFacts(result sdk.Result, outcome Outcome, sourceURI string, limits collector.ResourceUse) (sdk.Result, string, error) {
 	var err error
-	// A truncated posture adds facts the claim would not otherwise carry: its
-	// warnings and, when nothing else is degraded, the partial warning. They get
-	// room above the record budget, so a claim is terminal only when its other
-	// facts pass the budget on their own. Posture rows are already cut to fit
-	// (inspector2_record_budget.go).
+	// The posture read adds facts the claim would not otherwise carry: its denial
+	// and truncation warnings and, when nothing else is degraded, the partial
+	// warning. They get room above the record budget, so a claim is terminal only
+	// when its other facts pass the budget on their own. Posture rows are already
+	// cut to fit (inspector2_record_budget.go).
 	if limits.MaxRecordsPerClaim <= 0 {
 		limits.MaxRecordsPerClaim = collector.DefaultResourceUse().MaxRecordsPerClaim
 	}

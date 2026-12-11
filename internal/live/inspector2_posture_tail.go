@@ -124,10 +124,11 @@ func readInspector2Posture(
 }
 
 // cutPosture classifies the error that stopped a posture stream. A canceled
-// claim is not a truncation: its cause is returned so the claim fails. The
-// claim deadline wins over whatever the interrupted call reported.
+// claim context is not a truncation: context.Canceled is returned so the claim
+// fails. Otherwise an expired claim deadline wins over whatever the interrupted
+// call reported, a canceled call included.
 func cutPosture(ctx context.Context, stream string, err error) (postureCut, error) {
-	if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
+	if errors.Is(ctx.Err(), context.Canceled) {
 		return postureCut{}, context.Canceled
 	}
 	cut := postureCut{stream: stream}
@@ -227,7 +228,11 @@ func (c Collector) logPostureRead(accountID, region string, elapsed time.Duratio
 func (o *Outcome) recordPostureRead(ctx context.Context, config Config, region string, read postureRead) {
 	accountID := config.AccountID
 	if len(read.denials) > 0 {
+		// One warning per denial and one line for all of them, counted as the
+		// posture's own (inspector2_record_budget.go).
 		o.recordDenials(accountID, catalog.ServiceInspector2, region, &optionalReadDenied{denials: read.denials})
+		o.postureWarnings += len(read.denials)
+		o.postureWarningLines++
 	}
 	start := len(o.VulnerabilityPostures)
 	var skipped int
@@ -253,4 +258,5 @@ func (o *Outcome) recordPostureWarning(accountID, region string, cut postureCut)
 		catalog.ServiceInspector2, region, cut.stopReason))
 	o.WarningObservations = append(o.WarningObservations, postureTruncatedWarning(accountID, region, cut))
 	o.postureWarnings++
+	o.postureWarningLines++
 }

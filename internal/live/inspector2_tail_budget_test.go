@@ -185,6 +185,127 @@ func TestPostureSignalNeverMakesAFittingClaimTerminal(t *testing.T) {
 	}
 }
 
+// TestPostureReadDenialNeverMakesAFittingClaimTerminal proves the warnings the
+// posture read raises for its own page limit, token cycle, or denied call, and
+// the partial-result warning they cause, get room above the record budget: a
+// claim whose other facts fit stays committable, and one whose other facts alone
+// pass the budget still fails.
+func TestPostureReadDenialNeverMakesAFittingClaimTerminal(t *testing.T) {
+	t.Parallel()
+
+	onePage := Inspector2FindingsConfig{MaxFindingPages: 1}
+	for _, tc := range []struct {
+		name     string
+		findings Inspector2FindingsConfig
+		// more and denied list the request kinds answered with a page naming
+		// another page, or with AccessDenied.
+		more, denied []string
+		// others counts the facts the claim emits without the posture read;
+		// facts counts what it emits when others fill the budget exactly.
+		others, facts int
+	}{
+		// The others: two records, the snapshot, the account row, and the
+		// emitted finding.
+		{name: "findings page limit", findings: onePage, more: []string{"posture"}, others: 5, facts: 8},
+		{name: "findings token cycle", more: []string{"posture"}, others: 5, facts: 8},
+		{name: "findings denied", denied: []string{"posture"}, others: 5, facts: 8},
+		{name: "coverage and findings denied", denied: []string{"coverage", "posture"}, others: 5, facts: 8},
+		// A truncated emission stream adds its warning and the partial one.
+		{name: "beside an emission warning", findings: onePage, more: []string{"posture", "emission:HIGH"}, others: 7, facts: 9},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			stub := newTailStub(t, func(w http.ResponseWriter, r *http.Request, call tailStubCall) bool {
+				switch {
+				case slices.Contains(tc.denied, call.kind):
+					serveJSONError(t, w, http.StatusForbidden, "AccessDeniedException")
+				case slices.Contains(tc.more, call.kind):
+					id := "emitted"
+					if call.kind == "posture" {
+						id = "folded"
+					}
+					serveJSON(t, findingsPage("again", postureFindingJSON(t, id, "HIGH", "i-0"+id)))(w, r)
+				default:
+					return false
+				}
+				return true
+			})
+			limits := collector.DefaultResourceUse()
+			limits.MaxRecordsPerClaim = tc.others
+			outcome, err := tailClaim{limits: limits, findings: tc.findings}.run(context.Background(), t, stub)
+			if err != nil {
+				t.Fatalf("CollectReport error = %v", err)
+			}
+			result := budgetClaim(t, outcome, limits)
+			if result.State != sdk.ResultPartial || len(result.Facts) != tc.facts {
+				t.Fatalf("state = %s facts = %d (%+v), want partial with %d", result.State, len(result.Facts), result.Statuses, tc.facts)
+			}
+			if n := factsOfKind(result, collector.CloudKindResourceVulnerabilityPosture); n != 0 {
+				t.Errorf("posture facts = %d, want none with no room left", n)
+			}
+			limits.MaxRecordsPerClaim--
+			if over := budgetClaim(t, outcome, limits); over.State != sdk.ResultTerminal {
+				t.Errorf("state = %s, want terminal: the other facts alone pass the budget", over.State)
+			}
+		})
+	}
+}
+
+// TestInspector2PostureDeadlineAndRecordBudgetInOneRegion proves a region cut by
+// the claim deadline and then by the record budget keeps its one warning, marks
+// each kept row with both reasons, and fills the budget exactly.
+func TestInspector2PostureDeadlineAndRecordBudgetInOneRegion(t *testing.T) {
+	t.Parallel()
+
+	ctx := newExpiringContext()
+	defer ctx.expire()
+	stub := newTailStub(t, func(w http.ResponseWriter, r *http.Request, call tailStubCall) bool {
+		switch {
+		case call.kind == "coverage":
+			serveJSON(t, coveragePage(t, "123456789012", "", "i-0a", "i-0b", "i-0c"))(w, r)
+		case call.kind == "posture" && call.n == 1:
+			serveJSON(t, findingsPage("p2", postureFindingJSON(t, "folded", "HIGH", "i-0folded")))(w, r)
+		case call.kind == "posture":
+			ctx.expire()
+			holdUntilClientGivesUp(r)
+		default:
+			return false
+		}
+		return true
+	})
+	// Five other facts, the partial warning, the posture warning, and two of the
+	// four rows fill a budget of nine.
+	limits := collector.DefaultResourceUse()
+	limits.MaxRecordsPerClaim = 9
+	outcome, err := tailClaim{limits: limits}.run(ctx, t, stub)
+	if err != nil {
+		t.Fatalf("CollectReport error = %v", err)
+	}
+	want := []string{
+		"i-0a TRUNCATED FINDINGS_CLAIM_BUDGET_TRUNCATED,RECORD_BUDGET_TRUNCATED truncated",
+		"i-0b TRUNCATED FINDINGS_CLAIM_BUDGET_TRUNCATED,RECORD_BUDGET_TRUNCATED truncated",
+	}
+	if got := postureRows(outcome); !slices.Equal(got, want) {
+		t.Errorf("rows = %q, want %q", got, want)
+	}
+	warnings := inspector2Warnings(outcome)
+	if len(warnings) != 1 {
+		t.Fatalf("inspector2 warnings = %+v, want the deadline warning only", warnings)
+	}
+	requireAttributes(t, warnings[0].Attributes, map[string]any{
+		"effect": "posture-truncated", "stop_reason": "claim_deadline",
+		"error_code": "FINDINGS_CLAIM_BUDGET_TRUNCATED",
+	})
+	result := budgetClaim(t, outcome, limits)
+	if result.State != sdk.ResultPartial {
+		t.Fatalf("result state = %s (%+v), want partial", result.State, result.Statuses)
+	}
+	if len(result.Facts) != limits.MaxRecordsPerClaim || factsOfKind(result, collector.CloudKindResourceVulnerabilityPosture) != 2 {
+		t.Errorf("facts = %d (postures %d), want %d with 2 postures",
+			len(result.Facts), factsOfKind(result, collector.CloudKindResourceVulnerabilityPosture), limits.MaxRecordsPerClaim)
+	}
+}
+
 // TestPostureBudgetCountsEveryObservationFamily guards the record-budget bound:
 // a typed observation family that factsWithoutPosture does not count would let
 // posture rows push a claim past maxRecordsPerClaim and end it.

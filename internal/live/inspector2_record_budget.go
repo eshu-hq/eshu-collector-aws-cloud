@@ -28,8 +28,8 @@ type postureRegion struct {
 
 // factsWithoutPosture is an upper bound of the facts the claim emits besides
 // its posture: every record, the snapshot, every other typed observation, every
-// warning that is not a posture truncation, and the transitional partial
-// warning when something besides the posture is degraded.
+// warning the posture read did not raise, and the transitional partial warning
+// when something besides the posture is degraded.
 func (o Outcome) factsWithoutPosture() int {
 	n := len(o.Report.Records) + 1 +
 		len(o.Resources) + len(o.Relationships) + len(o.ImageReferences) +
@@ -38,18 +38,18 @@ func (o Outcome) factsWithoutPosture() int {
 		len(o.DNSRecords) + len(o.SecurityFindings) +
 		len(o.TrustedAdvisorChecks) + len(o.TrustedAdvisorResources) +
 		len(o.WarningObservations) - o.postureWarnings
-	if len(o.Warnings) > o.postureWarnings {
+	if len(o.Warnings) > o.postureWarningLines {
 		n++
 	}
 	return n
 }
 
-// postureSignalFacts counts the facts that exist only because a posture was
-// truncated: its warnings and, when nothing else is degraded, the transitional
-// partial warning.
+// postureSignalFacts counts the facts that exist only because of the posture
+// read: its denial and truncation warnings and, when nothing else is degraded,
+// the transitional partial warning.
 func (o Outcome) postureSignalFacts() int {
 	n := o.postureWarnings
-	if n > 0 && len(o.Warnings) == o.postureWarnings {
+	if n > 0 && len(o.Warnings) == o.postureWarningLines {
 		n++
 	}
 	return n
@@ -70,7 +70,7 @@ func (o *Outcome) boundPostureRows(accountID string, limit int) int {
 	// Cutting rows makes the claim partial and warns every region that loses
 	// some, so room for both is held back before the rows are counted.
 	reserved := o.factsWithoutPosture() + o.postureWarnings
-	if len(o.Warnings) == o.postureWarnings {
+	if len(o.Warnings) == o.postureWarningLines {
 		reserved++
 	}
 	for _, region := range o.postureRegions {

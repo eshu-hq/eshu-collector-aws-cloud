@@ -113,12 +113,15 @@ type Outcome struct {
 	// retry re-reads is counted once, from the retry.
 	SkippedForeignFindings int
 	SkippedForeignPostures int
-	// postureTails queues the posture reads left for the end of the claim,
-	// postureRegions locates their rows in VulnerabilityPostures, and
-	// postureWarnings counts their truncation warnings.
-	postureTails    []postureTail
-	postureRegions  []postureRegion
-	postureWarnings int
+	// postureTails queues the posture reads left for the end of the claim, and
+	// postureRegions locates their rows in VulnerabilityPostures.
+	// postureWarnings counts what those reads added to WarningObservations (their
+	// denials and truncations), and postureWarningLines what they added to
+	// Warnings.
+	postureTails        []postureTail
+	postureRegions      []postureRegion
+	postureWarnings     int
+	postureWarningLines int
 }
 
 func (c Collector) now() time.Time {

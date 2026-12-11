@@ -50,8 +50,10 @@
 // claim deadline, or any other read error, truncates only the posture: the
 // rows read are kept and marked TRUNCATED, and the region raises one
 // loader_failed warning with effect posture-truncated. The rows are also cut
-// to the room maxRecordsPerClaim leaves (inspector2_record_budget.go), so the
-// posture never makes a claim terminal.
+// to the room maxRecordsPerClaim leaves, and the warnings the posture read
+// raises go above that budget when the other facts fill it
+// (inspector2_record_budget.go), so the posture read never ends a claim whose
+// other facts fit with record-budget-exceeded.
 //
 // The GuardDuty, Security Hub, and Inspector v2 finding loaders read the claim
 // account only. Each asks AWS for that account server side, drops any finding

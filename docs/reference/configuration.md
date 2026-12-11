@@ -106,8 +106,9 @@ the reserve and the warnings. Defaults live in `DefaultResourceUse`
 (`health.go`).
 
 A claim whose facts pass `maxRecordsPerClaim` fails and commits nothing.
-Inspector v2 vulnerability posture rows never cause that: they are cut to
-the room the other facts leave (see
+The Inspector v2 vulnerability posture read does not cause that: its rows are
+cut to the room the other facts leave, and its warnings go above the budget
+when the other facts already fill it (see
 [Inspector v2 reads](#inspector-v2-reads)).
 
 `maxPageBytes` needs a word of care. Its default, `4128768`, is the
@@ -280,11 +281,14 @@ and `scan_status: "TRUNCATED"`. A cut in `ListCoverage` means the findings
 were never read, so those rows carry zero finding counts. A canceled claim
 is not truncation: it fails.
 
-Posture rows also never push a claim past `limits.maxRecordsPerClaim`. They
-are cut, in row order, to the room the other facts leave, and the rows that
-stay in a region that lost some are marked truncated too. When the other
-facts already fill the budget, the posture warnings and the partial-result
-warning go above it rather than failing the claim.
+The posture read also does not fail a claim on `limits.maxRecordsPerClaim`.
+Its rows are cut, in row order, to the room the other facts leave, and the rows
+that stay in a region that lost some are marked truncated too. The warnings the
+posture read raises (`posture-truncated`, and the page-limit, token-cycle, and
+denial warnings below), plus the partial-result warning when nothing else
+caused one, may go above the budget when the other facts already fill it,
+rather than failing the claim. A claim whose other facts alone pass the budget
+still fails.
 
 Each region cut this way raises one `aws_warning` with `warning_kind:
 "loader_failed"`, `service_kind: "inspector2"`, and these attributes:
@@ -317,7 +321,10 @@ Eshu core treats `posture-truncated` as "keep this region's earlier posture
 for the resources this claim did not reach"
 ([eshu-hq/eshu#12540](https://github.com/eshu-hq/eshu/issues/12540)). With a
 core that does not, a truncated read retracts the posture of the resources
-it did not reach.
+it did not reach. Core expires carried rows after
+`ESHU_AWS_CARRY_FORWARD_MAX_AGE`, and the record-budget cut is deterministic
+by row-key order, so the same tail rows drop each claim; reading the complete
+posture of the largest accounts is a follow-up that is not done.
 
 ## Credentials, exactly as the code allows
 
