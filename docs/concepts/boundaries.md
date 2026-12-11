@@ -20,6 +20,11 @@ dumps, and network/process payloads, Inspector v2 raw descriptions,
 vulnerable package file paths, exploit prose, and code snippets, and
 non-allowlisted Trusted Advisor resource metadata keys (such as `email`,
 `phone`, `owner_name`, and raw positional columns) stay outside the contract.
+SSM host inventory keeps six application row fields (name, version, release,
+epoch, package ID, architecture) and three platform fields; hostnames, IP
+addresses, URLs, summaries, publishers, install times, and every inventory
+type other than `AWS:Application` stay outside the contract, and the
+collector never creates or changes an inventory association.
 Source URIs that embed credentials are refused outright.
 Access is bounded by three allowlists: one account, named
 regions, named services. Credentials come from the ambient

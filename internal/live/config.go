@@ -42,6 +42,7 @@ var SupportedServices = []string{
 	"sns",
 	"sqs",
 	"ssm",
+	"ssm_host_inventory",
 	"trustedadvisor",
 	"vpc",
 	"wafv2",
@@ -81,6 +82,10 @@ type Config struct {
 	SecurityHubFindings SecurityHubFindingsConfig
 	Inspector2Findings  Inspector2FindingsConfig
 	TrustedAdvisor      TrustedAdvisorConfig
+	// SSMHostInventory carries the explicit targets and limits for the
+	// ssm_host_inventory service. It is required when that service is
+	// selected and has no defaults (see ssm_host_config.go).
+	SSMHostInventory SSMHostInventoryConfig
 	// Retry carries the optional retry.max_attempts and
 	// retry.max_backoff_seconds overrides; zero fields defer to the
 	// environment and then the defaults (see retry.go).
@@ -159,6 +164,10 @@ func ParseConfig(config map[string]any) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	ssmHostConfig, err := parseSSMHostInventoryConfig(config, regions, services)
+	if err != nil {
+		return Config{}, err
+	}
 	retryConfig, err := parseRetryConfig(config)
 	if err != nil {
 		return Config{}, err
@@ -187,6 +196,7 @@ func ParseConfig(config map[string]any) (Config, error) {
 	parsed.SecurityHubFindings = shFindings
 	parsed.Inspector2Findings = inspFindings
 	parsed.TrustedAdvisor = taConfig
+	parsed.SSMHostInventory = ssmHostConfig
 	parsed.Retry = retryConfig
 	return parsed, nil
 }

@@ -66,4 +66,23 @@
 // added to it. The fan-out into Outcome never rewrites a boundary account: a
 // mismatch that still reaches it is skipped and counted in
 // Outcome.SkippedForeignAccount.
+//
+// SSM host inventory is the separate ssm_host_inventory service
+// (services_ssm_host_inventory.go), never part of ssm. It runs only with an
+// explicit activation block (ssm_host_config.go): per-region EC2 instance
+// targets and every limit, with no default and no fleet discovery, as the
+// accepted record eshu-hq/eshu#9302 requires. One poll reads
+// DescribeInstanceInformation filtered to the targets and then pages
+// ListInventoryEntries for AWS:Application per online EC2 managed node. A
+// host's complete, coherent, fresh capture becomes one typed-only record
+// carrying its aws_ssm_host_application rows and its aws_ssm_host_platform
+// observation; the platform observation carries the poll's observation time
+// and never an inventory capture time. Every other verdict (denied, excluded,
+// undated, stale, incomplete) emits nothing for that host and is counted into
+// one aggregate aws_warning per reason, so the claim turns partial and the
+// other hosts and services keep their facts. Only a non-denial failure of the
+// discovery call is an ordinary loader failure. The poll runs without a
+// capture tracker because each claim is a new generation that must restate
+// the hosts it admits. Warnings and the "ssm host inventory poll" log line
+// carry counts and closed reasons only, never an instance identifier or row.
 package live

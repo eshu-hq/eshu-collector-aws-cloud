@@ -32,6 +32,19 @@ A few failures come up again and again:
   warning). Everything else was collected: posture is read last. Fewer
   regions per claim gives it more time. See
   [Inspector v2 reads](../reference/configuration.md#inspector-v2-reads).
+- `ssm_host_inventory` is on but no host shows up. Read the
+  `ssm host inventory poll` log line and the `aws_warning` facts for
+  that service; each warning carries a `reason` and a `host_count`.
+  `missing or invalid capture time` means the node has no
+  `AWS-GatherSoftwareInventory` association collecting applications, so
+  there is nothing dated to admit. `host not SSM-managed` and `host is
+  not online` mean the instance ID is wrong for that region or the agent
+  is not reporting. `inventory read denied` means the role lacks
+  `ssm:DescribeInstanceInformation` or `ssm:ListInventoryEntries`. A
+  host emits its platform fact only together with an admitted
+  application capture. Core also needs producer grants for both
+  `aws_ssm_host_*` kinds. See
+  [SSM host inventory](../reference/configuration.md#ssm-host-inventory).
 - The host rejects pages. `limits.maxPageBytes` was raised
   without raising the host's stdout cap to match. They move
   together or not at all.

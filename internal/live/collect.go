@@ -99,11 +99,20 @@ type Outcome struct {
 	VulnerabilityPostures   []collector.VulnerabilityPostureObservation
 	TrustedAdvisorChecks    []collector.TrustedAdvisorCheckObservation
 	TrustedAdvisorResources []collector.TrustedAdvisorResourceObservation
-	// SkippedForeignAccount counts security findings and vulnerability
-	// postures the fan-out rejected because their boundary account differs
-	// from the claim account. Every loader filters foreign accounts first
-	// (findings by their resolved account, Inspector v2 postures by their
-	// resource account), so a non-zero count means a loader let one through.
+	// SSMHostApplications carries the allowlisted AWS:Application rows of
+	// every complete dated capture the ssm_host_inventory reader admitted;
+	// SSMHostPlatforms carries the DescribeInstanceInformation platform
+	// observation for each of those hosts. A denied, partial, stale, or
+	// excluded host contributes nothing here and one aggregate warning.
+	SSMHostApplications []collector.SSMHostApplicationObservation
+	SSMHostPlatforms    []collector.SSMHostPlatformObservation
+	// SkippedForeignAccount counts security findings, vulnerability
+	// postures, and SSM host observations the fan-out rejected because their
+	// account differs from the claim account. Every loader filters foreign
+	// accounts first (findings by their resolved account, Inspector v2
+	// postures by their resource account, SSM host observations by the
+	// STS-verified account), so a non-zero count means a loader let one
+	// through.
 	SkippedForeignAccount int
 	// SkippedForeignFindings and SkippedForeignPostures count what the
 	// GuardDuty, Security Hub, and Inspector v2 loaders dropped because the
@@ -191,6 +200,7 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 		registry = configureSecurityHubLoader(registry, config, c.now)
 		registry = configureInspector2Loader(registry, config, c.now)
 		registry = configureTrustedAdvisorLoader(registry, config)
+		registry = configureSSMHostInventoryLoader(registry, config, c.now)
 	}
 	outcome := newEmptyOutcome()
 	ordinaryFailure := false

@@ -37,6 +37,7 @@ func (o Outcome) factsWithoutPosture() int {
 		len(o.IAMPermissions) + len(o.SGPostures) + len(o.EC2Postures) + len(o.RDSPostures) +
 		len(o.DNSRecords) + len(o.SecurityFindings) +
 		len(o.TrustedAdvisorChecks) + len(o.TrustedAdvisorResources) +
+		len(o.SSMHostApplications) + len(o.SSMHostPlatforms) +
 		len(o.WarningObservations) - o.postureWarnings
 	if len(o.Warnings) > o.postureWarningLines {
 		n++

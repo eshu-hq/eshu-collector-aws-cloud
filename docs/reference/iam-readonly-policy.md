@@ -1,6 +1,6 @@
 # IAM Read-Only Policy Reference
 
-The AWS Cloud collector uses read-only AWS APIs across the 29 supported services
+The AWS Cloud collector uses read-only AWS APIs across the 30 supported services
 listed in `internal/live/config.go` (`SupportedServices`), plus STS caller
 verification (`sts:GetCallerIdentity`) and optional cross-account `sts:AssumeRole`.
 It never calls write, mutation, or data-plane secret retrieval APIs.
@@ -22,9 +22,10 @@ attack-surface collectors, add these actions:
 - **GuardDuty (`guardduty`)**: `guardduty:ListDetectors`, `guardduty:GetDetector`, `guardduty:ListPublishingDestinations`, `guardduty:DescribePublishingDestination`, `guardduty:ListFindings`, `guardduty:GetFindings`, `guardduty:GetFindingsStatistics` (if findings or statistics permissions are denied, detector resources still emit alongside a `permission_denied` `aws_warning`)
 - **Security Hub (`securityhub`)**: `securityhub:DescribeHub`, `securityhub:GetEnabledStandards`, `securityhub:ListEnabledProductsForImport`, `securityhub:GetFindings` (if Security Hub is not subscribed in a region, `InvalidAccessException` degrades cleanly to a `service_skipped` `aws_warning`; if standards, products, or findings permissions are denied, `aws_securityhub_hub` still emits alongside a `permission_denied` `aws_warning`)
 - **Inspector v2 (`inspector2`)**: `inspector2:BatchGetAccountStatus`, `inspector2:ListCoverage`, `inspector2:ListFindingAggregations`, `inspector2:ListFindings` (disabled accounts emit `aws_inspector2_account` with `state: "DISABLED"` and skip `ListCoverage`/`ListFindings`; unsubscribed errors degrade cleanly to `service_skipped` `aws_warning`; `AccessDenied` on status, coverage, aggregations, or findings degrades cleanly to `permission_denied` `aws_warning` while preserving any emitted `aws_inspector2_account` and marking truncated posture facts `TRUNCATED`)
+- **SSM host inventory (`ssm_host_inventory`)**: `ssm:DescribeInstanceInformation`, `ssm:ListInventoryEntries` (read only for the explicit `ssm_host_inventory.targets` instance IDs: `DescribeInstanceInformation` filtered to those IDs, then `ListInventoryEntries` for the `AWS:Application` type on each online EC2 managed node; `AccessDeniedException` on either call degrades to a `permission_denied` `aws_warning` and emits no inventory for the affected hosts; the collector never creates, updates, or deletes an inventory association and never calls `GetInventory`, `SendCommand`, or any session API)
 - **Trusted Advisor (`trustedadvisor`)**: `trustedadvisor:ListRecommendations`, `trustedadvisor:ListRecommendationResources` (account-global read in the control-plane region `us-east-1`; accounts without Business/Enterprise Support returning `SubscriptionRequiredException` or `OptInRequired` degrade cleanly to `service_skipped` `aws_warning`; `AccessDeniedException` degrades cleanly to `permission_denied` `aws_warning` while preserving any emitted `cloud_trusted_advisor_check` facts)
 
-## Least-Privilege Read-Only JSON Policy (All 29 Services)
+## Least-Privilege Read-Only JSON Policy (All 30 Services)
 
 ```json
 {
@@ -227,10 +228,15 @@ attack-surface collectors, add these actions:
 | `securityhub` | `securityhub:DescribeHub`, `securityhub:GetEnabledStandards`, `securityhub:ListEnabledProductsForImport`, `securityhub:GetFindings` | **New.** Collects hub configuration, enabled standard ARNs, product subscription ARNs, and bounded active findings as sanitized `cloud_security_finding` summaries (with canonical GuardDuty `dedup_key` parity; never persists raw `Description`, `Remediation`, `Note`, `UserDefinedFields`, `ProductFields` dumps, or network/process payloads). Unsubscribed accounts (`InvalidAccessException`) emit a `service_skipped` `aws_warning`; `AccessDenied` on standards/products/findings degrades via `permission_denied` `aws_warning` while preserving `aws_securityhub_hub`. |
 | `sns` | `sns:ListTopics`, `sns:GetTopicAttributes`, `sns:ListSubscriptionsByTopic` | Topic attributes and subscription targets. |
 | `sqs` | `sqs:ListQueues` | Queue URLs and metadata. |
-| `ssm` | `ssm:DescribeParameters`, `tag:GetResources`, `ssm:DescribeInstanceInformation`, `ssm:ListInventoryEntries` | Parameter metadata and host inventory; never calls `ssm:GetParameter*` for values. |
+| `ssm` | `ssm:DescribeParameters`, `tag:GetResources` | Parameter metadata and tags only; never calls `ssm:GetParameter*` for values. Does not read managed-node inventory. |
+| `ssm_host_inventory` | `ssm:DescribeInstanceInformation`, `ssm:ListInventoryEntries` | **New.** Opt-in service, separate from `ssm`. Reads only the instance IDs listed in `ssm_host_inventory.targets`: a paginated `DescribeInstanceInformation` read per region, filtered to those IDs, then paginated `ListInventoryEntries` (`AWS:Application` only) per online EC2 managed node. Emits `aws_ssm_host_application` (six allowlisted row fields: name, version, release, epoch, package ID, architecture) and `aws_ssm_host_platform` (platform type, name, version). Hostnames, IP addresses, URLs, summaries, and every other inventory type are never emitted. `AccessDeniedException` degrades via `permission_denied` `aws_warning`. The AWS Service Authorization Reference lists no resource types for either action, so both take `Resource: "*"`. |
 | `trustedadvisor` | `trustedadvisor:ListRecommendations`, `trustedadvisor:ListRecommendationResources` | **New.** Global service (read once per claim in control-plane region `us-east-1`). Emits `cloud_trusted_advisor_check` and `cloud_trusted_advisor_resource` v1 facts with normalized resource ARNs/anchors, canonical Security Hub `dedup_key` parity, and explicit metadata key allowlisting (never persists PII keys such as `email`, `phone`, `owner_name`, or calls mutating `Update*`/`BatchUpdate*` APIs). Accounts lacking Business/Enterprise Support (`SubscriptionRequiredException`, `OptInRequired`) emit `service_skipped`; `AccessDeniedException` degrades via `permission_denied` `aws_warning`. |
 | `vpc` | `ec2:DescribeVpcEndpoints`, `ec2:DescribeVpcPeeringConnections`, `ec2:DescribeTransitGateways`, `ec2:DescribeTransitGatewayAttachments`, `ec2:DescribeRouteTables`, `ec2:DescribeFlowLogs` | **New.** Each `Describe*` call degrades individually on denial via `aws_warning`. Flow log payloads are never read. |
 | `wafv2` | `wafv2:ListWebACLs`, `wafv2:GetWebACL`, `wafv2:ListResourcesForWebACL`, `wafv2:GetLoggingConfiguration` | **New.** Scans `REGIONAL` per region and `CLOUDFRONT` in `us-east-1`. Rule summaries only; raw expressions/IP sets stay excluded. |
+
+`ssm:DescribeInstanceInformation` and `ssm:ListInventoryEntries` are needed
+only when `ssm_host_inventory` is in `allowed_services`. Leave them out of the
+role if you select `ssm` alone.
 
 For cross-account collection (`target_scopes.assume_role`), the collector's
 execution role additionally needs `sts:AssumeRole` targeting the cross-account

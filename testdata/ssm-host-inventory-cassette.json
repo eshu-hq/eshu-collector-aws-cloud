@@ -1,0 +1,150 @@
+{
+  "description": "Synthetic SSM host inventory cassette for eshu-hq/eshu-collector-aws-cloud#107. Every identifier, hostname, address, and package row is invented. The stub in internal/live/ssm_host_cassette_test.go replays it as SSM JSON-protocol responses: DescribeInstanceInformation pages by discovery_page_size, and ListInventoryEntries pages per host in order.",
+  "account_id": "111111111111",
+  "region": "us-east-1",
+  "poll_time": "2026-12-01T12:00:00Z",
+  "discovery_page_size": 2,
+  "targets": [
+    "i-0123456789abcdef0",
+    "i-0123456789abcdef1",
+    "i-0123456789abcdef2",
+    "i-0123456789abcdef3",
+    "i-0123456789abcdef4",
+    "i-0123456789abcdef5"
+  ],
+  "instances": [
+    {
+      "InstanceId": "i-0123456789abcdef0",
+      "PingStatus": "Online",
+      "ResourceType": "EC2Instance",
+      "PlatformType": "Linux",
+      "PlatformName": "Amazon Linux",
+      "PlatformVersion": "2023",
+      "AgentVersion": "3.3.0.0",
+      "ComputerName": "host-a.example.invalid",
+      "IPAddress": "192.0.2.10"
+    },
+    {
+      "InstanceId": "i-0123456789abcdef1",
+      "PingStatus": "Online",
+      "ResourceType": "EC2Instance",
+      "PlatformType": "Linux",
+      "PlatformName": "Ubuntu",
+      "PlatformVersion": "22.04",
+      "AgentVersion": "3.3.0.0",
+      "ComputerName": "host-b.example.invalid",
+      "IPAddress": "192.0.2.11"
+    },
+    {
+      "InstanceId": "i-0123456789abcdef2",
+      "PingStatus": "ConnectionLost",
+      "ResourceType": "EC2Instance",
+      "PlatformType": "Linux",
+      "PlatformName": "Amazon Linux",
+      "PlatformVersion": "2",
+      "AgentVersion": "3.2.0.0",
+      "ComputerName": "host-c.example.invalid",
+      "IPAddress": "192.0.2.12"
+    },
+    {
+      "InstanceId": "i-0123456789abcdef3",
+      "PingStatus": "Online",
+      "ResourceType": "EC2Instance",
+      "PlatformType": "Linux",
+      "PlatformName": "Amazon Linux",
+      "PlatformVersion": "2023",
+      "AgentVersion": "3.3.0.0",
+      "ComputerName": "host-d.example.invalid",
+      "IPAddress": "192.0.2.13"
+    },
+    {
+      "InstanceId": "i-0123456789abcdef4",
+      "PingStatus": "Online",
+      "ResourceType": "EC2Instance",
+      "PlatformType": "Windows",
+      "PlatformName": "Microsoft Windows Server 2022 Datacenter",
+      "PlatformVersion": "10.0.20348",
+      "AgentVersion": "3.3.0.0",
+      "ComputerName": "host-e.example.invalid",
+      "IPAddress": "192.0.2.14"
+    }
+  ],
+  "inventory": {
+    "i-0123456789abcdef0": {
+      "capture_time": "2026-12-01T11:40:00Z",
+      "schema_version": "1.1",
+      "pages": [
+        [
+          {
+            "Name": "openssl",
+            "Version": "3.0.8",
+            "Release": "1.amzn2023.0.3",
+            "Epoch": "1",
+            "PackageId": "openssl-3.0.8-1.amzn2023.0.3.src.rpm",
+            "Architecture": "x86_64",
+            "Publisher": "Example Publisher",
+            "ApplicationType": "System Environment/Libraries",
+            "InstalledTime": "2026-11-02T00:00:00Z",
+            "Summary": "summary text that must never be stored",
+            "URL": "https://example.invalid/openssl"
+          },
+          {
+            "Name": "bash",
+            "Version": "5.2.15",
+            "Release": "1.amzn2023.0.2",
+            "Epoch": "0",
+            "PackageId": "bash-5.2.15-1.amzn2023.0.2.src.rpm",
+            "Architecture": "x86_64",
+            "Publisher": "Example Publisher",
+            "Summary": "summary text that must never be stored",
+            "URL": "https://example.invalid/bash"
+          }
+        ],
+        [
+          {
+            "Name": "bash",
+            "Version": "5.2.15",
+            "Release": "1.amzn2023.0.2",
+            "Epoch": "0",
+            "PackageId": "bash-5.2.15-1.amzn2023.0.2.src.rpm",
+            "Architecture": "x86_64",
+            "Publisher": "Example Publisher",
+            "Summary": "summary text that must never be stored",
+            "URL": "https://example.invalid/bash"
+          },
+          {
+            "Name": " curl ",
+            "Version": "8.5.0",
+            "Release": "1.amzn2023.0.4",
+            "Epoch": "",
+            "PackageId": "curl-8.5.0-1.amzn2023.0.4.src.rpm",
+            "Architecture": "x86_64",
+            "Summary": "summary text that must never be stored",
+            "URL": "https://example.invalid/curl"
+          }
+        ]
+      ]
+    },
+    "i-0123456789abcdef1": {
+      "error": "AccessDeniedException"
+    },
+    "i-0123456789abcdef3": {},
+    "i-0123456789abcdef4": {
+      "capture_time": "2026-12-01T11:55:30Z",
+      "schema_version": "1.1",
+      "pages": [
+        [
+          {
+            "Name": "Example Runtime 8.0",
+            "Version": "8.0.11",
+            "PackageId": "{00000000-0000-0000-0000-000000000001}",
+            "Architecture": "x86_64",
+            "Publisher": "Example Publisher",
+            "Summary": "summary text that must never be stored",
+            "URL": "https://example.invalid/runtime"
+          }
+        ]
+      ]
+    }
+  }
+}

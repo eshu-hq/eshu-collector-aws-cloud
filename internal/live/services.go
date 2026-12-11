@@ -55,9 +55,13 @@ var loaders = map[string]Loader{
 	"sns":            withoutIdentity(listSNS),
 	"sqs":            withoutIdentity(listSQS),
 	"ssm":            withoutIdentity(listSSM),
-	"trustedadvisor": listTrustedAdvisor,
-	"vpc":            listVPC,
-	"wafv2":          withoutIdentity(listWAFv2),
+	// ssm_host_inventory runs unconfigured here and fails closed:
+	// CollectReport replaces this entry with the reader bound to the
+	// activation's explicit targets and limits.
+	"ssm_host_inventory": listSSMHostInventory,
+	"trustedadvisor":     listTrustedAdvisor,
+	"vpc":                listVPC,
+	"wafv2":              withoutIdentity(listWAFv2),
 }
 
 // globalServices are account-global APIs: listing them once (in the first
