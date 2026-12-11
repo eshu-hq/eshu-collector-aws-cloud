@@ -37,10 +37,11 @@
 // from dedicated streams, one per resource type and severity label at or above
 // min_severity, each filtered server side to one resourceType and at most one
 // severity (single EQUALS values, never a multi-value list) and read
-// sequentially until max_findings+1 local matches, an empty token,
-// max_finding_pages, or a token cycle. Their results merge by score then
-// finding ARN under the claim budget, and a truncated, cycling, or denied
-// emission stream warns with stream=emission without marking posture
+// sequentially until the claim's remaining finding budget plus one local
+// matches, an empty token, max_finding_pages, or a token cycle. Their results
+// merge by score then finding ARN under the claim budget, and a truncated,
+// cycling, or denied emission stream warns with stream=emission without
+// marking posture
 // truncated. fix_available, exploit_available, and lookback_days are always
 // applied locally. An explicit null for resource_types or exploit_available
 // fails closed rather than meaning unset.

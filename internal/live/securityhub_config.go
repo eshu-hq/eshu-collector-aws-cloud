@@ -216,7 +216,8 @@ func resolveSecurityHubMinSeverity(lookups []findingIntLookup) (string, bool, er
 // trimmed and deduplicated in first-seen order. Every name must exactly match
 // one of securityHubKnownProducts; an unknown name fails closed with an
 // error that names the value and lists the valid products. Empty lists, blank
-// or non-string entries, and non-list values are rejected.
+// or non-string entries, and non-list values are rejected. An explicit null is
+// treated as unset: the next lookup key is tried, then the defaults.
 func resolveSecurityHubProducts(lookups []findingIntLookup) ([]string, bool, error) {
 	for _, entry := range lookups {
 		if entry.m == nil {
