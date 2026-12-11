@@ -100,3 +100,21 @@ func TestInspector2ForeignFindingCountsOnceAcrossPostureAndEmission(t *testing.T
 		t.Fatalf("foreign-account skips = %d, want 1 across posture and emission", tally.count())
 	}
 }
+
+// TestInspector2BlankARNForeignFindingIsNotCounted proves a foreign finding
+// with no finding ARN, which no stream can emit or deduplicate, is dropped
+// without counting toward the foreign-account tally on any stream.
+func TestInspector2BlankARNForeignFindingIsNotCounted(t *testing.T) {
+	t.Parallel()
+	blank := `{"awsAccountId":"444455556666","type":"PACKAGE_VULNERABILITY","title":"t","severity":"HIGH","status":"ACTIVE","inspectorScore":9.9,"firstObservedAt":1765375200,"lastObservedAt":1765378800,"resources":[{"type":"AWS_EC2_INSTANCE","id":"res-blank-0","region":"us-east-1"}]}`
+	own := stubFindingJSON("f-ec2-own", "HIGH", 8.0, "AWS_EC2_INSTANCE")
+	stub := newInspector2CriteriaStub(t, stubFindingsDoc(own), 100)
+	stub.pageOverride = func(inspector2StubCall) (string, bool) { return stubFindingsDoc(blank, own), true }
+	emitted, tally := runInspector2EmissionWithTally(t, stub, Inspector2FindingsConfig{MaxFindings: 10, ResourceTypes: []string{"AWS_EC2_INSTANCE"}, MinSeverity: "HIGH"})
+	if want := []string{"f-ec2-own"}; !reflect.DeepEqual(emitted, want) {
+		t.Fatalf("emitted = %v, want %v", emitted, want)
+	}
+	if tally.count() != 0 {
+		t.Fatalf("foreign-account skips = %d, want 0 for a finding with no ARN", tally.count())
+	}
+}

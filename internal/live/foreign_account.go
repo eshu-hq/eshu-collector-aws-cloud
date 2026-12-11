@@ -193,7 +193,9 @@ func guardDutyAccountCondition(accountID string) guarddutytypes.Condition {
 // mapper would stamp (awsAccountId, else the finding ARN's account). The
 // posture stream and the resource_types emission streams read overlapping
 // findings, so foreignSeen, keyed by finding ARN digest and shared across
-// them, makes each foreign finding count once in the tally.
+// them, makes each foreign finding count once in the tally. A foreign finding
+// with no finding ARN is skipped without counting: every stream drops it
+// anyway, and without an ARN it cannot be deduplicated across streams.
 func inspector2SkipForeignFinding(
 	item inspectortypes.Finding,
 	identity VerifiedIdentity,
@@ -204,13 +206,15 @@ func inspector2SkipForeignFinding(
 	if !findingAccountIsForeign(inspector2FindingAccount(item, identity), claimAccount) {
 		return false
 	}
-	if arn := strings.TrimSpace(aws.ToString(item.FindingArn)); arn != "" {
-		digest := inspector2FindingDigestKey(arn)
-		if _, counted := foreignSeen[digest]; counted {
-			return true
-		}
-		foreignSeen[digest] = struct{}{}
+	arn := strings.TrimSpace(aws.ToString(item.FindingArn))
+	if arn == "" {
+		return true
 	}
+	digest := inspector2FindingDigestKey(arn)
+	if _, counted := foreignSeen[digest]; counted {
+		return true
+	}
+	foreignSeen[digest] = struct{}{}
 	tally.skip()
 	return true
 }
