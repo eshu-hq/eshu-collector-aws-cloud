@@ -79,7 +79,12 @@ What this means in practice:
 - An Inspector v2 finding with no `awsAccountId` is judged by the account in
   its finding ARN, the same account it would be stamped with.
 - The GuardDuty archived-findings count on the detector resource covers the
-  claim account only, like the findings.
+  claim account only, like the findings. It sends an `accountId` criterion to
+  `GetFindingsStatistics`, which AWS documents only for `ListFindings`. If
+  AWS rejects it with `BadRequestException`, the count is left out and a
+  `loader_failed` warning with effect `guardduty-archived-statistics-rejected`
+  is emitted. The collector never falls back to an unscoped count, and the
+  findings are not affected.
 - A member account's findings come only from that member's own
   activation. A member with no activation is not covered.
 - Delegated-administrator, organization-wide collection is not

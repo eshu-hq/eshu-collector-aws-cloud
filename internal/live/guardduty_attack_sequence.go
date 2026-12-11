@@ -5,6 +5,7 @@ package live
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	awsguardduty "github.com/aws/aws-sdk-go-v2/service/guardduty"
 	guarddutytypes "github.com/aws/aws-sdk-go-v2/service/guardduty/types"
 	"github.com/eshu-hq/eshu-collector-aws-cloud/catalog"
+	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
 	securityfindingv1 "github.com/eshu-hq/eshu-sdk/factschema/securityfinding/v1"
 )
 
@@ -367,9 +369,11 @@ func guardDutyArchivedFindingCounts(
 	}
 	// AWS documents the accountId criterion under ListFindings;
 	// GetFindingsStatistics shares the same FindingCriteria type, so the
-	// criterion is sent here too. Live acceptance of it by
-	// GetFindingsStatistics is checked after the next QA deploy.
-	if strings.TrimSpace(accountID) != "" {
+	// criterion is sent here too. If GetFindingsStatistics rejects it as a
+	// bad request, the archived count degrades to a warning below instead of
+	// failing the read or falling back to an unscoped count.
+	accountScoped := strings.TrimSpace(accountID) != ""
+	if accountScoped {
 		criterion["accountId"] = guardDutyAccountCondition(accountID)
 	}
 	out, err := client.GetFindingsStatistics(ctx, &awsguardduty.GetFindingsStatisticsInput{
@@ -384,6 +388,10 @@ func guardDutyArchivedFindingCounts(
 			return nil, 0, false, []optionalDenial{
 				newPermissionDenial("GetFindingsStatistics", detectorID, "guardduty-archived-statistics-unavailable", code),
 			}, nil
+		}
+		var badRequest *guarddutytypes.BadRequestException
+		if accountScoped && errors.As(err, &badRequest) {
+			return nil, 0, false, []optionalDenial{newArchivedStatisticsRejectedDenial(detectorID)}, nil
 		}
 		return nil, 0, false, nil, fmt.Errorf("guardduty get findings statistics: %w", err)
 	}
@@ -426,4 +434,23 @@ func guardDutyArchivedFindingCounts(
 		})
 	}
 	return entries, total, true, nil, nil
+}
+
+// newArchivedStatisticsRejectedDenial reports that GetFindingsStatistics
+// rejected the claim-account criterion. The archived count is omitted rather
+// than read without the criterion, because an unscoped count would include
+// member accounts under a delegated administrator. Findings are unaffected.
+func newArchivedStatisticsRejectedDenial(detectorID string) optionalDenial {
+	return optionalDenial{
+		operation: "GetFindingsStatistics",
+		resource:  detectorID,
+		effect:    "guardduty-archived-statistics-rejected",
+		message:   "GetFindingsStatistics rejected the accountId criterion for detector " + detectorID + "; archived finding count omitted",
+		attributes: map[string]any{
+			"error_code": "BadRequestException",
+			"criterion":  "accountId",
+		},
+		warningKind: awsv1.WarningKindLoaderFailed,
+		errorClass:  awsv1.ErrorClassLoaderError,
+	}
 }
