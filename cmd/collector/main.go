@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -97,8 +98,8 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) err
 			snapshotCfg = plan.snapshot
 			snapshotWalk, snapshotResume = snapshotMode(plan.protocol, plan.continuation)
 			if !snapshotResume {
-				result, outcomeDigest, err = runCollectWithTimeout(func() (sdk.Result, string, error) {
-					return collectStdioPlan(plan)
+				result, outcomeDigest, err = runCollectWithTimeout(func(ctx context.Context) (sdk.Result, string, error) {
+					return collectStdioPlan(ctx, plan)
 				}, limits)
 			}
 		}
@@ -215,54 +216,6 @@ func collectWithTimeout(inputPath, sourceURI, previousDigest string, limits coll
 	}, limits)
 }
 
-// runWithTimeout bounds one claim's wall time whatever the entry mode: a
-// collection that outruns limits.ClaimTimeoutSeconds fails the run instead
-// of emitting late evidence. Limits reaching here always carry a positive
-// timeout (flag parsing and nestedLimits default per field), so the bound
-// is never accidentally zero.
-func runWithTimeout(work func() (sdk.Result, error), limits collector.ResourceUse) (sdk.Result, error) {
-	type outcome struct {
-		result sdk.Result
-		err    error
-	}
-	done := make(chan outcome, 1)
-	go func() {
-		result, err := work()
-		done <- outcome{result: result, err: err}
-	}()
-	timeout := time.Duration(limits.ClaimTimeoutSeconds) * time.Second
-	select {
-	case finished := <-done:
-		return finished.result, finished.err
-	case <-time.After(timeout):
-		return sdk.Result{}, fmt.Errorf("claim wall-time bound of %d seconds exceeded", limits.ClaimTimeoutSeconds)
-	}
-}
-
-// runCollectWithTimeout is the digest-carrying form of runWithTimeout for
-// the SDK stdio path: the typed-evidence digest travels back through the
-// channel alongside the result, so no shared variable crosses the timeout
-// goroutine boundary.
-func runCollectWithTimeout(work func() (sdk.Result, string, error), limits collector.ResourceUse) (sdk.Result, string, error) {
-	type outcome struct {
-		result sdk.Result
-		digest string
-		err    error
-	}
-	done := make(chan outcome, 1)
-	go func() {
-		result, digest, err := work()
-		done <- outcome{result: result, digest: digest, err: err}
-	}()
-	timeout := time.Duration(limits.ClaimTimeoutSeconds) * time.Second
-	select {
-	case finished := <-done:
-		return finished.result, finished.digest, finished.err
-	case <-time.After(timeout):
-		return sdk.Result{}, "", fmt.Errorf("claim wall-time bound of %d seconds exceeded", limits.ClaimTimeoutSeconds)
-	}
-}
-
 // stdioPlan is a parsed SDK host request: everything parseSDKStdio learns
 // from stdin before the wall-time bound starts covering the collection. A
 // request with source.input runs the local file mode; a host activation
@@ -370,9 +323,9 @@ func parseSDKStdio(stdin io.Reader) (stdioPlan, error) {
 // collectStdioPlan runs the file read and Collect for a parsed request
 // under the caller's wall-time bound. Live-mode plans list live AWS
 // resources and Collect the built report instead.
-func collectStdioPlan(plan stdioPlan) (sdk.Result, string, error) {
+func collectStdioPlan(ctx context.Context, plan stdioPlan) (sdk.Result, string, error) {
 	if plan.liveMode {
-		return collectLivePlan(plan)
+		return collectLivePlan(ctx, plan)
 	}
 	file, err := os.Open(plan.inputPath)
 	if err != nil {

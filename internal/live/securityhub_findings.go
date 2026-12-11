@@ -51,6 +51,11 @@ func securityHubAllProductFindings(
 	if budget == nil {
 		budget = newSecurityHubFindingBudget(cfg)
 	}
+	// Spend from a fork and commit only after every product read succeeds: a
+	// throttle on a later product fails the loader, and the end-of-pass retry
+	// must start from the budget this attempt began with.
+	claim := budget
+	budget = claim.fork()
 	perProductCap := cfg.effectiveMaxPerProduct()
 	products := cfg.effectiveProducts()
 	seenDedup := make(map[string]struct{})
@@ -70,6 +75,7 @@ func securityHubAllProductFindings(
 			break
 		}
 	}
+	claim.commit(budget)
 	return findings, denials, nil
 }
 

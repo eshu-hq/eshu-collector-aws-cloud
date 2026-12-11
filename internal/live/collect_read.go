@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2025-2026 eshu-hq
+
+package live
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
+)
+
+// Read passes, recorded as the "pass" field on each service read log line.
+const (
+	readRoundInitial          = "initial"
+	readRoundEndRetry         = "end_of_pass_retry"
+	readOutcomeOK             = "ok"
+	readOutcomeOptionalDenial = "optional_denial"
+)
+
+// readService runs one service-region read and leaves exactly one structured
+// log line for it: account_id, service, region, pass, duration_ms, the outcome class
+// (ok, optional_denial, or the bounded loader error class), and error_code.
+// When the claim deadline expired while the read was in flight it also logs
+// that service by name, so an operator can tell which read the budget died
+// in. It reports whether the deadline hit during this read.
+func (c Collector) readService(ctx context.Context, accountID string, reader regionReader, service, region, pass string, load Loader) (listed []collector.Record, deadlineHit bool, err error) {
+	start := time.Now()
+	listed, err = load(ctx, reader.cfg, reader.identity)
+	outcome, code := readOutcome(err)
+	log := c.logger().With("account_id", accountID, "service", service, "region", region, "pass", pass)
+	attrs := []any{"duration_ms", time.Since(start).Milliseconds(), "outcome", outcome, "error_code", code}
+	if err != nil && outcome != readOutcomeOptionalDenial {
+		log.Warn("service read", attrs...)
+	} else {
+		log.Info("service read", attrs...)
+	}
+	if ctx.Err() != nil {
+		log.Warn("claim budget exhausted during service read", "service_in_flight", service)
+		deadlineHit = true
+	}
+	return listed, deadlineHit, err
+}
+
+// readOutcome bounds one read result to a log outcome class and error code.
+func readOutcome(err error) (outcome, code string) {
+	if err == nil {
+		return readOutcomeOK, ""
+	}
+	var denied *optionalReadDenied
+	if errors.As(err, &denied) && len(denied.denials) > 0 {
+		return readOutcomeOptionalDenial, ""
+	}
+	return loaderErrorClass(err)
+}

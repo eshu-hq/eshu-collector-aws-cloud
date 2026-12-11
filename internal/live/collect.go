@@ -5,13 +5,14 @@ package live
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
@@ -44,8 +45,16 @@ type Collector struct {
 	// Config carries one; nil fails closed on such scopes. Production wires
 	// AssumeScopeRole (STS AssumeRole with the scope external ID).
 	AssumeRole func(ctx context.Context, base aws.Config, roleARN, externalID string) (aws.Config, error)
-	// Now supplies the report timestamp; nil selects time.Now.
+	// Now supplies the report and finding-window timestamps; nil selects
+	// time.Now. The claim budget always uses the real clock.
 	Now func() time.Time
+	// Backoff overrides the SDK's jittered exponential backoff between
+	// attempts; nil selects it, capped at Config.Retry's max backoff. Tests
+	// inject a zero-delay backoff so retries run without real sleeps.
+	Backoff retry.BackoffDelayer
+	// Logger receives the end-of-pass retry and claim-budget signals; nil
+	// selects slog.Default.
+	Logger *slog.Logger
 }
 
 // Outcome is one live collection pass: the report built from every service
@@ -98,11 +107,23 @@ func (c Collector) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (c Collector) loadConfig(ctx context.Context, region string) (aws.Config, error) {
-	if c.LoadConfig != nil {
-		return c.LoadConfig(ctx, region)
+// loadRegionConfig resolves one region's config with the effective retry
+// policy installed. The injected LoadConfig seam returns a finished config
+// and the policy is applied on top; the ambient path loads twice so the
+// credential-resolution STS clients retry under the same policy.
+func (c Collector) loadRegionConfig(ctx context.Context, config Config, region string) (aws.Config, retrySettings, error) {
+	if c.LoadConfig == nil {
+		return loadAmbientRetryConfig(ctx, region, config.Retry, c.Backoff)
 	}
-	return loadAmbientConfig(ctx, region)
+	cfg, err := c.LoadConfig(ctx, region)
+	if err != nil {
+		return aws.Config{}, retrySettings{}, err
+	}
+	cfg, settings, err := applyRetry(cfg, config.Retry, c.Backoff)
+	if err != nil {
+		return aws.Config{}, retrySettings{}, fmt.Errorf("retry settings: %w", err)
+	}
+	return cfg, settings, nil
 }
 
 func (c Collector) loaders() map[string]Loader {
@@ -117,6 +138,11 @@ func (c Collector) loaders() map[string]Loader {
 // pass keeps going, so one denied API never wipes the evidence the other
 // services returned. When every pair fails the report would be an empty
 // success that retires good evidence, so CollectReport errors instead.
+//
+// ctx carries the collection deadline. Throttled pairs get one more read at
+// the end of their region's pass while the budget allows (collect_retry.go),
+// and once ctx expires the remaining pairs degrade to warnings instead of
+// failing the claim.
 func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, error) {
 	registry := c.loaders()
 	if c.Loaders == nil {
@@ -141,36 +167,18 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 	}
 	outcome := newEmptyOutcome()
 	ordinaryFailure := false
+	// inFlight names the first service whose read the claim deadline cut
+	// off, so every later skip line says where the budget died.
+	inFlight := ""
 	for i, region := range config.Regions {
-		cfg, err := c.loadConfig(ctx, region)
-		if err != nil {
-			return Outcome{}, fmt.Errorf("live %s: %w", region, err)
-		}
-		assumed := config.RoleARN != ""
-		if assumed {
-			if c.AssumeRole == nil {
-				return Outcome{}, fmt.Errorf("live %s: scope carries a role but no assume-role implementation is wired", region)
-			}
-			cfg, err = c.AssumeRole(ctx, cfg, config.RoleARN, config.ExternalID)
-			if err != nil {
-				return Outcome{}, fmt.Errorf("live %s: assume scope role: %w", region, err)
+		var reader regionReader
+		if ctx.Err() == nil {
+			var err error
+			if reader, err = c.openRegion(ctx, config, region); err != nil && ctx.Err() == nil {
+				return Outcome{}, err
 			}
 		}
-		cfg.Region = region
-		verify := c.VerifyIdentity
-		if verify == nil {
-			verify = callerIdentity
-		}
-		identity, err := verify(ctx, cfg)
-		if err != nil || identity.AccountID == "" || identity.Partition == "" {
-			return Outcome{}, verifyError(region, assumed, config.RoleARN, fmt.Errorf("live AWS account verification failed"))
-		}
-		if identity.AccountID != config.AccountID {
-			return Outcome{}, verifyError(region, assumed, config.RoleARN, fmt.Errorf("live AWS credentials do not match configured account"))
-		}
-		if identity.Partition != partitionForRegion(region) {
-			return Outcome{}, fmt.Errorf("live AWS caller partition does not match configured region %s", region)
-		}
+		var deferred []deferredService
 		for _, service := range config.Services {
 			if i > 0 && globalServices[service] {
 				continue
@@ -179,32 +187,30 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 			if !ok {
 				return Outcome{}, fmt.Errorf("live service %q has no loader", service)
 			}
-			listed, err := load(ctx, cfg, identity)
-			if err != nil {
-				var denied *optionalReadDenied
-				if errors.As(err, &denied) && len(denied.denials) > 0 {
-					outcome.Warnings = append(outcome.Warnings, fmt.Sprintf("%s/%s: %s", service, region, denied.Error()))
-					for _, entry := range denied.denials {
-						outcome.WarningObservations = append(outcome.WarningObservations, collector.WarningObservation{
-							Boundary:    collector.Boundary{AccountID: config.AccountID, Region: region, ServiceKind: service},
-							WarningKind: optionalDenialWarningKind(entry), ErrorClass: optionalDenialErrorClass(entry),
-							Message:        optionalDenialMessage(entry),
-							SourceRecordID: entry.operation + ":" + entry.resource,
-							Attributes:     optionalDenialAttributes(entry),
-						})
-					}
-				} else {
-					ordinaryFailure = true
-					outcome.Warnings = append(outcome.Warnings, fmt.Sprintf("%s/%s: %s", service, region, firstLine(err.Error())))
-					observation := loaderFailedObservation(service, region, err)
-					observation.Boundary.AccountID = config.AccountID
-					outcome.WarningObservations = append(outcome.WarningObservations, observation)
-					continue
-				}
+			if ctx.Err() != nil {
+				c.logger().Warn("claim budget exhausted; service not read", "account_id", config.AccountID, "service", service, "region", region, "service_in_flight", inFlight)
+				outcome.recordBudgetExhausted(config.AccountID, service, region)
+				ordinaryFailure = true
+				continue
 			}
-			for _, item := range listed {
-				outcome.appendRecordObservations(item, config.AccountID)
+			listed, deadlineHit, err := c.readService(ctx, config.AccountID, reader, service, region, readRoundInitial, load)
+			if deadlineHit && inFlight == "" {
+				inFlight = service
 			}
+			if err != nil && isThrottledFailure(err) {
+				deferred = append(deferred, deferredService{service: service, load: load, err: err})
+				continue
+			}
+			if outcome.recordServiceResult(config.AccountID, service, region, listed, err) {
+				ordinaryFailure = true
+			}
+		}
+		retryFailed, retryInFlight := c.retryThrottled(ctx, &outcome, config.AccountID, region, reader, deferred)
+		if retryFailed {
+			ordinaryFailure = true
+		}
+		if inFlight == "" {
+			inFlight = retryInFlight
 		}
 	}
 	if outcome.readNothing() && len(outcome.Warnings) > 0 && (ordinaryFailure || len(outcome.WarningObservations) == 0) {

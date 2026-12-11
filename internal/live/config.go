@@ -81,6 +81,10 @@ type Config struct {
 	SecurityHubFindings SecurityHubFindingsConfig
 	Inspector2Findings  Inspector2FindingsConfig
 	TrustedAdvisor      TrustedAdvisorConfig
+	// Retry carries the optional retry.max_attempts and
+	// retry.max_backoff_seconds overrides; zero fields defer to the
+	// environment and then the defaults (see retry.go).
+	Retry RetryConfig
 }
 
 // Supported reports whether name is a live-read service.
@@ -155,6 +159,10 @@ func ParseConfig(config map[string]any) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	retryConfig, err := parseRetryConfig(config)
+	if err != nil {
+		return Config{}, err
+	}
 	roleARN, externalID, err := parseCredentials(config, account)
 	if err != nil {
 		return Config{}, err
@@ -179,6 +187,7 @@ func ParseConfig(config map[string]any) (Config, error) {
 	parsed.SecurityHubFindings = shFindings
 	parsed.Inspector2Findings = inspFindings
 	parsed.TrustedAdvisor = taConfig
+	parsed.Retry = retryConfig
 	return parsed, nil
 }
 

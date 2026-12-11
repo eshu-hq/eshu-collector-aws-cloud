@@ -21,17 +21,40 @@ import (
 // It also reports the typed-evidence digest so freshness keys off typed
 // facts instead of the transitional snapshot fact; a previous digest that
 // matches short-circuits to unchanged with no facts.
-func collectLivePlan(plan stdioPlan) (sdk.Result, string, error) {
-	return collectLivePlanWithLookup(plan, os.LookupEnv)
+func collectLivePlan(ctx context.Context, plan stdioPlan) (sdk.Result, string, error) {
+	return collectLiveWith(ctx, plan, os.LookupEnv, live.Collector{AssumeRole: live.AssumeScopeRole})
 }
 
-func collectLivePlanWithLookup(plan stdioPlan, lookup func(string) (string, bool)) (sdk.Result, string, error) {
+// liveCollectionDeadline bounds AWS reads so fact building and emission
+// still fit inside the claim. It is the earlier of the wall-time bound (hard)
+// and the host claim deadline (zero means none), minus a reserve of
+// max(10s, 10% of the claim timeout). Reads that outlast it degrade into
+// partial-result warnings instead of failing the whole claim at the hard
+// bound.
+func liveCollectionDeadline(hard, claimDeadline time.Time, claimTimeoutSeconds int) time.Time {
+	deadline := hard
+	if !claimDeadline.IsZero() && claimDeadline.Before(deadline) {
+		deadline = claimDeadline
+	}
+	reserve := max(10*time.Second, time.Duration(claimTimeoutSeconds)*time.Second/10)
+	return deadline.Add(-reserve)
+}
+
+// collectLiveWith runs one live claim with the given collector under the
+// collection deadline derived from ctx (the wall-time bound) and the claim.
+func collectLiveWith(ctx context.Context, plan stdioPlan, lookup func(string) (string, bool), reader live.Collector) (sdk.Result, string, error) {
 	key, err := resolveLiveRedactionKey(plan.live, lookup)
 	if err != nil {
 		return sdk.Result{}, "", err
 	}
 	plan.live.RedactionKey = key
-	outcome, err := live.Collector{AssumeRole: live.AssumeScopeRole}.CollectReport(context.Background(), plan.live)
+	hard, bounded := ctx.Deadline()
+	if !bounded {
+		hard = time.Now().Add(time.Duration(plan.live.Limits.ClaimTimeoutSeconds) * time.Second)
+	}
+	collectCtx, cancel := context.WithDeadline(ctx, liveCollectionDeadline(hard, plan.claim.Deadline, plan.live.Limits.ClaimTimeoutSeconds))
+	defer cancel()
+	outcome, err := reader.CollectReport(collectCtx, plan.live)
 	if err != nil {
 		return sdk.Result{}, "", err
 	}

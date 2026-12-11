@@ -21,12 +21,35 @@ func stubAWSConfig(t *testing.T, handler http.Handler) aws.Config {
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
+	client := server.Client()
+	client.Transport = hideBodyWriterTo{base: client.Transport}
 	return aws.Config{
-		Region: "us-east-1", BaseEndpoint: aws.String(server.URL), HTTPClient: server.Client(), RetryMaxAttempts: 1,
+		Region: "us-east-1", BaseEndpoint: aws.String(server.URL), HTTPClient: client, RetryMaxAttempts: 1,
 		Credentials: aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
 			return aws.Credentials{AccessKeyID: "test", SecretAccessKey: "test"}, nil
 		}),
 	}
+}
+
+// hideBodyWriterTo hides the request body's WriterTo from net/http. The SDK
+// closes a request body as soon as response headers arrive, and smithy-go's
+// closed body returns io.EOF from WriteTo as an error. net/http's request
+// writer drains the body once more after the declared bytes through
+// io.Copy(io.Discard, body), which prefers WriterTo, so a stub that answers
+// before the writer reaches that drain made the transport close the
+// connection mid-response ("use of closed network connection"). Reading
+// through Read treats the closed body as an ordinary EOF.
+type hideBodyWriterTo struct {
+	base http.RoundTripper
+}
+
+// RoundTrip forwards a clone of req whose body exposes only Read and Close.
+func (h hideBodyWriterTo) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Body != nil && req.Body != http.NoBody {
+		req = req.Clone(req.Context())
+		req.Body = struct{ io.ReadCloser }{req.Body}
+	}
+	return h.base.RoundTrip(req)
 }
 
 func serveJSON(t *testing.T, body string) http.HandlerFunc {
