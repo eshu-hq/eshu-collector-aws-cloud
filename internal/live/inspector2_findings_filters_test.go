@@ -128,15 +128,20 @@ type inspector2FilterRun struct {
 	emitted      []string
 	posture      any
 	accountAttrs map[string]any
-	requestBody  string
-	effects      []string
+	// requestBody is the first ListFindings request, always the posture
+	// stream's; requests holds every ListFindings request in arrival order.
+	requestBody string
+	requests    []map[string]any
+	effects     []string
+	denials     []optionalDenial
+	findings    []collector.SecurityFindingObservation
+	postures    []collector.VulnerabilityPostureObservation
 }
 
 func runInspector2WithFixture(t *testing.T, findingsCfg Inspector2FindingsConfig) inspector2FilterRun {
 	t.Helper()
-	return runInspector2WithFindingsHandler(t, findingsCfg, func(w http.ResponseWriter, r *http.Request, _ map[string]any) {
-		serveJSON(t, inspector2PostureFixtureFindingsJSON())(w, r)
-	})
+	stub := newInspector2CriteriaStub(t, inspector2PostureFixtureFindingsJSON(), 100)
+	return runInspector2WithFindingsHandler(t, findingsCfg, stub.handle)
 }
 
 // runInspector2WithFindingsHandler runs listInspector2WithConfig against the
@@ -145,10 +150,17 @@ func runInspector2WithFixture(t *testing.T, findingsCfg Inspector2FindingsConfig
 // request body is decoded once by the stub and passed to the handler.
 func runInspector2WithFindingsHandler(t *testing.T, findingsCfg Inspector2FindingsConfig, findingsHandler func(http.ResponseWriter, *http.Request, map[string]any)) inspector2FilterRun {
 	t.Helper()
+	return runInspector2WithBudget(t, findingsCfg, newInspector2FindingBudget(findingsCfg), findingsHandler)
+}
+
+// runInspector2WithBudget is runInspector2WithFindingsHandler with an explicit
+// claim budget, so tests can start from a partly or fully spent claim.
+func runInspector2WithBudget(t *testing.T, findingsCfg Inspector2FindingsConfig, budget *findingBudget, findingsHandler func(http.ResponseWriter, *http.Request, map[string]any)) inspector2FilterRun {
+	t.Helper()
 
 	var (
 		mu       sync.Mutex
-		listBody map[string]any
+		requests []map[string]any
 	)
 	cfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -162,20 +174,22 @@ func runInspector2WithFindingsHandler(t *testing.T, findingsCfg Inspector2Findin
 			body := map[string]any{}
 			mustDecodeJSON(t, r, &body)
 			mu.Lock()
-			listBody = body
+			requests = append(requests, body)
 			mu.Unlock()
 			findingsHandler(w, r, body)
 		default:
 			w.WriteHeader(http.StatusBadRequest)
 		}
 	}))
-	rows, err := listInspector2WithConfig(context.Background(), cfg, VerifiedIdentity{AccountID: "111122223333", Partition: "aws"}, findingsCfg, time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC))
+	rows, err := listInspector2WithBudget(context.Background(), cfg, VerifiedIdentity{AccountID: "111122223333", Partition: "aws"}, findingsCfg, budget, time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC))
 	var denied *optionalReadDenied
 	if err != nil && !errors.As(err, &denied) {
 		t.Fatalf("listInspector2WithConfig() error = %v", err)
 	}
 	var effects []string
+	var denials []optionalDenial
 	if denied != nil {
+		denials = denied.denials
 		for _, denial := range denied.denials {
 			effects = append(effects, denial.effect)
 		}
@@ -183,16 +197,26 @@ func runInspector2WithFindingsHandler(t *testing.T, findingsCfg Inspector2Findin
 	if len(rows) != 1 || rows[0].Resource == nil {
 		t.Fatalf("rows = %+v, want exactly one aws_inspector2_account row", rows)
 	}
-	raw, err := json.Marshal(listBody)
-	if err != nil {
-		t.Fatal(err)
+	mu.Lock()
+	defer mu.Unlock()
+	var first string
+	if len(requests) > 0 {
+		raw, err := json.Marshal(requests[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		first = string(raw)
 	}
 	return inspector2FilterRun{
 		emitted:      findingIDSuffixes(rows[0].SecurityFindings),
 		posture:      rows[0].VulnerabilityPostures,
 		accountAttrs: rows[0].Resource.Attributes,
-		requestBody:  string(raw),
+		requestBody:  first,
+		requests:     requests,
 		effects:      effects,
+		denials:      denials,
+		findings:     rows[0].SecurityFindings,
+		postures:     rows[0].VulnerabilityPostures,
 	}
 }
 
@@ -208,8 +232,10 @@ func findingIDSuffixes(findings []collector.SecurityFindingObservation) []string
 // TestInspector2ResourceTypeAndExploitFiltersNarrowEmissionOnly proves the
 // emission filters leave aws_inspector2_account totals and the per-resource
 // cloud_resource_vulnerability_posture rollups identical to an unfiltered run,
-// and that the ListFindings request still carries the unfiltered active-account
-// criteria because that stream is also the posture fold's only input.
+// and that the first ListFindings request, the posture stream's, still carries
+// only the unfiltered active-account criteria because that stream is the
+// posture fold's only input. Emission streams are covered in
+// inspector2_findings_streams_test.go.
 func TestInspector2ResourceTypeAndExploitFiltersNarrowEmissionOnly(t *testing.T) {
 	t.Parallel()
 

@@ -4,98 +4,111 @@
 package live
 
 import (
-	"fmt"
-	"net/http"
 	"reflect"
 	"strings"
 	"testing"
+
+	securityfindingv1 "github.com/eshu-hq/eshu-sdk/factschema/securityfinding/v1"
 )
 
-// inspector2PagedFindingsHandler serves a four-page ListFindings stream sorted
-// by Inspector score descending: pages 1-3 hold only higher-scored ECR image
-// findings and page 4 holds the lower-scored EC2 findings, the shape that
-// starves EC2 under a tight cap.
-func inspector2PagedFindingsHandler(t *testing.T) func(http.ResponseWriter, *http.Request, map[string]any) {
-	t.Helper()
-	finding := func(id, resourceType, resourceID string, score float64) string {
-		return fmt.Sprintf(`{"awsAccountId":"111122223333","findingArn":"arn:aws:inspector2:us-east-1:111122223333:finding/%s","type":"PACKAGE_VULNERABILITY","title":"t","severity":"HIGH","status":"ACTIVE","inspectorScore":%.1f,"firstObservedAt":1765375200,"lastObservedAt":1765378800,"resources":[{"type":%q,"id":%q,"region":"us-east-1"}]}`,
-			id, score, resourceType, resourceID)
-	}
-	pages := map[string]string{
-		"": `{"findings":[` + finding("f-ecr-1", "AWS_ECR_CONTAINER_IMAGE", "sha256:img1", 9.9) + `,` +
-			finding("f-ecr-2", "AWS_ECR_CONTAINER_IMAGE", "sha256:img2", 9.8) + `],"nextToken":"p2"}`,
-		"p2": `{"findings":[` + finding("f-ecr-3", "AWS_ECR_CONTAINER_IMAGE", "sha256:img3", 9.7) + `],"nextToken":"p3"}`,
-		"p3": `{"findings":[` + finding("f-ecr-4", "AWS_ECR_CONTAINER_IMAGE", "sha256:img4", 9.6) + `],"nextToken":"p4"}`,
-		"p4": `{"findings":[` + finding("f-ec2-1", "AWS_EC2_INSTANCE", "i-0live1", 5.0) + `,` +
-			finding("f-ec2-2", "AWS_EC2_INSTANCE", "i-0live2", 4.0) + `]}`,
-	}
-	return func(w http.ResponseWriter, r *http.Request, body map[string]any) {
-		token := fmt.Sprint(body["nextToken"])
-		if body["nextToken"] == nil {
-			token = ""
-		}
-		page, ok := pages[token]
-		if !ok {
-			t.Errorf("unexpected nextToken %q", token)
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		serveJSON(t, page)(w, r)
-	}
+// inspector2StarvationFindings is a six-finding account sorted by Inspector
+// score descending: four higher-scored ECR image findings, then two
+// lower-scored EC2 findings. With one finding per page the unfiltered stream
+// needs six pages, and EC2 only appears on pages five and six.
+func inspector2StarvationFindings() string {
+	return stubFindingsDoc(
+		stubFindingJSON("f-ecr-1", "HIGH", 9.9, "AWS_ECR_CONTAINER_IMAGE"),
+		stubFindingJSON("f-ecr-2", "HIGH", 9.8, "AWS_ECR_CONTAINER_IMAGE"),
+		stubFindingJSON("f-ecr-3", "HIGH", 9.7, "AWS_ECR_CONTAINER_IMAGE"),
+		stubFindingJSON("f-ecr-4", "HIGH", 9.6, "AWS_ECR_CONTAINER_IMAGE"),
+		stubFindingJSON("f-ec2-1", "HIGH", 5.0, "AWS_EC2_INSTANCE"),
+		stubFindingJSON("f-ec2-2", "HIGH", 4.0, "AWS_EC2_INSTANCE"),
+	)
 }
 
 // TestInspector2ResourceTypesLetLiveFindingsSurviveTheCap proves the operator
-// outcome resource_types exists for. The unfiltered stream spends a cap of 2
-// on higher-scored ECR findings and never emits EC2. resource_types=[EC2]
-// emits both EC2 findings when max_finding_pages reaches page 4, and emits
-// none, with the pagination-cap-truncated warning, when it stops at page 3:
-// the filter is local, so it cannot read past the page bound. Posture stays
-// identical between the filtered and unfiltered run at the same page bound.
+// outcome resource_types exists for, including past the posture stream's
+// page bound. The unfiltered stream spends a cap of 2 on higher-scored ECR
+// findings and never emits EC2. resource_types=[EC2] reads dedicated
+// ListFindings streams, so it emits both EC2 findings even when
+// max_finding_pages stops the shared posture stream at page 3 of 6: posture is
+// truncated and says so, emission is unaffected, and posture and account
+// attributes stay identical to the unfiltered run at the same bound.
 func TestInspector2ResourceTypesLetLiveFindingsSurviveTheCap(t *testing.T) {
 	t.Parallel()
 
 	ec2 := []string{"AWS_EC2_INSTANCE"}
-	handler := inspector2PagedFindingsHandler(t)
-	run := func(cfg Inspector2FindingsConfig) inspector2FilterRun {
-		return runInspector2WithFindingsHandler(t, cfg, handler)
+	run := func(cfg Inspector2FindingsConfig) (inspector2FilterRun, *inspector2CriteriaStub) {
+		stub := newInspector2CriteriaStub(t, inspector2StarvationFindings(), 1)
+		return runInspector2WithFindingsHandler(t, cfg, stub.handle), stub
 	}
 
-	unfiltered4 := run(Inspector2FindingsConfig{MaxFindings: 2, MaxFindingPages: 4})
-	if want := []string{"f-ecr-1", "f-ecr-2"}; !reflect.DeepEqual(unfiltered4.emitted, want) {
-		t.Fatalf("unfiltered cap=2 emitted = %v, want only ECR %v", unfiltered4.emitted, want)
+	unfiltered6, _ := run(Inspector2FindingsConfig{MaxFindings: 2, MaxFindingPages: 6})
+	if want := []string{"f-ecr-1", "f-ecr-2"}; !reflect.DeepEqual(unfiltered6.emitted, want) {
+		t.Fatalf("unfiltered cap=2 emitted = %v, want only ECR %v", unfiltered6.emitted, want)
 	}
-	for _, id := range unfiltered4.emitted {
+	for _, id := range unfiltered6.emitted {
 		if strings.Contains(id, "ec2") {
 			t.Fatalf("unfiltered cap=2 emitted EC2 finding %q; ECR must starve it", id)
 		}
 	}
 
-	filtered4 := run(Inspector2FindingsConfig{MaxFindings: 2, MaxFindingPages: 4, ResourceTypes: ec2})
-	if want := []string{"f-ec2-1", "f-ec2-2"}; !reflect.DeepEqual(filtered4.emitted, want) {
-		t.Fatalf("resource_types=[EC2] pages=4 emitted = %v, want %v", filtered4.emitted, want)
+	filtered6, _ := run(Inspector2FindingsConfig{MaxFindings: 2, MaxFindingPages: 6, ResourceTypes: ec2})
+	if want := []string{"f-ec2-1", "f-ec2-2"}; !reflect.DeepEqual(filtered6.emitted, want) {
+		t.Fatalf("resource_types=[EC2] pages=6 emitted = %v, want %v", filtered6.emitted, want)
 	}
-	if len(filtered4.effects) != 0 {
-		t.Fatalf("pages=4 effects = %v, want no warnings (stream fully read)", filtered4.effects)
+	if len(filtered6.effects) != 0 {
+		t.Fatalf("pages=6 effects = %v, want no warnings (every stream fully read)", filtered6.effects)
 	}
-	if !reflect.DeepEqual(filtered4.posture, unfiltered4.posture) {
-		t.Fatalf("posture changed under resource_types at pages=4:\n got=%+v\nwant=%+v", filtered4.posture, unfiltered4.posture)
-	}
-	if filtered4.requestBody != unfiltered4.requestBody {
-		t.Fatalf("ListFindings request changed under filter:\n got=%s\nwant=%s", filtered4.requestBody, unfiltered4.requestBody)
-	}
+	assertInspector2PostureUnchanged(t, "pages=6", filtered6, unfiltered6)
 
-	unfiltered3 := run(Inspector2FindingsConfig{MaxFindings: 2, MaxFindingPages: 3})
-	filtered3 := run(Inspector2FindingsConfig{MaxFindings: 2, MaxFindingPages: 3, ResourceTypes: ec2})
-	if len(filtered3.emitted) != 0 {
-		t.Fatalf("resource_types=[EC2] pages=3 emitted = %v, want none (EC2 is on page 4)", filtered3.emitted)
+	// The inversion of the pre-ruling behavior: at pages=3 the shared posture
+	// stream stops before EC2 (page 5), yet the dedicated EC2 streams still
+	// emit both findings.
+	unfiltered3, _ := run(Inspector2FindingsConfig{MaxFindings: 2, MaxFindingPages: 3})
+	filtered3, _ := run(Inspector2FindingsConfig{MaxFindings: 2, MaxFindingPages: 3, ResourceTypes: ec2})
+	if want := []string{"f-ec2-1", "f-ec2-2"}; !reflect.DeepEqual(filtered3.emitted, want) {
+		t.Fatalf("resource_types=[EC2] pages=3 emitted = %v, want %v (dedicated stream reads past the posture bound)", filtered3.emitted, want)
 	}
 	if !reflect.DeepEqual(filtered3.effects, []string{"pagination-cap-truncated"}) {
-		t.Fatalf("pages=3 effects = %v, want [pagination-cap-truncated]", filtered3.effects)
+		t.Fatalf("pages=3 effects = %v, want only the posture pagination-cap-truncated warning", filtered3.effects)
 	}
-	if !reflect.DeepEqual(filtered3.posture, unfiltered3.posture) {
-		t.Fatalf("posture changed under resource_types at pages=3:\n got=%+v\nwant=%+v", filtered3.posture, unfiltered3.posture)
+	if _, tagged := filtered3.denials[0].attributes["stream"]; tagged {
+		t.Fatalf("posture truncation warning carries stream attribute %v; only emission warnings are tagged", filtered3.denials[0].attributes)
 	}
-	if !reflect.DeepEqual(filtered3.accountAttrs, unfiltered3.accountAttrs) {
-		t.Fatalf("account attributes changed under resource_types at pages=3:\n got=%+v\nwant=%+v", filtered3.accountAttrs, unfiltered3.accountAttrs)
+	assertInspector2PostureUnchanged(t, "pages=3", filtered3, unfiltered3)
+	if !anyInspector2PostureTruncated(filtered3) {
+		t.Fatalf("pages=3 posture rows are not truncated: %+v", filtered3.postures)
 	}
+}
+
+// assertInspector2PostureUnchanged fails unless the filtered run's posture
+// rows, account attributes, and first (posture) ListFindings request are
+// identical to the unfiltered run's, and that request carries no resourceType
+// or severity criterion.
+func assertInspector2PostureUnchanged(t *testing.T, label string, filtered, unfiltered inspector2FilterRun) {
+	t.Helper()
+	if !reflect.DeepEqual(filtered.posture, unfiltered.posture) {
+		t.Fatalf("%s: posture changed under resource_types:\n got=%+v\nwant=%+v", label, filtered.posture, unfiltered.posture)
+	}
+	if !reflect.DeepEqual(filtered.accountAttrs, unfiltered.accountAttrs) {
+		t.Fatalf("%s: account attributes changed under resource_types:\n got=%+v\nwant=%+v", label, filtered.accountAttrs, unfiltered.accountAttrs)
+	}
+	if filtered.requestBody != unfiltered.requestBody {
+		t.Fatalf("%s: posture ListFindings request changed under filter:\n got=%s\nwant=%s", label, filtered.requestBody, unfiltered.requestBody)
+	}
+	for _, banned := range []string{"resourceType", "severity", "exploitAvailable"} {
+		if strings.Contains(filtered.requestBody, banned) {
+			t.Fatalf("%s: posture request carries %q criteria: %s", label, banned, filtered.requestBody)
+		}
+	}
+}
+
+func anyInspector2PostureTruncated(run inspector2FilterRun) bool {
+	for _, p := range run.postures {
+		if p.Truncated != nil && *p.Truncated && p.ScanStatus == securityfindingv1.ScanStatusTruncated {
+			return true
+		}
+	}
+	return false
 }

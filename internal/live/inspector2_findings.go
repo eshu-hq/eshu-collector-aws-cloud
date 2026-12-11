@@ -31,16 +31,30 @@ func configureInspector2Loader(registry map[string]Loader, cfg Config, now func(
 	})
 }
 
-// inspector2StreamFindings paginates ALL active findings for the region up to
+// inspector2StreamFindings runs the shared posture stream and, when
+// resource_types is set, the dedicated emission streams.
+//
+// The posture stream paginates ALL active findings for the region up to
 // cfg.effectiveMaxFindingPages(), folding every deduplicated active finding
-// into acc for per-resource cloud_resource_vulnerability_posture rollups while
-// emitting bounded, filtered cloud_security_finding observations under budget.
-// Emission filters (severity, lookback, fix_available, exploit_available,
-// resource_types) apply before the cap check, so a narrow filter spends the
-// cap only on matching findings while posture still sees every active finding.
-// When pagination terminates early (page limit, token cycle, or AccessDenied),
-// acc is explicitly marked truncated so affected posture facts report
-// scan_status="TRUNCATED" and truncated=true.
+// into acc for per-resource cloud_resource_vulnerability_posture rollups. Its
+// request is always the unfiltered active-account query, so posture never
+// depends on emission filters. When pagination terminates early (page limit,
+// token cycle, or AccessDenied), acc is explicitly marked truncated so
+// affected posture facts report scan_status="TRUNCATED" and truncated=true.
+//
+// Without resource_types the same stream also emits bounded, filtered
+// cloud_security_finding observations under budget: severity, lookback,
+// fix_available, and exploit_available apply before the cap check, so a narrow
+// filter spends the cap only on matching findings. That emission is bounded by
+// max_finding_pages like the posture fold, so a matching finding ranked past
+// the bound is never seen.
+//
+// With resource_types the posture stream emits nothing. Emission instead
+// comes only from dedicated, server-filtered ListFindings streams (see
+// inspector2StreamEmission) that are not limited by what the posture stream
+// read, and whose truncation never marks posture truncated. exploit_available,
+// fix_available, and lookback_days stay local filters: they are not sent in
+// any FilterCriteria.
 func inspector2StreamFindings(
 	ctx context.Context,
 	client *awsinspector2.Client,
@@ -56,11 +70,11 @@ func inspector2StreamFindings(
 	}
 	claimLimit, remainingClaim := budget.snapshot()
 	accountID := strings.TrimSpace(identity.AccountID)
-	// The ListFindings request stays limited to active findings for the
-	// account. cfg.ResourceTypes and cfg.ExploitAvailable are enforced locally
-	// in inspector2FindingMeetsFilters because this same stream feeds the
-	// per-resource posture fold; narrowing the request would shrink posture
-	// rollups. ListFindingAggregations account totals use a separate call.
+	// The posture request stays limited to active findings for the account:
+	// narrowing it would shrink the per-resource posture rollups.
+	// ListFindingAggregations account totals use a separate call. With
+	// resource_types, emission leaves this stream for dedicated ones.
+	emitInline := !cfg.FindingsDisabled && len(cfg.ResourceTypes) == 0
 	filters := inspector2ActiveFindingFilters(accountID)
 	sortCriteria := inspector2SortCriteria()
 	regionResource := "region:" + region
@@ -120,7 +134,7 @@ func inspector2StreamFindings(
 				acc.observeFinding(item)
 			}
 
-			if cfg.FindingsDisabled || capped {
+			if !emitInline || capped {
 				continue
 			}
 			if !inspector2FindingMeetsFilters(item, cfg, now) {
@@ -154,6 +168,17 @@ func inspector2StreamFindings(
 		}
 		seenTokens[token] = struct{}{}
 		nextToken = aws.String(token)
+	}
+
+	if !cfg.FindingsDisabled && !emitInline {
+		emission, err := inspector2StreamEmission(ctx, client, region, identity, cfg, remainingClaim, now)
+		if err != nil {
+			return nil, nil, err
+		}
+		findings = emission.findings
+		denials = append(denials, emission.denials...)
+		capped = emission.capped
+		accessDenied = emission.accessDenied
 	}
 
 	budget.consume(len(findings))
