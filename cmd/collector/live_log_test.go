@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -89,8 +90,17 @@ func TestLiveCollectorLogsToProvidedStderrOnly(t *testing.T) {
 	}
 
 	var record map[string]any
-	if err := json.Unmarshal(bytes.TrimSpace(stderr.Bytes()), &record); err != nil {
-		t.Fatalf("stderr = %q, want one JSON log record: %v", stderr.String(), err)
+	for _, line := range bytes.Split(bytes.TrimSpace(stderr.Bytes()), []byte("\n")) {
+		var candidate map[string]any
+		if err := json.Unmarshal(line, &candidate); err != nil {
+			t.Fatalf("stderr line = %q, want a JSON log record: %v", line, err)
+		}
+		if msg, ok := candidate["msg"].(string); ok && strings.Contains(msg, "foreign-account") {
+			record = candidate
+		}
+	}
+	if record == nil {
+		t.Fatalf("stderr = %q, want a foreign-account skip record", stderr.String())
 	}
 	if record["service"] != "guardduty" || record["skipped_foreign_account"] != float64(1) {
 		t.Fatalf("stderr record = %v, want the guardduty fan-out skip record", record)

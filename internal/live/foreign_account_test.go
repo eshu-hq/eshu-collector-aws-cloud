@@ -43,7 +43,8 @@ func (b *syncBuffer) lines() [][]byte {
 }
 
 // foreignSkipRecords decodes every foreign-account log record the collector
-// emitted, failing when a record is not JSON.
+// emitted, failing when a record is not JSON. Other collector records, such
+// as the per-read "service read" line, share the sink and are dropped.
 func foreignSkipRecords(t *testing.T, sink *syncBuffer) []map[string]any {
 	t.Helper()
 	var out []map[string]any
@@ -55,7 +56,9 @@ func foreignSkipRecords(t *testing.T, sink *syncBuffer) []map[string]any {
 		if err := json.Unmarshal(line, &rec); err != nil {
 			t.Fatalf("log line is not JSON: %q: %v", line, err)
 		}
-		out = append(out, rec)
+		if msg, ok := rec["msg"].(string); ok && strings.Contains(msg, "foreign-account") {
+			out = append(out, rec)
+		}
 	}
 	return out
 }
