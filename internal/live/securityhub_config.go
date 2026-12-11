@@ -17,6 +17,21 @@ const (
 	maxSecurityHubLookbackDays              = 3650
 )
 
+// securityHubKnownProducts is the exact set of Security Hub ProductName values
+// securityhub.findings.products accepts. It is deliberately separate from
+// defaultSecurityHubProducts: changing the defaults must not widen what an
+// operator may configure.
+var securityHubKnownProducts = []string{
+	"GuardDuty",
+	"Security Hub",
+	"Health",
+	"Inspector",
+	"Config",
+}
+
+// defaultSecurityHubProducts is the product allowlist used when
+// securityhub.findings.products is unset. It must stay a subset of
+// securityHubKnownProducts.
 var defaultSecurityHubProducts = []string{
 	"GuardDuty",
 	"Security Hub",
@@ -197,6 +212,11 @@ func resolveSecurityHubMinSeverity(lookups []findingIntLookup) (string, bool, er
 	return "", false, nil
 }
 
+// resolveSecurityHubProducts returns the first configured products list,
+// trimmed and deduplicated in first-seen order. Every name must exactly match
+// one of securityHubKnownProducts; an unknown name fails closed with an
+// error that names the value and lists the valid products. Empty lists, blank
+// or non-string entries, and non-list values are rejected.
 func resolveSecurityHubProducts(lookups []findingIntLookup) ([]string, bool, error) {
 	for _, entry := range lookups {
 		if entry.m == nil {
@@ -234,7 +254,22 @@ func resolveSecurityHubProducts(lookups []findingIntLookup) ([]string, bool, err
 		default:
 			return nil, false, fmt.Errorf("config %s must be a non-empty list of product names", entry.label)
 		}
+		for _, name := range items {
+			if !securityHubProductKnown(name) {
+				return nil, false, fmt.Errorf("config %s has unknown product %q; valid products are %s",
+					entry.label, name, strings.Join(securityHubKnownProducts, ", "))
+			}
+		}
 		return compactNonEmptyStrings(items...), true, nil
 	}
 	return nil, false, nil
+}
+
+func securityHubProductKnown(name string) bool {
+	for _, known := range securityHubKnownProducts {
+		if name == known {
+			return true
+		}
+	}
+	return false
 }

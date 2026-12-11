@@ -4,6 +4,7 @@
 package live
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -190,5 +191,181 @@ func TestParseConfigRejectsMalformedInspector2FindingsConfig(t *testing.T) {
 				t.Fatalf("ParseConfig(%s) error = %v, want inspector2 failure", name, err)
 			}
 		})
+	}
+}
+
+func TestParseConfigInspector2ResourceTypesAndExploitAvailable(t *testing.T) {
+	t.Parallel()
+
+	defaults, err := ParseConfig(hostConfig())
+	if err != nil {
+		t.Fatalf("ParseConfig(defaults) error = %v", err)
+	}
+	if defaults.Inspector2Findings.ResourceTypes != nil || defaults.Inspector2Findings.ExploitAvailable != nil {
+		t.Fatalf("defaults = %+v, want no resource_types or exploit_available filter", defaults.Inspector2Findings)
+	}
+
+	wantTypes := []string{"AWS_EC2_INSTANCE", "AWS_LAMBDA_FUNCTION"}
+	forms := map[string]func(c map[string]any, types any, exploit bool){
+		"nested findings snake": func(c map[string]any, types any, exploit bool) {
+			c["inspector2"] = map[string]any{"findings": map[string]any{"resource_types": types, "exploit_available": exploit}}
+		},
+		"nested findings camel": func(c map[string]any, types any, exploit bool) {
+			c["inspector2"] = map[string]any{"findings": map[string]any{"resourceTypes": types, "exploitAvailable": exploit}}
+		},
+		"inspector2 direct snake": func(c map[string]any, types any, exploit bool) {
+			c["inspector2"] = map[string]any{"resource_types": types, "exploit_available": exploit}
+		},
+		"inspector2 direct camel": func(c map[string]any, types any, exploit bool) {
+			c["inspector2"] = map[string]any{"resourceTypes": types, "exploitAvailable": exploit}
+		},
+		"source flat": func(c map[string]any, types any, exploit bool) {
+			c["source"] = map[string]any{"inspector2_resource_types": types, "inspector2_exploit_available": exploit}
+		},
+		"top-level flat": func(c map[string]any, types any, exploit bool) {
+			c["inspector2_resource_types"] = types
+			c["inspector2_exploit_available"] = exploit
+		},
+	}
+	for name, apply := range forms {
+		apply := apply
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for _, raw := range []any{
+				[]any{" AWS_EC2_INSTANCE ", "AWS_LAMBDA_FUNCTION", "AWS_EC2_INSTANCE"},
+				[]string{"AWS_EC2_INSTANCE", "AWS_LAMBDA_FUNCTION"},
+			} {
+				cfg := hostConfig()
+				apply(cfg, raw, true)
+				parsed, err := ParseConfig(cfg)
+				if err != nil {
+					t.Fatalf("ParseConfig() error = %v", err)
+				}
+				got := parsed.Inspector2Findings
+				if !reflect.DeepEqual(got.ResourceTypes, wantTypes) {
+					t.Fatalf("ResourceTypes = %v, want %v (trimmed, deduplicated, order preserved)", got.ResourceTypes, wantTypes)
+				}
+				if got.ExploitAvailable == nil || !*got.ExploitAvailable {
+					t.Fatalf("ExploitAvailable = %v, want true", got.ExploitAvailable)
+				}
+			}
+		})
+	}
+
+	every := hostConfig()
+	every["inspector2"] = map[string]any{"findings": map[string]any{
+		"resource_types":    []any{"AWS_EC2_INSTANCE", "AWS_ECR_CONTAINER_IMAGE", "AWS_ECR_REPOSITORY", "AWS_LAMBDA_FUNCTION"},
+		"exploit_available": false,
+	}}
+	parsed, err := ParseConfig(every)
+	if err != nil {
+		t.Fatalf("ParseConfig(every type) error = %v", err)
+	}
+	if len(parsed.Inspector2Findings.ResourceTypes) != 4 ||
+		parsed.Inspector2Findings.ExploitAvailable == nil || *parsed.Inspector2Findings.ExploitAvailable {
+		t.Fatalf("every type parsed = %+v", parsed.Inspector2Findings)
+	}
+}
+
+func TestParseConfigRejectsMalformedInspector2ResourceTypesAndExploitAvailable(t *testing.T) {
+	t.Parallel()
+
+	findings := func(key string, value any) func(map[string]any) {
+		return func(c map[string]any) {
+			c["inspector2"] = map[string]any{"findings": map[string]any{key: value}}
+		}
+	}
+	cases := map[string]struct {
+		mutate func(map[string]any)
+		want   string
+	}{
+		"unknown resource type":        {findings("resource_types", []any{"AWS_EC2_INSTANCE", "AWS_RDS_INSTANCE"}), "AWS_RDS_INSTANCE"},
+		"lowercase resource type":      {findings("resource_types", []any{"aws_ec2_instance"}), "aws_ec2_instance"},
+		"empty list":                   {findings("resource_types", []any{}), "resource_types"},
+		"empty string list":            {findings("resource_types", []string{}), "resource_types"},
+		"blank entry":                  {findings("resource_types", []any{"AWS_EC2_INSTANCE", "  "}), "resource_types"},
+		"non-string entry":             {findings("resource_types", []any{7.0}), "resource_types"},
+		"non-list string":              {findings("resource_types", "AWS_EC2_INSTANCE"), "resource_types"},
+		"non-list object":              {findings("resource_types", map[string]any{"a": "b"}), "resource_types"},
+		"flat unknown resource type":   {func(c map[string]any) { c["inspector2_resource_types"] = []any{"BOGUS"} }, "BOGUS"},
+		"source unknown resource type": {func(c map[string]any) { c["source"] = map[string]any{"inspector2_resource_types": []any{"BOGUS"}} }, "BOGUS"},
+		"string exploit_available":     {findings("exploit_available", "true"), "exploit_available"},
+		"numeric exploit_available":    {findings("exploit_available", 1.0), "exploit_available"},
+		"flat string exploit_available": {func(c map[string]any) {
+			c["inspector2_exploit_available"] = "yes"
+		}, "exploit_available"},
+	}
+	for name, tc := range cases {
+		tc := tc
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := hostConfig()
+			tc.mutate(cfg)
+			_, err := ParseConfig(cfg)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(strings.ToLower(err.Error()), "inspector2") {
+				t.Fatalf("ParseConfig(%s) error = %v, want inspector2 error naming %q", name, err, tc.want)
+			}
+		})
+	}
+
+	_, err := ParseConfig(func() map[string]any {
+		c := hostConfig()
+		findings("resource_types", []any{"NOPE"})(c)
+		return c
+	}())
+	for _, valid := range []string{"AWS_EC2_INSTANCE", "AWS_ECR_CONTAINER_IMAGE", "AWS_ECR_REPOSITORY", "AWS_LAMBDA_FUNCTION"} {
+		if err == nil || !strings.Contains(err.Error(), valid) {
+			t.Fatalf("error = %v, want it to list valid name %s", err, valid)
+		}
+	}
+}
+
+// TestParseConfigRejectsExplicitNullInspector2ResourceTypesAndExploitAvailable
+// proves an explicit null for either new key, in every alias form, fails
+// closed instead of being read as unset: unset means "no filter", so a null
+// that silently widened emission would hide a broken override.
+func TestParseConfigRejectsExplicitNullInspector2ResourceTypesAndExploitAvailable(t *testing.T) {
+	t.Parallel()
+
+	type form struct {
+		name   string
+		mutate func(c map[string]any, key string, flatKey string)
+	}
+	forms := []form{
+		{"findings", func(c map[string]any, key, _ string) {
+			c["inspector2"] = map[string]any{"findings": map[string]any{key: nil}}
+		}},
+		{"inspector2", func(c map[string]any, key, _ string) {
+			c["inspector2"] = map[string]any{key: nil}
+		}},
+		{"source", func(c map[string]any, _, flatKey string) {
+			c["source"] = map[string]any{flatKey: nil}
+		}},
+		{"flat", func(c map[string]any, _, flatKey string) {
+			c[flatKey] = nil
+		}},
+	}
+	keys := []struct{ snake, camel, flat string }{
+		{"resource_types", "resourceTypes", "inspector2_resource_types"},
+		{"exploit_available", "exploitAvailable", "inspector2_exploit_available"},
+	}
+	for _, k := range keys {
+		for _, f := range forms {
+			for _, spelling := range []string{k.snake, k.camel} {
+				if (f.name == "source" || f.name == "flat") && spelling == k.camel {
+					continue
+				}
+				k, f, spelling := k, f, spelling
+				t.Run(f.name+"/"+spelling, func(t *testing.T) {
+					t.Parallel()
+					cfg := hostConfig()
+					f.mutate(cfg, spelling, k.flat)
+					_, err := ParseConfig(cfg)
+					if err == nil || !strings.Contains(err.Error(), spelling) && !strings.Contains(err.Error(), k.flat) || !strings.Contains(err.Error(), "null") {
+						t.Fatalf("ParseConfig(null %s) error = %v, want an inspector2 error naming the key and null", spelling, err)
+					}
+				})
+			}
+		}
 	}
 }
