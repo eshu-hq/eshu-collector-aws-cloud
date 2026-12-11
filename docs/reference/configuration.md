@@ -325,9 +325,10 @@ for the resources this claim did not reach"
 core that does not, a truncated read retracts the posture of the resources
 it did not reach. Core expires carried rows after
 `ESHU_AWS_CARRY_FORWARD_MAX_AGE`. The record-budget cut is deterministic:
-rows drop from the end, in the activation's region order and then by resource
-type and ID within a region, so the same tail rows drop each claim. Reading
-the complete posture of the largest accounts is not done yet
+rows drop from the end, by region name in alphabetical order (the order the
+regions are read) and then by resource type and ID within a region, so the
+same tail rows drop each claim. Reading the complete posture of the largest
+accounts is not done yet
 ([#108](https://github.com/eshu-hq/eshu-collector-aws-cloud/issues/108)).
 
 ## Credentials, exactly as the code allows
