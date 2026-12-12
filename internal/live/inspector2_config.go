@@ -97,7 +97,7 @@ func parseInspector2FindingsConfig(config map[string]any) (Inspector2FindingsCon
 		"a non-negative integer",
 	)
 	if err != nil {
-		return Inspector2FindingsConfig{}, err
+		return Inspector2FindingsConfig{}, keys.first(err)
 	}
 	if maxSet {
 		parsed.MaxFindings = maxFindings
@@ -110,7 +110,7 @@ func parseInspector2FindingsConfig(config map[string]any) (Inspector2FindingsCon
 		fmt.Sprintf("an integer between 1 and %d", maxInspector2LookbackDays),
 	)
 	if err != nil {
-		return Inspector2FindingsConfig{}, err
+		return Inspector2FindingsConfig{}, keys.first(err)
 	}
 	if lookbackSet {
 		parsed.LookbackDays = lookbackDays
@@ -118,7 +118,7 @@ func parseInspector2FindingsConfig(config map[string]any) (Inspector2FindingsCon
 
 	minSev, sevSet, err := resolveSecurityHubMinSeverity(keys.lookup("min_severity", "minSeverity"))
 	if err != nil {
-		return Inspector2FindingsConfig{}, err
+		return Inspector2FindingsConfig{}, keys.first(err)
 	}
 	if sevSet {
 		parsed.MinSeverity = minSev
@@ -126,19 +126,19 @@ func parseInspector2FindingsConfig(config map[string]any) (Inspector2FindingsCon
 
 	fixAvail, err := resolveFindingBool(keys.lookup("fix_available", "fixAvailable"))
 	if err != nil {
-		return Inspector2FindingsConfig{}, err
+		return Inspector2FindingsConfig{}, keys.first(err)
 	}
 	parsed.FixAvailable = fixAvail
 
 	resourceTypes, err := resolveInspector2ResourceTypes(keys.lookup("resource_types", "resourceTypes"))
 	if err != nil {
-		return Inspector2FindingsConfig{}, err
+		return Inspector2FindingsConfig{}, keys.first(err)
 	}
 	parsed.ResourceTypes = resourceTypes
 
 	exploitAvail, err := resolveFindingBool(keys.lookup("exploit_available", "exploitAvailable"))
 	if err != nil {
-		return Inspector2FindingsConfig{}, err
+		return Inspector2FindingsConfig{}, keys.first(err)
 	}
 	parsed.ExploitAvailable = exploitAvail
 
@@ -148,7 +148,7 @@ func parseInspector2FindingsConfig(config map[string]any) (Inspector2FindingsCon
 		"a positive integer",
 	)
 	if err != nil {
-		return Inspector2FindingsConfig{}, err
+		return Inspector2FindingsConfig{}, keys.first(err)
 	}
 	if findingPagesSet {
 		parsed.MaxFindingPages = maxFindingPages
@@ -160,7 +160,7 @@ func parseInspector2FindingsConfig(config map[string]any) (Inspector2FindingsCon
 		"a positive integer",
 	)
 	if err != nil {
-		return Inspector2FindingsConfig{}, err
+		return Inspector2FindingsConfig{}, keys.first(err)
 	}
 	if coveragePagesSet {
 		parsed.MaxCoveragePages = maxCoveragePages

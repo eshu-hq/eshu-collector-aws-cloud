@@ -207,3 +207,46 @@ func TestParseConfigAcceptsDifferentFindingKeysInDifferentAliasForms(t *testing.
 		t.Fatalf("Inspector2Findings = %+v", got)
 	}
 }
+
+func TestParseConfigRejectsExplicitNullSourceBlock(t *testing.T) {
+	t.Parallel()
+
+	alone := hostConfig()
+	alone["source"] = nil
+	beside := hostConfig()
+	beside["source"] = nil
+	beside["guardduty_max_findings"] = 7.0
+
+	for name, cfg := range map[string]map[string]any{"alone": alone, "beside a flat key": beside} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := ParseConfig(cfg)
+			want := "config source must not be null"
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("ParseConfig() error = %v, want %q", err, want)
+			}
+		})
+	}
+}
+
+// Every service reads max_findings first, so a conflict on it must be reported
+// even when any later key of the same service holds an unparsable value.
+func TestParseConfigReportsFirstFindingViolation(t *testing.T) {
+	t.Parallel()
+
+	for _, later := range findingKeyCases {
+		if later.snake == "max_findings" {
+			continue
+		}
+		t.Run(later.service+"."+later.snake, func(t *testing.T) {
+			t.Parallel()
+			cfg := hostConfig()
+			cfg[later.service] = map[string]any{"max_findings": 1.0, "maxFindings": 2.0, later.snake: "abc"}
+			_, err := ParseConfig(cfg)
+			want := "config " + later.service + ".max_findings and " + later.service + ".maxFindings set the same key"
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("ParseConfig() error = %v, want %q", err, want)
+			}
+		})
+	}
+}

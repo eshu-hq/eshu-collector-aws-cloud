@@ -94,7 +94,7 @@ func parseSecurityHubFindingsConfig(config map[string]any) (SecurityHubFindingsC
 		"a non-negative integer",
 	)
 	if err != nil {
-		return SecurityHubFindingsConfig{}, err
+		return SecurityHubFindingsConfig{}, keys.first(err)
 	}
 	if maxSet {
 		parsed.MaxFindings = maxFindings
@@ -107,7 +107,7 @@ func parseSecurityHubFindingsConfig(config map[string]any) (SecurityHubFindingsC
 		"a positive integer",
 	)
 	if err != nil {
-		return SecurityHubFindingsConfig{}, err
+		return SecurityHubFindingsConfig{}, keys.first(err)
 	}
 	if perProductSet {
 		parsed.MaxFindingsPerProduct = perProduct
@@ -119,7 +119,7 @@ func parseSecurityHubFindingsConfig(config map[string]any) (SecurityHubFindingsC
 		fmt.Sprintf("an integer between 1 and %d", maxSecurityHubLookbackDays),
 	)
 	if err != nil {
-		return SecurityHubFindingsConfig{}, err
+		return SecurityHubFindingsConfig{}, keys.first(err)
 	}
 	if lookbackSet {
 		parsed.LookbackDays = lookbackDays
@@ -127,7 +127,7 @@ func parseSecurityHubFindingsConfig(config map[string]any) (SecurityHubFindingsC
 
 	minSev, sevSet, err := resolveSecurityHubMinSeverity(keys.lookup("min_severity", "minSeverity"))
 	if err != nil {
-		return SecurityHubFindingsConfig{}, err
+		return SecurityHubFindingsConfig{}, keys.first(err)
 	}
 	if sevSet {
 		parsed.MinSeverity = minSev
@@ -135,7 +135,7 @@ func parseSecurityHubFindingsConfig(config map[string]any) (SecurityHubFindingsC
 
 	products, productsSet, err := resolveSecurityHubProducts(keys.lookup("products", ""))
 	if err != nil {
-		return SecurityHubFindingsConfig{}, err
+		return SecurityHubFindingsConfig{}, keys.first(err)
 	}
 	if productsSet {
 		parsed.Products = products

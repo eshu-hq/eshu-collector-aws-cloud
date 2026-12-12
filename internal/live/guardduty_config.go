@@ -50,7 +50,7 @@ func parseGuardDutyFindingsConfig(config map[string]any) (GuardDutyFindingsConfi
 		"a non-negative integer",
 	)
 	if err != nil {
-		return GuardDutyFindingsConfig{}, err
+		return GuardDutyFindingsConfig{}, keys.first(err)
 	}
 	if maxSet {
 		parsed.MaxFindings = maxFindings
@@ -63,7 +63,7 @@ func parseGuardDutyFindingsConfig(config map[string]any) (GuardDutyFindingsConfi
 		fmt.Sprintf("an integer between 1 and %d", maxGuardDutyLookbackDays),
 	)
 	if err != nil {
-		return GuardDutyFindingsConfig{}, err
+		return GuardDutyFindingsConfig{}, keys.first(err)
 	}
 	if lookbackSet {
 		parsed.LookbackDays = lookbackDays
@@ -71,7 +71,7 @@ func parseGuardDutyFindingsConfig(config map[string]any) (GuardDutyFindingsConfi
 
 	minSev, sevSet, err := resolveGuardDutySeverity(keys.lookup("min_severity", "minSeverity"))
 	if err != nil {
-		return GuardDutyFindingsConfig{}, err
+		return GuardDutyFindingsConfig{}, keys.first(err)
 	}
 	if sevSet {
 		parsed.MinSeverity = &minSev

@@ -46,8 +46,8 @@
 // ambiguity (finding_aliases.go): each logical key is read from
 // <service>.findings, <service>, source.<service>_<key>, or the flat
 // <service>_<key>, and two spellings of one key, an explicit null on any
-// spelling, or a null <service> or findings block rejects the config. Trusted
-// Advisor keys keep first-spelling-wins and read null as unset.
+// spelling, or a null <service>, findings, or source block rejects the config.
+// Trusted Advisor keys keep first-spelling-wins and read null as unset.
 //
 // The second part is the vulnerability posture: ListCoverage, then a fold of
 // the unfiltered active findings of the account into

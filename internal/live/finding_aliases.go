@@ -19,7 +19,8 @@ type findingIntLookup struct {
 // findingKeys reads one service's finding settings. Each logical key may be
 // written under exactly one spelling and may not be null: a second spelling
 // would be silently ignored, and a null would silently widen to the default.
-// The first violation is kept in err, which parsers must return.
+// The first violation is kept in err. Parsers must return it, and must pass
+// every resolver error through first so a later parse error cannot replace it.
 type findingKeys struct {
 	service                                string
 	config, svcMap, findingsMap, sourceMap map[string]any
@@ -27,7 +28,7 @@ type findingKeys struct {
 }
 
 // newFindingKeys resolves the objects that can hold service's finding keys. A
-// present but null or non-object service or findings block is an error.
+// present but null or non-object service, findings, or source block is an error.
 func newFindingKeys(config map[string]any, service string) (findingKeys, error) {
 	keys := findingKeys{service: service, config: config}
 	svcMap, err := findingBlock(config, service, service)
@@ -38,10 +39,11 @@ func newFindingKeys(config map[string]any, service string) (findingKeys, error) 
 	if err != nil {
 		return findingKeys{}, err
 	}
-	keys.svcMap, keys.findingsMap = svcMap, findingsMap
-	if m, ok := config["source"].(map[string]any); ok {
-		keys.sourceMap = m
+	sourceMap, err := findingBlock(config, "source", "source")
+	if err != nil {
+		return findingKeys{}, err
 	}
+	keys.svcMap, keys.findingsMap, keys.sourceMap = svcMap, findingsMap, sourceMap
 	return keys, nil
 }
 
@@ -97,6 +99,14 @@ func (k *findingKeys) lookup(snake, camel string) []findingIntLookup {
 		return nil
 	}
 	return present
+}
+
+// first returns the recorded violation when there is one, and err otherwise.
+func (k *findingKeys) first(err error) error {
+	if k.err != nil {
+		return k.err
+	}
+	return err
 }
 
 func (k *findingKeys) fail(err error) {
