@@ -28,6 +28,9 @@ func TestLiveCollectorLogsToProvidedStderrOnly(t *testing.T) {
 		"target_scopes":    map[string]any{"account_id": "111122223333"},
 		"allowed_regions":  []any{"us-east-1"},
 		"allowed_services": []any{"guardduty"},
+		// Isolate the snapshot state (and the rotation cursor inside it) so
+		// the test never writes to the host default snapshot directory.
+		"snapshot": map[string]any{"dir": t.TempDir()},
 	})
 	plan, err := parseSDKStdio(&stdin)
 	if err != nil {

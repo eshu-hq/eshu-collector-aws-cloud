@@ -90,6 +90,12 @@ type Config struct {
 	// retry.max_backoff_seconds overrides; zero fields defer to the
 	// environment and then the defaults (see retry.go).
 	Retry RetryConfig
+	// ClaimRotation carries the claim-budget start-order rotation the
+	// command boundary derives from the SDK claim (see
+	// collect_rotation.go); the zero value reads pairs in canonical order.
+	// It is never parsed from host config, so an activation cannot pin or
+	// disable the rotation.
+	ClaimRotation ClaimRotationConfig
 }
 
 // Supported reports whether name is a live-read service.

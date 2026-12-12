@@ -276,10 +276,11 @@ facts. That carry-forward needs an Eshu core that includes
 older core, the partial generation retracts the previous facts for the
 services it could not read. If nothing was read, the claim still fails.
 
-Inspector v2 vulnerability posture is read after everything above, so a
-slow posture read costs only itself. A deadline that lands in it leaves
-the rest of the claim complete and warns `posture-truncated`, not
-`loader-failed`. See [Inspector v2 reads](#inspector-v2-reads).
+So the same late services do not lose that budget on every claim, the
+service-region read order rotates, resuming where the last claim's
+budget ran out; see [rotation](../guides/operate.md#claim-budget-rotation).
+
+Inspector v2 vulnerability posture is read after everything above, so a slow posture read costs only itself. A deadline that lands in it leaves the rest of the claim complete and warns `posture-truncated`, not `loader-failed`. See [Inspector v2 reads](#inspector-v2-reads).
 
 Keep `limits.claimTimeoutSeconds` well above the reserve. A timeout of
 10 seconds or less leaves no collection budget at all, so the claim
@@ -429,8 +430,7 @@ for the resources this claim did not reach"
 core that does not, a truncated read retracts the posture of the resources
 it did not reach. Core expires carried rows after
 `ESHU_AWS_CARRY_FORWARD_MAX_AGE`. The record-budget cut is deterministic:
-rows drop from the end, by region name in alphabetical order (the order the
-regions are read) and then by resource type and ID within a region, so the
+rows drop from the end, by region name in alphabetical order (the order the posture tail reads regions) and then by resource type and ID within a region, so the
 same tail rows drop each claim. Reading the complete posture of the largest
 accounts is not done yet
 ([#108](https://github.com/eshu-hq/eshu-collector-aws-cloud/issues/108)).

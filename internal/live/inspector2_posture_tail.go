@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -180,12 +181,17 @@ func postureTruncatedWarning(accountID, region string, cut postureCut) collector
 	}
 }
 
-// readPostureTails reads every queued region's posture, in the order the
-// regions were read, and folds each into the outcome. Only a canceled claim is
-// an error.
+// readPostureTails reads every queued region's posture, in region-name
+// order, and folds each into the outcome. The name order keeps the posture
+// rows (and the record-budget cut that drops from the end of them) stable
+// when the claim-budget rotation read the services in another order. Only
+// a canceled claim is an error.
 func (c Collector) readPostureTails(ctx context.Context, outcome *Outcome, config Config, readers map[string]regionReader) error {
 	tails := outcome.postureTails
 	outcome.postureTails = nil
+	slices.SortStableFunc(tails, func(a, b postureTail) int {
+		return strings.Compare(a.region, b.region)
+	})
 	for _, tail := range tails {
 		reader := readers[tail.region]
 		start := time.Now()

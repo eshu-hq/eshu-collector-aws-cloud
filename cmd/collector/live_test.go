@@ -101,6 +101,108 @@ func TestParseSDKStdioRejectsLiveConfigWithoutAccount(t *testing.T) {
 	}
 }
 
+// TestParseSDKStdioWiresClaimRotationFromClaim proves a live claim carries
+// its claim-budget rotation inputs: scope and instance keying, a per-claim
+// seed from the generation identity, and the snapshot directory as the
+// resume-cursor state. Two different generations seed differently.
+func TestParseSDKStdioWiresClaimRotationFromClaim(t *testing.T) {
+	t.Parallel()
+
+	parse := func(generation string) live.ClaimRotationConfig {
+		config := hostActivationConfig()
+		config["snapshot"] = map[string]any{"dir": t.TempDir()}
+		var stdin bytes.Buffer
+		request := sdkRequest{ProtocolVersion: "collector-sdk/v1alpha1", Config: config}
+		request.Claim.Scope.ID = "component:aws-cloud-primary"
+		request.Claim.InstanceID = "aws-cloud-primary"
+		request.Claim.GenerationID = generation
+		request.Claim.SourceRunID = "run-1"
+		request.Claim.Attempt = 1
+		if err := json.NewEncoder(&stdin).Encode(request); err != nil {
+			t.Fatalf("encode request: %v", err)
+		}
+		plan, err := parseSDKStdio(&stdin)
+		if err != nil {
+			t.Fatalf("parseSDKStdio error = %v", err)
+		}
+		return plan.live.ClaimRotation
+	}
+	first := parse("generation-1")
+	if first.Scope == "" || first.Seed == "" || first.StateDir == "" {
+		t.Fatalf("rotation = %+v, want scope, seed, and state dir wired", first)
+	}
+	if second := parse("generation-2"); second.Seed == first.Seed {
+		t.Fatalf("rotation seeds %q and %q match, want per-generation seeds", first.Seed, second.Seed)
+	}
+	if again := parse("generation-1"); again.Seed != first.Seed || again.Scope != first.Scope {
+		t.Fatalf("same claim parsed twice = %+v, want the same rotation as %+v", again, first)
+	}
+}
+
+// TestParseSDKStdioSameWorkItemAttemptsShareWorkKey pins the production
+// wiring two attempts of one work item rely on: the WorkKey is the same
+// across attempts (so a same-work retry is told apart from the next work
+// item), while the Seed differs per attempt.
+func TestParseSDKStdioSameWorkItemAttemptsShareWorkKey(t *testing.T) {
+	t.Parallel()
+
+	parse := func(attempt int) live.ClaimRotationConfig {
+		config := hostActivationConfig()
+		config["snapshot"] = map[string]any{"dir": t.TempDir()}
+		var stdin bytes.Buffer
+		request := sdkRequest{ProtocolVersion: "collector-sdk/v1alpha1", Config: config}
+		request.Claim.Scope.ID = "component:aws-cloud-primary"
+		request.Claim.InstanceID = "aws-cloud-primary"
+		request.Claim.GenerationID = "generation-1"
+		request.Claim.SourceRunID = "run-1"
+		request.Claim.WorkItemID = "work-1"
+		request.Claim.Attempt = attempt
+		if err := json.NewEncoder(&stdin).Encode(request); err != nil {
+			t.Fatalf("encode request: %v", err)
+		}
+		plan, err := parseSDKStdio(&stdin)
+		if err != nil {
+			t.Fatalf("parseSDKStdio error = %v", err)
+		}
+		return plan.live.ClaimRotation
+	}
+	first, second := parse(1), parse(2)
+	if first.WorkKey == "" || first.WorkKey != second.WorkKey {
+		t.Fatalf("attempt work keys %q and %q, want the same non-empty work key", first.WorkKey, second.WorkKey)
+	}
+	if first.Seed == "" || first.Seed == second.Seed {
+		t.Fatalf("attempt seeds %q and %q, want different per-attempt seeds", first.Seed, second.Seed)
+	}
+}
+
+// TestParseSDKStdioOmittedClaimSeedsNoRotation proves a request that omits
+// the claim identity wires no rotation scope (so the source URI fallback
+// applies in the live package) and no seed: the placeholder generation the
+// file path defaults to must not pin the start offset.
+func TestParseSDKStdioOmittedClaimSeedsNoRotation(t *testing.T) {
+	t.Parallel()
+
+	config := hostActivationConfig()
+	config["snapshot"] = map[string]any{"dir": t.TempDir()}
+	stdin := hostActivationRequest(config)
+	plan, err := parseSDKStdio(&stdin)
+	if err != nil {
+		t.Fatalf("parseSDKStdio error = %v", err)
+	}
+	rotation := plan.live.ClaimRotation
+	if rotation.Scope != "" || rotation.Seed != "" || rotation.WorkKey != "" {
+		t.Fatalf("rotation = %+v, want empty scope, seed, and work key for an omitted claim", rotation)
+	}
+	if rotation.StateDir == "" {
+		t.Fatalf("rotation = %+v, want the snapshot state dir still wired", rotation)
+	}
+	// The plan claim itself still carries the placeholder generation the
+	// rest of the boundary relies on.
+	if plan.claim.GenerationID != "generation-1" {
+		t.Fatalf("claim generation = %q, want the placeholder on the plan only", plan.claim.GenerationID)
+	}
+}
+
 func TestResolveLiveRedactionKeySkipsServicesWithoutSecrets(t *testing.T) {
 	t.Parallel()
 

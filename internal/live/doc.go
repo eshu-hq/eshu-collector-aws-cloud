@@ -27,6 +27,31 @@
 // end of its region's pass when the claim budget allows, and a spent budget
 // degrades the claim to a partial result instead of failing it.
 //
+// The service-region read order rotates for claim-budget fairness
+// (collect_rotation.go): a claim records the first pair it never read for
+// budget in a resume cursor in the satellite-local state directory the
+// command boundary passes (the snapshot directory), keyed by claim scope,
+// instance, account, and allowlists, and the next claim for that scope
+// starts at that pair. The cursor also carries the writing work item's
+// identity and start pair, so a retry of the same work item reuses that
+// start instead of advancing past pairs whose result never committed.
+// Without a surviving cursor the start is hashed from the per-claim seed
+// the command boundary copies out of the SDK claim; that claim_seed start
+// is only probabilistic anti-starvation and can repeat a skip back to
+// back, so deterministic no-consecutive-skip needs the snapshot directory
+// to persist across consecutive claims of a scope (and to be shared when
+// more than one replica serves it). A claim that reads nothing after
+// the deadline cuts a region open or a read writes no work identity,
+// so its retry advances past the first pair that spent the whole
+// budget instead of reusing that start — or, when the cut was the
+// open of the region the claim started in, at the first pair of
+// another region, because none of its pairs could be read.
+// Rotation changes only the order pairs are attempted; the pair
+// set, warning identities, and the throttle retry at the end of
+// each region's pass are the same, posture reads stay in
+// region-name order, and the zero rotation config keeps the
+// canonical order.
+//
 // Inspector v2 reads a region in two parts. The first, in its normal turn, is
 // the account status, the ListFindingAggregations account totals, and the raw
 // cloud_security_finding rows. Those rows come only from dedicated,
