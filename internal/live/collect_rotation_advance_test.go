@@ -102,6 +102,67 @@ func TestCollectReportFastFailReadNothingRetryReusesStart(t *testing.T) {
 	}
 }
 
+// hungRegionClaim runs one claim over svc-a in us-east-1 and eu-west-1,
+// where eu-west-1's identity check hangs until the claim context is done,
+// and returns the regions actually read.
+func hungRegionClaim(t *testing.T, rotation ClaimRotationConfig) (read []string) {
+	t.Helper()
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	loaders := map[string]Loader{
+		"svc-a": func(_ context.Context, cfg aws.Config, _ VerifiedIdentity) ([]collector.Record, error) {
+			read = append(read, cfg.Region)
+			return []collector.Record{{ID: "svc-a/" + cfg.Region, Name: "svc-a"}}, nil
+		},
+	}
+	c := Collector{
+		LoadConfig: fakeConfig(&[]string{}),
+		VerifyIdentity: func(ctx context.Context, cfg aws.Config) (VerifiedIdentity, error) {
+			if cfg.Region != "eu-west-1" {
+				return verifiedIdentity(ctx, cfg)
+			}
+			cancel(context.DeadlineExceeded)
+			<-ctx.Done()
+			return VerifiedIdentity{}, ctx.Err()
+		},
+		Loaders: loaders,
+	}
+	config := Config{
+		AccountID: "111122223333", Regions: []string{"us-east-1", "eu-west-1"},
+		Services: []string{"svc-a"}, ClaimRotation: rotation,
+	}
+	if _, err := c.CollectReport(ctx, config); err != nil && !strings.Contains(err.Error(), "read nothing") {
+		t.Fatalf("CollectReport error = %v", err)
+	}
+	return read
+}
+
+// TestCollectReportHungRegionOpenAdvancesPastStart proves the
+// advance-past-start exception also fires when the deadline cuts a
+// region open, not just a read: claim 1 reads us-east-1 and owes the
+// hung eu-west-1, claim 2 spends its whole budget opening eu-west-1
+// and reads nothing, and claim 3 must advance past eu-west-1 and read
+// us-east-1 again instead of wedging on the hung region forever. Each
+// claim is a new work item, so no same-work pin applies.
+func TestCollectReportHungRegionOpenAdvancesPastStart(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	claim := func(work string) []string {
+		rotation := ClaimRotationConfig{Scope: "scope-1", WorkKey: work, StateDir: dir}
+		return hungRegionClaim(t, rotation)
+	}
+	if got := strings.Join(claim("work-1"), ","); got != "us-east-1" {
+		t.Fatalf("claim 1 read = %s, want us-east-1 owing the hung eu-west-1", got)
+	}
+	if got := claim("work-2"); len(got) != 0 {
+		t.Fatalf("claim 2 read = %v, want nothing (budget spent opening eu-west-1)", got)
+	}
+	if got := strings.Join(claim("work-3"), ","); got != "us-east-1" {
+		t.Fatalf("claim 3 read = %s, want us-east-1 (advanced past the hung eu-west-1)", got)
+	}
+}
+
 // TestCollectReportExpiredContextRetryReusesStart proves the same pin
 // when the context was already expired before any loader ran: no read
 // was cut in flight, so work-2 attempt 1 must not advance the cursor

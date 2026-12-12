@@ -41,9 +41,9 @@
 // back, so deterministic no-consecutive-skip needs the snapshot directory
 // to persist across consecutive claims of a scope (and to be shared when
 // more than one replica serves it). A claim that reads nothing after
-// the deadline cuts a read writes no work identity, so its retry
-// advances past the first pair that spent the whole budget instead of
-// reusing that start. Rotation
+// the deadline cuts a region open or a read writes no work identity,
+// so its retry advances past the first pair that spent the whole
+// budget instead of reusing that start. Rotation
 // changes only the order pairs are attempted; the pair set, warning
 // identities, and the throttle retry at the end of each region's pass
 // are the same, posture reads stay in region-name order, and the zero

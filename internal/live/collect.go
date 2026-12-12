@@ -221,12 +221,13 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 	// makes a retry of this same work item reuse this claim's start
 	// instead of advancing past pairs no committed claim read. The one
 	// exception is a claim about to fail as read-nothing because the
-	// deadline cut a read in flight (no posture tail can still rescue
-	// it): pinning its start would make every retry re-attempt the same
-	// first pair that spent the whole budget, so its cursor carries no
-	// work identity and the retry advances instead. A read-nothing
-	// claim with no cut (every pair failed fast, or the context was
-	// already expired) keeps the pin, so its retry reuses the start.
+	// deadline cut a region open or a read in flight (no posture tail
+	// can still rescue it): pinning its start would make every retry
+	// re-attempt the same first pair that spent the whole budget, so
+	// its cursor carries no work identity and the retry advances
+	// instead. A read-nothing claim with no cut (every pair failed
+	// fast, or the context was already expired) keeps the pin, so its
+	// retry reuses the start.
 	advancePastStart := cutInFlight && len(outcome.postureTails) == 0 && outcome.readNothingFailure(ordinaryFailure)
 	c.saveRotationCursor(config, plan, firstSkipped, skipped, advancePastStart)
 	if err := c.readPostureTails(ctx, &outcome, config, readers); err != nil {
