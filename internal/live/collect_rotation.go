@@ -29,9 +29,11 @@ import (
 // instead of advancing past pairs whose result was never committed. A
 // claim that reads nothing after the deadline cuts a region open or a
 // read is the exception: it writes no work identity ("-"), so its
-// retry takes the next pair instead of retrying the first pair that
-// spent the whole budget on every attempt. Where
-// no cursor survives (first claim, ephemeral state), the start offset is
+// retry advances past the pair that spent the whole budget instead of
+// retrying it on every attempt — or, when the cut was the open of
+// the region the claim started in, at the first pair of another
+// region, because none of its pairs could be read. Where no cursor
+// survives (first claim, ephemeral state), the start offset is
 // derived deterministically from the per-claim seed the command boundary
 // copies from the SDK claim (generation, source run, work item, attempt),
 // which still varies the start claim to claim for the same scope. That
@@ -266,8 +268,13 @@ func (c Collector) loadRotationCursor(config Config) (rotationCursor, bool) {
 // or a read and is about to fail as such) it writes no
 // work identity and never re-selects the start pair as next, so a retry
 // of the same work item advances to the pair after the one that spent the
-// whole budget instead of failing on it again. The write is atomic
-// (temp file plus rename) so a crashed claim never leaves a torn cursor.
+// whole budget instead of failing on it again. When cutRegionOpen is
+// also set the start region's open was the cut, so every pair in that
+// region is unreadable and next advances to the first pair of another
+// region (the pair after the start when all pairs share one region)
+// instead of losing one claim per service in the hung region. The
+// write is atomic (temp file plus rename) so a crashed claim never
+// leaves a torn cursor.
 // Persistence is best-effort fairness state, never evidence: a failure is
 // logged and the claim still succeeds, with seed rotation covering the
 // next claim. A failed write also removes the previous cursor, so a stale
@@ -275,7 +282,7 @@ func (c Collector) loadRotationCursor(config Config) (rotationCursor, bool) {
 // heals this way once it frees space; a read-only directory defeats the
 // removal too and keeps the stale cursor). Single-pair scopes never write
 // one: there is no order to rotate.
-func (c Collector) saveRotationCursor(config Config, plan rotationPlan, firstSkipped serviceRegionPair, skipped bool, advancePastStart bool) {
+func (c Collector) saveRotationCursor(config Config, plan rotationPlan, firstSkipped serviceRegionPair, skipped bool, advancePastStart bool, cutRegionOpen bool) {
 	path, ok := rotationCursorPath(config)
 	if !ok || len(plan.pairs) <= 1 || len(plan.order) == 0 {
 		return
@@ -290,9 +297,20 @@ func (c Collector) saveRotationCursor(config Config, plan rotationPlan, firstSki
 		// No work identity: a same-work retry must take next, not the
 		// pinned start. And next must not be the start pair itself (the
 		// pair just cut at order[0], or the canonical reset when that
-		// pair is first): advance one pair past it.
+		// pair is first): advance one pair past it. When the cut was
+		// the start region's open, no pair in that region can be read,
+		// so advance to the first pair of another region instead (the
+		// order[1] fallback stands when every pair shares one region).
 		work = ""
-		if !skipped || next == start {
+		if cutRegionOpen {
+			next = plan.order[1]
+			for _, pair := range plan.order[1:] {
+				if pair.region != start.region {
+					next = pair
+					break
+				}
+			}
+		} else if !skipped || next == start {
 			next = plan.order[1]
 		}
 	}
@@ -359,13 +377,15 @@ func (c Collector) logRotation(config Config, plan rotationPlan) {
 // a pair mid-read, in the initial pass or the throttle retry, so the
 // caller can tell a first pair that spent the whole budget apart from
 // pairs that failed fast (or a context expired before any loader ran).
+// cutRegionOpen reports the narrower case that the cut was the start
+// region's open, so no pair in that region could be read at all.
 func (c Collector) collectRotatedPairs(
 	ctx context.Context,
 	outcome *Outcome,
 	config Config,
 	registry map[string]Loader,
 	plan rotationPlan,
-) (readers map[string]regionReader, ordinaryFailure bool, firstSkipped serviceRegionPair, skipped bool, cutInFlight bool, err error) {
+) (readers map[string]regionReader, ordinaryFailure bool, firstSkipped serviceRegionPair, skipped bool, cutInFlight bool, cutRegionOpen bool, err error) {
 	readers = make(map[string]regionReader, len(config.Regions))
 	// inFlight names the first service whose region open or read the
 	// claim deadline cut off, so later skip lines say where it died.
@@ -384,10 +404,13 @@ func (c Collector) collectRotatedPairs(
 			if ctx.Err() == nil {
 				var openErr error
 				if reader, openErr = c.openRegion(ctx, config, region); openErr != nil && ctx.Err() == nil {
-					return readers, ordinaryFailure, firstSkipped, skipped, inFlight != "", openErr
+					return readers, ordinaryFailure, firstSkipped, skipped, inFlight != "", cutRegionOpen, openErr
 				}
 				if ctx.Err() != nil {
 					inFlight = order[start].service // deadline cut the region open
+					if start == 0 {
+						cutRegionOpen = true // the start region's open, so none of its pairs can be read
+					}
 				}
 			}
 			readers[region] = reader
@@ -395,7 +418,7 @@ func (c Collector) collectRotatedPairs(
 		for _, pair := range order[start:end] {
 			load, ok := registry[pair.service]
 			if !ok {
-				return readers, ordinaryFailure, firstSkipped, skipped, inFlight != "", fmt.Errorf("live service %q has no loader", pair.service)
+				return readers, ordinaryFailure, firstSkipped, skipped, inFlight != "", cutRegionOpen, fmt.Errorf("live service %q has no loader", pair.service)
 			}
 			if ctx.Err() != nil {
 				c.logger().Warn("claim budget exhausted; service not read", "account_id", config.AccountID, "service", pair.service, "region", region, "service_in_flight", inFlight)
@@ -438,7 +461,7 @@ func (c Collector) collectRotatedPairs(
 		}
 		start = end
 	}
-	return readers, ordinaryFailure, firstSkipped, skipped, inFlight != "", nil
+	return readers, ordinaryFailure, firstSkipped, skipped, inFlight != "", cutRegionOpen, nil
 }
 
 // regionAppearsAfter reports whether the region has another run later in

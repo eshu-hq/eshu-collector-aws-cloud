@@ -6,6 +6,7 @@ package live
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -160,6 +161,133 @@ func TestCollectReportHungRegionOpenAdvancesPastStart(t *testing.T) {
 	}
 	if got := strings.Join(claim("work-3"), ","); got != "us-east-1" {
 		t.Fatalf("claim 3 read = %s, want us-east-1 (advanced past the hung eu-west-1)", got)
+	}
+}
+
+// hungRegionMultiClaim runs one claim over threePairServices in
+// us-east-1 and eu-west-1, where eu-west-1's identity check hangs
+// until the claim context is done, and returns the service/region
+// pairs actually read.
+func hungRegionMultiClaim(t *testing.T, rotation ClaimRotationConfig) (read []string) {
+	t.Helper()
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	loaders := map[string]Loader{}
+	for _, service := range threePairServices {
+		loaders[service] = func(_ context.Context, cfg aws.Config, _ VerifiedIdentity) ([]collector.Record, error) {
+			read = append(read, service+"/"+cfg.Region)
+			return []collector.Record{{ID: service + "/" + cfg.Region, Name: service}}, nil
+		}
+	}
+	c := Collector{
+		LoadConfig: fakeConfig(&[]string{}),
+		VerifyIdentity: func(ctx context.Context, cfg aws.Config) (VerifiedIdentity, error) {
+			if cfg.Region != "eu-west-1" {
+				return verifiedIdentity(ctx, cfg)
+			}
+			cancel(context.DeadlineExceeded)
+			<-ctx.Done()
+			return VerifiedIdentity{}, ctx.Err()
+		},
+		Loaders: loaders,
+	}
+	config := Config{
+		AccountID: "111122223333", Regions: []string{"us-east-1", "eu-west-1"},
+		Services: threePairServices, ClaimRotation: rotation,
+	}
+	if _, err := c.CollectReport(ctx, config); err != nil && !strings.Contains(err.Error(), "read nothing") {
+		t.Fatalf("CollectReport error = %v", err)
+	}
+	return read
+}
+
+// TestCollectReportHungRegionOpenAdvancesPastWholeRegion proves a
+// read-nothing claim cut while opening its start region advances past
+// the whole hung region, not one pair: claim 1 reads us-east-1 and
+// owes eu-west-1, claim 2 spends its whole budget opening eu-west-1
+// and reads nothing, and claim 3 must read the healthy us-east-1 at
+// once instead of losing one claim per eu-west-1 service (svc-b,
+// then svc-c) before reaching it. Each claim is a new work item, so
+// no same-work pin applies.
+func TestCollectReportHungRegionOpenAdvancesPastWholeRegion(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	claim := func(work string) []string {
+		rotation := ClaimRotationConfig{Scope: "scope-1", WorkKey: work, StateDir: dir}
+		return hungRegionMultiClaim(t, rotation)
+	}
+	wantHealthy := "svc-a/us-east-1,svc-b/us-east-1,svc-c/us-east-1"
+	if got := strings.Join(claim("work-1"), ","); got != wantHealthy {
+		t.Fatalf("claim 1 read = %s, want %s owing the hung eu-west-1", got, wantHealthy)
+	}
+	if got := claim("work-2"); len(got) != 0 {
+		t.Fatalf("claim 2 read = %v, want nothing (budget spent opening eu-west-1)", got)
+	}
+	if got := strings.Join(claim("work-3"), ","); got != wantHealthy {
+		t.Fatalf("claim 3 read = %s, want %s (advanced past the whole hung eu-west-1)", got, wantHealthy)
+	}
+}
+
+// TestCollectReportHungRegionOpenSingleRegionFallback proves the
+// single-region fallback of the whole-region advance: when every pair
+// shares the hung region there is no other region to jump to, so the
+// read-nothing cursor must carry no work identity ("-") and resume at
+// order[1] (svc-b), one pair past the start. Asserting the cursor
+// file directly pins the fallback: resuming at order[0] would retry
+// svc-a behind the same hung open on every attempt.
+func TestCollectReportHungRegionOpenSingleRegionFallback(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	services := []string{"svc-a", "svc-b"}
+	rotation := ClaimRotationConfig{Scope: "scope-1", WorkKey: "work-1", StateDir: dir}
+	config := Config{
+		AccountID: "111122223333", Regions: []string{"us-east-1"},
+		Services: services, ClaimRotation: rotation,
+	}
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	var attempted []string
+	loaders := map[string]Loader{}
+	for _, service := range services {
+		loaders[service] = func(_ context.Context, _ aws.Config, _ VerifiedIdentity) ([]collector.Record, error) {
+			attempted = append(attempted, service)
+			return []collector.Record{{ID: service, Name: service}}, nil
+		}
+	}
+	c := Collector{
+		LoadConfig: fakeConfig(&[]string{}),
+		VerifyIdentity: func(ctx context.Context, _ aws.Config) (VerifiedIdentity, error) {
+			cancel(context.DeadlineExceeded)
+			<-ctx.Done()
+			return VerifiedIdentity{}, ctx.Err()
+		},
+		Loaders: loaders,
+	}
+	if _, err := c.CollectReport(ctx, config); err == nil || !strings.Contains(err.Error(), "read nothing") {
+		t.Fatalf("CollectReport error = %v, want a read-nothing failure", err)
+	}
+	if len(attempted) != 0 {
+		t.Fatalf("attempted = %v, want no loader run behind the hung region open", attempted)
+	}
+	path, ok := rotationCursorPath(config)
+	if !ok {
+		t.Fatal("rotationCursorPath = not ok, want a state dir path")
+	}
+	raw, err := os.ReadFile(path) // #nosec G304 -- path is the test's own cursor file
+	if err != nil {
+		t.Fatalf("ReadFile(cursor) = %v", err)
+	}
+	fields := strings.Fields(string(raw))
+	if len(fields) != 5 {
+		t.Fatalf("cursor = %q, want five fields (work, start pair, next pair)", string(raw))
+	}
+	if fields[0] != "-" {
+		t.Fatalf("cursor work field = %q, want %q so a same-work retry advances", fields[0], "-")
+	}
+	if got := fields[3] + "/" + fields[4]; got != "svc-b/us-east-1" {
+		t.Fatalf("cursor next = %s, want svc-b/us-east-1 (order[1], the single-region fallback)", got)
 	}
 }
 

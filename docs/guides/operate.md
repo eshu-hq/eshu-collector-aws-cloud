@@ -86,12 +86,14 @@ same work item reuses that start instead of advancing past pairs
 whose result never committed. One exception: a claim that reads
 nothing after the deadline cuts a region open or a read writes
 no work identity, so its retry starts at the next pair instead
-of failing on the same first pair on every attempt. When no
-cursor survives (the first claim, or ephemeral state), the
-start is hashed from the
-claim's generation, source run, work item, and attempt instead
-(`claim_seed`). There is no
-config field for this; an activation cannot pin or disable it. A
+of failing on the same first pair on every attempt — or, when
+the cut was the open of the region the claim started in, at
+the first pair of another region, because no pair in the hung
+region could be read. When no cursor survives (the first claim,
+or ephemeral state), the start is hashed from the claim's
+generation, source run, work item, and attempt instead
+(`claim_seed`). There is no config field for this; an
+activation cannot pin or disable it. A
 claim that starts late logs one `claim service order rotated`
 line with `account_id`, `rotation_offset`, `rotation_pairs`,
 `rotation_source` (`resume_cursor` or `claim_seed`),

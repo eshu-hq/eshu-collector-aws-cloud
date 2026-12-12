@@ -211,7 +211,7 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 	// scope, instead of losing to the same early services every time.
 	plan := c.planRotation(config)
 	c.logRotation(config, plan)
-	readers, ordinaryFailure, firstSkipped, skipped, cutInFlight, err := c.collectRotatedPairs(ctx, &outcome, config, registry, plan)
+	readers, ordinaryFailure, firstSkipped, skipped, cutInFlight, cutRegionOpen, err := c.collectRotatedPairs(ctx, &outcome, config, registry, plan)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -229,7 +229,7 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 	// fast, or the context was already expired) keeps the pin, so its
 	// retry reuses the start.
 	advancePastStart := cutInFlight && len(outcome.postureTails) == 0 && outcome.readNothingFailure(ordinaryFailure)
-	c.saveRotationCursor(config, plan, firstSkipped, skipped, advancePastStart)
+	c.saveRotationCursor(config, plan, firstSkipped, skipped, advancePastStart, cutRegionOpen)
 	if err := c.readPostureTails(ctx, &outcome, config, readers); err != nil {
 		return Outcome{}, err
 	}

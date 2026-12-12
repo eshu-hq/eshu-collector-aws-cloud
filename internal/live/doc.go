@@ -43,11 +43,14 @@
 // more than one replica serves it). A claim that reads nothing after
 // the deadline cuts a region open or a read writes no work identity,
 // so its retry advances past the first pair that spent the whole
-// budget instead of reusing that start. Rotation
-// changes only the order pairs are attempted; the pair set, warning
-// identities, and the throttle retry at the end of each region's pass
-// are the same, posture reads stay in region-name order, and the zero
-// rotation config keeps the canonical order.
+// budget instead of reusing that start — or, when the cut was the
+// open of the region the claim started in, at the first pair of
+// another region, because none of its pairs could be read.
+// Rotation changes only the order pairs are attempted; the pair
+// set, warning identities, and the throttle retry at the end of
+// each region's pass are the same, posture reads stay in
+// region-name order, and the zero rotation config keeps the
+// canonical order.
 //
 // Inspector v2 reads a region in two parts. The first, in its normal turn, is
 // the account status, the ListFindingAggregations account totals, and the raw
