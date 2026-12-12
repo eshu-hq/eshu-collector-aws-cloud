@@ -25,14 +25,14 @@ import (
 // "aws-global" and never the us-east-1 control-plane region its API
 // client and check rows use — so a single-region claim matches
 // [warning.region] exactly, while a multi-region claim stamps every
-// claim region and falls to core's owned-row branch.
+// claim region and falls to core's payload-region rule (Trusted Advisor kinds are not carried under it).
 
-// canonicalClaimRegions returns the claim's regions trimmed, sorted, and
-// deduplicated. The result is a fresh slice the caller owns.
+// canonicalClaimRegions returns the claim's regions trimmed, lower-cased,
+// sorted, and deduplicated. The result is a fresh slice the caller owns.
 func canonicalClaimRegions(regions []string) []string {
 	out := make([]string, 0, len(regions))
 	for _, region := range regions {
-		if trimmed := strings.TrimSpace(region); trimmed != "" {
+		if trimmed := strings.ToLower(strings.TrimSpace(region)); trimmed != "" {
 			out = append(out, trimmed)
 		}
 	}
