@@ -104,7 +104,7 @@ func TestSDKRetrySignalContainerCredentialEndpoint(t *testing.T) {
 	}
 
 	want := []SDKRetryCount{
-		{Service: retryServiceCredentialEndpoint, Region: "us-east-1", ErrorClass: retryErrorClassTransient5xx, Count: 1},
+		{Service: retryServiceHostAuth, Region: "us-east-1", ErrorClass: retryErrorClassTransient5xx, Count: 1},
 	}
 	if !slices.Equal(outcome.SDKRetries(), want) {
 		t.Fatalf("outcome.SDKRetries() = %+v, want %+v", outcome.SDKRetries(), want)

@@ -36,8 +36,8 @@ const (
 )
 
 const (
-	sdkRetryObserverMiddlewareID   = "eshuSDKRetryObserver"
-	retryServiceCredentialEndpoint = "credential_endpoint"
+	sdkRetryObserverMiddlewareID = "eshuSDKRetryObserver"
+	retryServiceHostAuth         = "credential_endpoint"
 )
 
 // SDKRetryCount records the retried AWS SDK attempts for one (service, region,
@@ -170,7 +170,7 @@ func (o *sdkRetryObserver) HandleFinalize(
 	if !ok {
 		return out, metadata, err
 	}
-	service := retryServiceCredentialEndpoint
+	service := retryServiceHostAuth
 	if !o.credentialEndpoint {
 		service = normalizeSDKService(awsmiddle.GetServiceID(ctx))
 	}
