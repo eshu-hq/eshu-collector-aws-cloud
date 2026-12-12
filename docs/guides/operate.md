@@ -54,9 +54,18 @@ warning means a loader let an observation through and the fan-out guard
 caught it. Treat it as a bug to report.
 
 Each region's Inspector v2 vulnerability posture read also writes a `posture
-read` line with its duration, pages read, rows, and outcome. A `truncated`
-outcome names why it stopped; see
+read` line with its duration, pages read, rows, `sdk_retries`, and outcome. A
+`truncated` outcome names why it stopped; see
 [Inspector v2 reads](../reference/configuration.md#inspector-v2-reads).
+
+Every `service read` and `posture read` line carries `sdk_retries`, the count
+of AWS SDK retry attempts during that read (`0` when every call succeeded or
+failed on its first attempt). When any SDK call in a claim retried (including
+STS credential exchanges and calls that recovered on a later attempt), the
+claim also logs one `aws sdk retries` line per non-zero `(service, region,
+error_class)` bucket with `account_id` and `retried_attempts`. See
+[Retry and throttling](../reference/configuration.md#retry-and-throttling) for
+the bounded `error_class` values.
 
 An `ssm_host_inventory` read of a region with configured targets writes
 one `ssm host inventory poll` line: `account_id`, `service`, `region`,

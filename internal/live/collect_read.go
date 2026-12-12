@@ -6,6 +6,7 @@ package live
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
@@ -21,7 +22,8 @@ const (
 
 // readService runs one service-region read and leaves exactly one structured
 // log line for it: account_id, service, region, pass, duration_ms, the outcome class
-// (ok, optional_denial, or the bounded loader error class), and error_code.
+// (ok, optional_denial, or the bounded loader error class), error_code, and
+// sdk_retries (retried AWS SDK attempts during this read, 0 when none).
 // When the claim deadline expired while the read was in flight it also logs
 // that service by name, so an operator can tell which read the budget died
 // in. It reports whether the deadline hit during this read.
@@ -32,10 +34,16 @@ const (
 func (c Collector) readService(ctx context.Context, accountID string, reader regionReader, service, region, pass string, load Loader) (listed []collector.Record, tally *foreignAccountTally, deadlineHit bool, err error) {
 	start := time.Now()
 	tally = &foreignAccountTally{}
-	listed, err = load(contextWithForeignAccountTally(ctx, tally), reader.cfg, reader.identity)
+	var readRetries atomic.Int64
+	readCtx := contextWithReadRetryCounter(contextWithForeignAccountTally(ctx, tally), &readRetries)
+	listed, err = load(readCtx, reader.cfg, reader.identity)
 	outcome, code := readOutcome(err)
 	log := c.logger().With("account_id", accountID, "service", service, "region", region, "pass", pass)
-	attrs := []any{"duration_ms", time.Since(start).Milliseconds(), "outcome", outcome, "error_code", code}
+	attrs := []any{
+		"duration_ms", time.Since(start).Milliseconds(),
+		"outcome", outcome, "error_code", code,
+		"sdk_retries", int(readRetries.Load()),
+	}
 	if err != nil && outcome != readOutcomeOptionalDenial {
 		log.Warn("service read", attrs...)
 	} else {

@@ -4,6 +4,7 @@
 package live
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"time"
@@ -160,11 +161,21 @@ func (s retrySettings) newRetryer(backoff retry.BackoffDelayer) aws.Retryer {
 // config derived from the result (AssumeScopeRole copies it) keeps the
 // policy, and the STS clients built from it retry the same way.
 func applyRetry(cfg aws.Config, rc RetryConfig, backoff retry.BackoffDelayer) (aws.Config, retrySettings, error) {
+	return applyRetryWithContext(context.Background(), cfg, cfg.Region, rc, backoff)
+}
+
+// applyRetryWithContext installs the resolved retry policy and per-attempt
+// retry observer middleware on cfg without altering cfg.HTTPClient.
+func applyRetryWithContext(ctx context.Context, cfg aws.Config, fallbackRegion string, rc RetryConfig, backoff retry.BackoffDelayer) (aws.Config, retrySettings, error) {
 	settings, err := resolveRetrySettings(cfg, rc)
 	if err != nil {
 		return aws.Config{}, retrySettings{}, err
 	}
+	if fallbackRegion == "" {
+		fallbackRegion = cfg.Region
+	}
 	settings.stamp(&cfg, backoff)
+	cfg.APIOptions = append(slices.Clip(cfg.APIOptions), retryObserverOption(sdkRetryTallyFrom(ctx), fallbackRegion))
 	return cfg, settings, nil
 }
 

@@ -317,17 +317,27 @@ claim deadline outranks everything.
 
 Every service read logs one `service read` line with `account_id`,
 `service`, `region`, `pass` (`initial` or `end_of_pass_retry`), `duration_ms`,
-`outcome` (`ok`, `optional_denial`, or the error class), and
-`error_code`. When the deadline lands mid-read, `claim budget exhausted
+`outcome` (`ok`, `optional_denial`, or the error class), `error_code`, and
+`sdk_retries` (the number of AWS SDK attempts retried during that read, `0`
+when none). When the deadline lands mid-read, `claim budget exhausted
 during service read` names that service as `service_in_flight`, and each
 later `service not read` line repeats it.
 
 Each region's Inspector v2 posture read adds one `posture read` line with
 `duration_ms`, `coverage_pages`, `finding_pages`, `rows`, `outcome` (`ok`,
-`optional_denial`, `truncated`, or `canceled`), `stop_reason`, and
-`error_code`. When rows are cut for the record budget, `posture rows cut to
+`optional_denial`, `truncated`, or `canceled`), `stop_reason`, `error_code`,
+and `sdk_retries`. When rows are cut for the record budget, `posture rows cut to
 the record budget` reports `dropped_rows`; rows dropped over the payload
 limit log `posture rows dropped for the payload budget` the same way.
+
+Whenever any AWS SDK call in a claim retries — whether it recovers on a later
+attempt or exhausts its attempts, and including STS credential exchanges —
+the claim logs one `aws sdk retries` line per non-zero `(service, region,
+error_class)` bucket with `account_id` and `retried_attempts`. Zero-retry
+claims emit no `aws sdk retries` lines. `error_class` is a closed vocabulary:
+`closed_connection` (`net.ErrClosed` / `use of closed network connection`),
+`throttled`, `timeout`, `transient_5xx`, `clock_skew`, `network_error`, or
+`other`.
 
 ## Inspector v2 reads
 

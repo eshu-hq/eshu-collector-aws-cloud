@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	awsinspector2 "github.com/aws/aws-sdk-go-v2/service/inspector2"
@@ -195,10 +196,11 @@ func (c Collector) readPostureTails(ctx context.Context, outcome *Outcome, confi
 	for _, tail := range tails {
 		reader := readers[tail.region]
 		start := time.Now()
-		read, err := readInspector2Posture(ctx, awsinspector2.NewFromConfig(reader.cfg), tail.region,
+		var readRetries atomic.Int64
+		read, err := readInspector2Posture(contextWithReadRetryCounter(ctx, &readRetries), awsinspector2.NewFromConfig(reader.cfg), tail.region,
 			reader.identity, config.Inspector2Findings, tail.tally, c.now())
 		outcome.recordForeignAccountSkips(ctx, config.AccountID, catalog.ServiceInspector2, tail.region, tail.tally)
-		c.logPostureRead(config.AccountID, tail.region, time.Since(start), read, err)
+		c.logPostureRead(config.AccountID, tail.region, time.Since(start), read, int(readRetries.Load()), err)
 		if err != nil {
 			return err
 		}
@@ -208,7 +210,7 @@ func (c Collector) readPostureTails(ctx context.Context, outcome *Outcome, confi
 }
 
 // logPostureRead leaves one structured line per region's posture read.
-func (c Collector) logPostureRead(accountID, region string, elapsed time.Duration, read postureRead, err error) {
+func (c Collector) logPostureRead(accountID, region string, elapsed time.Duration, read postureRead, sdkRetries int, err error) {
 	outcome, stop, code := readOutcomeOK, "", ""
 	switch {
 	case err != nil:
@@ -223,6 +225,7 @@ func (c Collector) logPostureRead(accountID, region string, elapsed time.Duratio
 		"duration_ms", elapsed.Milliseconds(), "coverage_pages", read.coveragePages,
 		"finding_pages", read.findingPages, "rows", len(read.postures),
 		"outcome", outcome, "stop_reason", stop, "error_code", code,
+		"sdk_retries", sdkRetries,
 	}
 	if outcome == readOutcomeOK || outcome == readOutcomeOptionalDenial {
 		log.Info("posture read", attrs...)

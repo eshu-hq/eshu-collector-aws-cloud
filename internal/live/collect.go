@@ -122,6 +122,9 @@ type Outcome struct {
 	// retry re-reads is counted once, from the retry.
 	SkippedForeignFindings int
 	SkippedForeignPostures int
+	// sdkRetries records the retried AWS SDK attempts observed during the claim,
+	// grouped by normalized service, region, and bounded error class.
+	sdkRetries []SDKRetryCount
 	// postureTails queues the posture reads left for the end of the claim, and
 	// postureRegions locates their rows in VulnerabilityPostures.
 	// postureWarnings counts what those reads added to WarningObservations (their
@@ -152,7 +155,7 @@ func (c Collector) loadRegionConfig(ctx context.Context, config Config, region s
 	if err != nil {
 		return aws.Config{}, retrySettings{}, err
 	}
-	cfg, settings, err := applyRetry(cfg, config.Retry, c.Backoff)
+	cfg, settings, err := applyRetryWithContext(ctx, cfg, region, config.Retry, c.Backoff)
 	if err != nil {
 		return aws.Config{}, retrySettings{}, fmt.Errorf("retry settings: %w", err)
 	}
@@ -182,7 +185,9 @@ func (c Collector) loaders() map[string]Loader {
 // spends only the time nothing else needs (inspector2_posture_tail.go); a
 // canceled ctx during that read fails the claim.
 func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, error) {
-	ctx = contextWithLogger(ctx, c.Logger)
+	retryTally := &sdkRetryTally{}
+	ctx = contextWithSDKRetryTally(contextWithLogger(ctx, c.Logger), retryTally)
+	defer c.logSDKRetries(ctx, config.AccountID, retryTally)
 	registry := c.loaders()
 	if c.Loaders == nil {
 		if slices.Contains(config.Services, "ecs") {
@@ -259,6 +264,7 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 				"dropped_rows", again, "max_payload_bytes", maxPayloadBytes)
 		}
 	}
+	outcome.sdkRetries = retryTally.snapshot()
 	outcome.Report.GeneratedAt = c.now()
 	outcome.Report.Source = "aws-live:" + config.AccountID + "/" + strings.Join(config.Regions, ",")
 	return outcome, nil
