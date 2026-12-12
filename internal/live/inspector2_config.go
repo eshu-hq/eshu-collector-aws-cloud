@@ -86,153 +86,88 @@ func parseInspector2FindingsConfig(config map[string]any) (Inspector2FindingsCon
 		return parsed, nil
 	}
 
-	inspMap, findingsMap, sourceMap, err := parseServiceFindingsMaps(config, "inspector2")
+	keys, err := newFindingKeys(config, "inspector2")
 	if err != nil {
 		return Inspector2FindingsConfig{}, err
 	}
 
-	maxFindings, maxSet, err := resolveFindingIntBound(
-		[]findingIntLookup{
-			{findingsMap, "max_findings", "inspector2.findings.max_findings"},
-			{findingsMap, "maxFindings", "inspector2.findings.maxFindings"},
-			{inspMap, "max_findings", "inspector2.max_findings"},
-			{inspMap, "maxFindings", "inspector2.maxFindings"},
-			{sourceMap, "inspector2_max_findings", "source.inspector2_max_findings"},
-			{config, "inspector2_max_findings", "inspector2_max_findings"},
-		},
+	maxFindings, maxSet, err := resolveFindingIntBound(keys.lookup("max_findings", "maxFindings"),
 		0,
 		math.MaxInt,
 		"a non-negative integer",
 	)
 	if err != nil {
-		return Inspector2FindingsConfig{}, err
+		return Inspector2FindingsConfig{}, keys.first(err)
 	}
 	if maxSet {
 		parsed.MaxFindings = maxFindings
 		parsed.FindingsDisabled = maxFindings == 0
 	}
 
-	lookbackDays, lookbackSet, err := resolveFindingIntBound(
-		[]findingIntLookup{
-			{findingsMap, "lookback_days", "inspector2.findings.lookback_days"},
-			{findingsMap, "lookbackDays", "inspector2.findings.lookbackDays"},
-			{inspMap, "lookback_days", "inspector2.lookback_days"},
-			{inspMap, "lookbackDays", "inspector2.lookbackDays"},
-			{sourceMap, "inspector2_lookback_days", "source.inspector2_lookback_days"},
-			{config, "inspector2_lookback_days", "inspector2_lookback_days"},
-		},
+	lookbackDays, lookbackSet, err := resolveFindingIntBound(keys.lookup("lookback_days", "lookbackDays"),
 		1,
 		maxInspector2LookbackDays,
 		fmt.Sprintf("an integer between 1 and %d", maxInspector2LookbackDays),
 	)
 	if err != nil {
-		return Inspector2FindingsConfig{}, err
+		return Inspector2FindingsConfig{}, keys.first(err)
 	}
 	if lookbackSet {
 		parsed.LookbackDays = lookbackDays
 	}
 
-	minSev, sevSet, err := resolveSecurityHubMinSeverity(
-		[]findingIntLookup{
-			{findingsMap, "min_severity", "inspector2.findings.min_severity"},
-			{findingsMap, "minSeverity", "inspector2.findings.minSeverity"},
-			{inspMap, "min_severity", "inspector2.min_severity"},
-			{inspMap, "minSeverity", "inspector2.minSeverity"},
-			{sourceMap, "inspector2_min_severity", "source.inspector2_min_severity"},
-			{config, "inspector2_min_severity", "inspector2_min_severity"},
-		},
-	)
+	minSev, sevSet, err := resolveSecurityHubMinSeverity(keys.lookup("min_severity", "minSeverity"))
 	if err != nil {
-		return Inspector2FindingsConfig{}, err
+		return Inspector2FindingsConfig{}, keys.first(err)
 	}
 	if sevSet {
 		parsed.MinSeverity = minSev
 	}
 
-	fixAvail, err := resolveFindingBool(
-		[]findingIntLookup{
-			{findingsMap, "fix_available", "inspector2.findings.fix_available"},
-			{findingsMap, "fixAvailable", "inspector2.findings.fixAvailable"},
-			{inspMap, "fix_available", "inspector2.fix_available"},
-			{inspMap, "fixAvailable", "inspector2.fixAvailable"},
-			{sourceMap, "inspector2_fix_available", "source.inspector2_fix_available"},
-			{config, "inspector2_fix_available", "inspector2_fix_available"},
-		},
-	)
+	fixAvail, err := resolveFindingBool(keys.lookup("fix_available", "fixAvailable"))
 	if err != nil {
-		return Inspector2FindingsConfig{}, err
+		return Inspector2FindingsConfig{}, keys.first(err)
 	}
 	parsed.FixAvailable = fixAvail
 
-	resourceTypes, err := resolveInspector2ResourceTypes(
-		[]findingIntLookup{
-			{findingsMap, "resource_types", "inspector2.findings.resource_types"},
-			{findingsMap, "resourceTypes", "inspector2.findings.resourceTypes"},
-			{inspMap, "resource_types", "inspector2.resource_types"},
-			{inspMap, "resourceTypes", "inspector2.resourceTypes"},
-			{sourceMap, "inspector2_resource_types", "source.inspector2_resource_types"},
-			{config, "inspector2_resource_types", "inspector2_resource_types"},
-		},
-	)
+	resourceTypes, err := resolveInspector2ResourceTypes(keys.lookup("resource_types", "resourceTypes"))
 	if err != nil {
-		return Inspector2FindingsConfig{}, err
+		return Inspector2FindingsConfig{}, keys.first(err)
 	}
 	parsed.ResourceTypes = resourceTypes
 
-	exploitAvail, err := resolveInspector2ExploitAvailable(
-		[]findingIntLookup{
-			{findingsMap, "exploit_available", "inspector2.findings.exploit_available"},
-			{findingsMap, "exploitAvailable", "inspector2.findings.exploitAvailable"},
-			{inspMap, "exploit_available", "inspector2.exploit_available"},
-			{inspMap, "exploitAvailable", "inspector2.exploitAvailable"},
-			{sourceMap, "inspector2_exploit_available", "source.inspector2_exploit_available"},
-			{config, "inspector2_exploit_available", "inspector2_exploit_available"},
-		},
-	)
+	exploitAvail, err := resolveFindingBool(keys.lookup("exploit_available", "exploitAvailable"))
 	if err != nil {
-		return Inspector2FindingsConfig{}, err
+		return Inspector2FindingsConfig{}, keys.first(err)
 	}
 	parsed.ExploitAvailable = exploitAvail
 
-	maxFindingPages, findingPagesSet, err := resolveFindingIntBound(
-		[]findingIntLookup{
-			{findingsMap, "max_finding_pages", "inspector2.findings.max_finding_pages"},
-			{findingsMap, "maxFindingPages", "inspector2.findings.maxFindingPages"},
-			{inspMap, "max_finding_pages", "inspector2.max_finding_pages"},
-			{inspMap, "maxFindingPages", "inspector2.maxFindingPages"},
-			{sourceMap, "inspector2_max_finding_pages", "source.inspector2_max_finding_pages"},
-			{config, "inspector2_max_finding_pages", "inspector2_max_finding_pages"},
-		},
+	maxFindingPages, findingPagesSet, err := resolveFindingIntBound(keys.lookup("max_finding_pages", "maxFindingPages"),
 		1,
 		math.MaxInt,
 		"a positive integer",
 	)
 	if err != nil {
-		return Inspector2FindingsConfig{}, err
+		return Inspector2FindingsConfig{}, keys.first(err)
 	}
 	if findingPagesSet {
 		parsed.MaxFindingPages = maxFindingPages
 	}
 
-	maxCoveragePages, coveragePagesSet, err := resolveFindingIntBound(
-		[]findingIntLookup{
-			{findingsMap, "max_coverage_pages", "inspector2.findings.max_coverage_pages"},
-			{findingsMap, "maxCoveragePages", "inspector2.findings.maxCoveragePages"},
-			{inspMap, "max_coverage_pages", "inspector2.max_coverage_pages"},
-			{inspMap, "maxCoveragePages", "inspector2.maxCoveragePages"},
-			{sourceMap, "inspector2_max_coverage_pages", "source.inspector2_max_coverage_pages"},
-			{config, "inspector2_max_coverage_pages", "inspector2_max_coverage_pages"},
-		},
+	maxCoveragePages, coveragePagesSet, err := resolveFindingIntBound(keys.lookup("max_coverage_pages", "maxCoveragePages"),
 		1,
 		math.MaxInt,
 		"a positive integer",
 	)
 	if err != nil {
-		return Inspector2FindingsConfig{}, err
+		return Inspector2FindingsConfig{}, keys.first(err)
 	}
 	if coveragePagesSet {
 		parsed.MaxCoveragePages = maxCoveragePages
 	}
 
+	if keys.err != nil {
+		return Inspector2FindingsConfig{}, keys.err
+	}
 	return parsed, nil
 }

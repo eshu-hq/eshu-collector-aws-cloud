@@ -40,8 +40,14 @@
 // without marking posture truncated. The emission filters (min_severity,
 // lookback_days, fix_available, exploit_available, resource_types) narrow only
 // these rows; fix_available, exploit_available, and lookback_days are applied
-// locally. An explicit null for resource_types or exploit_available fails
-// closed rather than meaning unset.
+// locally.
+//
+// GuardDuty, Security Hub, and Inspector v2 finding keys fail closed on
+// ambiguity (finding_aliases.go): each logical key is read from
+// <service>.findings, <service>, source.<service>_<key>, or the flat
+// <service>_<key>, and two spellings of one key, an explicit null on any
+// spelling, or a null <service>, findings, or source block rejects the config.
+// Trusted Advisor keys keep first-spelling-wins and read null as unset.
 //
 // The second part is the vulnerability posture: ListCoverage, then a fold of
 // the unfiltered active findings of the account into

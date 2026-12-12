@@ -39,101 +39,48 @@ func parseGuardDutyFindingsConfig(config map[string]any) (GuardDutyFindingsConfi
 		return parsed, nil
 	}
 
-	gdMap, findingsMap, sourceMap, err := parseServiceFindingsMaps(config, "guardduty")
+	keys, err := newFindingKeys(config, "guardduty")
 	if err != nil {
 		return GuardDutyFindingsConfig{}, err
 	}
 
-	maxFindings, maxSet, err := resolveFindingIntBound(
-		[]findingIntLookup{
-			{findingsMap, "max_findings", "guardduty.findings.max_findings"},
-			{findingsMap, "maxFindings", "guardduty.findings.maxFindings"},
-			{gdMap, "max_findings", "guardduty.max_findings"},
-			{gdMap, "maxFindings", "guardduty.maxFindings"},
-			{sourceMap, "guardduty_max_findings", "source.guardduty_max_findings"},
-			{config, "guardduty_max_findings", "guardduty_max_findings"},
-		},
+	maxFindings, maxSet, err := resolveFindingIntBound(keys.lookup("max_findings", "maxFindings"),
 		0,
 		math.MaxInt,
 		"a non-negative integer",
 	)
 	if err != nil {
-		return GuardDutyFindingsConfig{}, err
+		return GuardDutyFindingsConfig{}, keys.first(err)
 	}
 	if maxSet {
 		parsed.MaxFindings = maxFindings
 		parsed.FindingsDisabled = maxFindings == 0
 	}
 
-	lookbackDays, lookbackSet, err := resolveFindingIntBound(
-		[]findingIntLookup{
-			{findingsMap, "lookback_days", "guardduty.findings.lookback_days"},
-			{findingsMap, "lookbackDays", "guardduty.findings.lookbackDays"},
-			{gdMap, "lookback_days", "guardduty.lookback_days"},
-			{gdMap, "lookbackDays", "guardduty.lookbackDays"},
-			{sourceMap, "guardduty_lookback_days", "source.guardduty_lookback_days"},
-			{config, "guardduty_lookback_days", "guardduty_lookback_days"},
-		},
+	lookbackDays, lookbackSet, err := resolveFindingIntBound(keys.lookup("lookback_days", "lookbackDays"),
 		1,
 		maxGuardDutyLookbackDays,
 		fmt.Sprintf("an integer between 1 and %d", maxGuardDutyLookbackDays),
 	)
 	if err != nil {
-		return GuardDutyFindingsConfig{}, err
+		return GuardDutyFindingsConfig{}, keys.first(err)
 	}
 	if lookbackSet {
 		parsed.LookbackDays = lookbackDays
 	}
 
-	minSev, sevSet, err := resolveGuardDutySeverity(
-		[]findingIntLookup{
-			{findingsMap, "min_severity", "guardduty.findings.min_severity"},
-			{findingsMap, "minSeverity", "guardduty.findings.minSeverity"},
-			{gdMap, "min_severity", "guardduty.min_severity"},
-			{gdMap, "minSeverity", "guardduty.minSeverity"},
-			{sourceMap, "guardduty_min_severity", "source.guardduty_min_severity"},
-			{config, "guardduty_min_severity", "guardduty_min_severity"},
-		},
-	)
+	minSev, sevSet, err := resolveGuardDutySeverity(keys.lookup("min_severity", "minSeverity"))
 	if err != nil {
-		return GuardDutyFindingsConfig{}, err
+		return GuardDutyFindingsConfig{}, keys.first(err)
 	}
 	if sevSet {
 		parsed.MinSeverity = &minSev
 	}
 
+	if keys.err != nil {
+		return GuardDutyFindingsConfig{}, keys.err
+	}
 	return parsed, nil
-}
-
-func parseServiceFindingsMaps(config map[string]any, service string) (svcMap, findingsMap, sourceMap map[string]any, err error) {
-	if raw, ok := config[service]; ok && raw != nil {
-		m, ok := raw.(map[string]any)
-		if !ok {
-			return nil, nil, nil, fmt.Errorf("config %s must be an object", service)
-		}
-		svcMap = m
-	}
-	if svcMap != nil {
-		if raw, ok := svcMap["findings"]; ok && raw != nil {
-			m, ok := raw.(map[string]any)
-			if !ok {
-				return nil, nil, nil, fmt.Errorf("config %s.findings must be an object", service)
-			}
-			findingsMap = m
-		}
-	}
-	if raw, ok := config["source"]; ok && raw != nil {
-		if m, ok := raw.(map[string]any); ok {
-			sourceMap = m
-		}
-	}
-	return svcMap, findingsMap, sourceMap, nil
-}
-
-type findingIntLookup struct {
-	m     map[string]any
-	key   string
-	label string
 }
 
 func resolveFindingIntBound(lookups []findingIntLookup, minVal, maxVal int, constraint string) (int, bool, error) {
