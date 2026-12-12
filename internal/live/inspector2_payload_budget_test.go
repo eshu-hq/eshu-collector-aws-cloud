@@ -194,8 +194,9 @@ func TestPostureRowOneByteOverPayloadLimitDrops(t *testing.T) {
 }
 
 // TestInspector2PosturePayloadCutInCollectReport proves the collection pass
-// itself drops oversized rows, warns once per dropped resource, and logs the
-// cut, while the claim's other reads stay in the outcome.
+// itself drops oversized rows, emits one bounded warning per region (omitted
+// when even the compact form exceeds the limit), and logs the cut, while the
+// claim's other reads stay in the outcome.
 func TestInspector2PosturePayloadCutInCollectReport(t *testing.T) {
 	t.Parallel()
 

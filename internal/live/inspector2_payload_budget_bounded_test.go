@@ -232,3 +232,89 @@ func TestOversizedRowAtRecordCapDropsNotTerminal(t *testing.T) {
 		t.Errorf("state = %s facts = %d statuses = %s, want the row dropped", got.State, len(got.Facts), raw)
 	}
 }
+
+// TestGuardCompactsSingleDropWarningWithoutEmptyFields proves a Pass-2
+// warning re-size (when collectorInstanceID pushes a single-drop level-0
+// warning slightly over MaxPayloadBytes) preserves pages_read/page_limit and
+// steps down to level 1 instead of emitting empty resource_type/resource_id.
+func TestGuardCompactsSingleDropWarningWithoutEmptyFields(t *testing.T) {
+	t.Parallel()
+	row := payloadPosture("i-single", oversizedTags(120)...)
+	outcome := payloadOutcome(row)
+	outcome.postureRegions = []postureRegion{{region: "us-east-1", start: 0, end: 1, findingPages: 7, findingPageLimit: 1000}}
+	// First pass builds level-0 single-drop warning with empty instanceID.
+	if dropped := outcome.boundPosturePayloadRows(2000, ""); dropped != 1 {
+		t.Fatalf("dropped = %d, want 1", dropped)
+	}
+	if len(outcome.WarningObservations) != 1 {
+		t.Fatalf("warnings = %d, want 1", len(outcome.WarningObservations))
+	}
+	level0NoID, err := collector.WarningPayloadBytes(outcome.WarningObservations[0], "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Verify mergeRegionDrop preserves single-drop identity and page counters
+	// when re-sizing with an empty delta, so level-0 cannot shrink by dropping fields.
+	preserved := mergeRegionDrop(outcome.WarningObservations[0], &regionDrop{})
+	if preserved.pagesRead != 7 || preserved.pageLimit != 1000 || preserved.firstType != "aws_ec2_instance" || preserved.firstID != "i-single" {
+		t.Fatalf("mergeRegionDrop lost fields: %+v", preserved)
+	}
+	// Pass-2 with a long instanceID pushes level-0 slightly over level0NoID+10,
+	// forcing a clean step-down to level 1 (no empty resource_type/resource_id).
+	snapshot := outcome
+	longInstanceID := "collector-instance-" + strings.Repeat("a", 40)
+	_ = outcome.boundPosturePayloadRows(level0NoID+10, longInstanceID)
+	if len(outcome.WarningObservations) != 1 {
+		t.Fatalf("after guard warnings = %d, want 1", len(outcome.WarningObservations))
+	}
+	attrs := outcome.WarningObservations[0].Attributes
+	if _, hasPages := attrs["pages_read"]; hasPages {
+		t.Errorf("expected compaction to level 1 (no pages_read), got attrs: %+v", attrs)
+	}
+	if _, hasRT := attrs["resource_type"]; hasRT {
+		t.Errorf("expected compaction to level 1 (no empty resource_type), got attrs: %+v", attrs)
+	}
+	if res, ok := attrs["resource"].(string); !ok || res != "aws_ec2_instance:i-single" {
+		t.Errorf("resource = %v, want aws_ec2_instance:i-single", attrs["resource"])
+	}
+	if cnt, ok := attrs["dropped_count"].(int); !ok || cnt != 1 {
+		t.Errorf("dropped_count = %v, want 1", attrs["dropped_count"])
+	}
+	// Caller snapshot slices must not be aliased or mutated.
+	if len(snapshot.WarningObservations) != 1 || snapshot.WarningObservations[0].Attributes["resource_id"] != "i-single" {
+		t.Errorf("caller snapshot WarningObservations mutated: %+v", snapshot.WarningObservations)
+	}
+}
+
+// TestSuppressedTypedWarningReservesTransitionalSignalFact proves that when
+// MaxPayloadBytes suppresses the typed aws_warning (postureWarnings==0,
+// postureWarningLines==1), postureSignalFacts still reserves 1 slot for the
+// transitional partial warning.
+func TestSuppressedTypedWarningReservesTransitionalSignalFact(t *testing.T) {
+	t.Parallel()
+	outcome := payloadOutcome(payloadPosture("i-big", oversizedTags(50)...))
+	outcome.postureRegions = []postureRegion{{region: "us-east-1", start: 0, end: 1}}
+	if dropped := outcome.boundPosturePayloadRows(10, ""); dropped != 1 {
+		t.Fatalf("dropped = %d, want 1", dropped)
+	}
+	if outcome.postureWarnings != 0 || outcome.postureWarningLines != 1 {
+		t.Fatalf("counters = (pw=%d pl=%d), want (0, 1)", outcome.postureWarnings, outcome.postureWarningLines)
+	}
+	if got := outcome.postureSignalFacts(); got != 1 {
+		t.Fatalf("postureSignalFacts() = %d, want 1", got)
+	}
+	// Snapshot before a second pass drops another oversized row in the same
+	// region: verify the plain line accumulates to 2 and the snapshot is not mutated.
+	snapshot := outcome
+	outcome.VulnerabilityPostures = []collector.VulnerabilityPostureObservation{payloadPosture("i-big-2", oversizedTags(50)...)}
+	outcome.postureRegions = []postureRegion{{region: "us-east-1", start: 0, end: 1}}
+	if dropped := outcome.boundPosturePayloadRows(10, ""); dropped != 1 {
+		t.Fatalf("second pass dropped = %d, want 1", dropped)
+	}
+	if len(outcome.Warnings) != 1 || !strings.Contains(outcome.Warnings[0], "dropped 2 posture row(s)") {
+		t.Fatalf("outcome.Warnings = %q, want single accumulated line with dropped 2", outcome.Warnings)
+	}
+	if len(snapshot.Warnings) != 1 || !strings.Contains(snapshot.Warnings[0], "dropped 1 posture row(s)") {
+		t.Fatalf("snapshot.Warnings mutated = %q, want dropped 1", snapshot.Warnings)
+	}
+}

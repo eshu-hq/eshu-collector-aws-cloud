@@ -51,7 +51,7 @@ func (o Outcome) factsWithoutPosture() int {
 // the transitional partial warning.
 func (o Outcome) postureSignalFacts() int {
 	n := o.postureWarnings
-	if n > 0 && len(o.Warnings) == o.postureWarningLines {
+	if o.postureWarningLines > 0 && len(o.Warnings) == o.postureWarningLines {
 		n++
 	}
 	return n

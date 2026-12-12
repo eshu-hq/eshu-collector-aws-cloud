@@ -6,6 +6,7 @@ package live
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
@@ -53,6 +54,8 @@ func (o *Outcome) boundPosturePayloadRows(maxPayloadBytes int, collectorInstance
 		maxPayloadBytes = collector.DefaultResourceUse().MaxPayloadBytes
 	}
 	o.postureRegions = slices.Clone(o.postureRegions)
+	o.WarningObservations = slices.Clone(o.WarningObservations)
+	o.Warnings = slices.Clone(o.Warnings)
 	o.guardPosturePayloadWarnings(maxPayloadBytes, collectorInstanceID)
 	agg := map[string]*regionDrop{}
 	var order []string
@@ -190,8 +193,7 @@ func (o *Outcome) recordRegionPayloadWarning(d *regionDrop, maxPayloadBytes int,
 		o.replacePayloadWarningLine(d.region, merged.count)
 		return
 	}
-	o.Warnings = append(o.Warnings, payloadWarningLine(d.region, d.count))
-	o.postureWarningLines++
+	o.upsertPayloadWarningLine(d.region, d.count)
 	if obs, ok := boundedWarning(d, maxPayloadBytes, instanceID); ok {
 		o.WarningObservations = append(o.WarningObservations, obs)
 		o.postureWarnings++
@@ -201,6 +203,25 @@ func (o *Outcome) recordRegionPayloadWarning(d *regionDrop, maxPayloadBytes int,
 func payloadWarningLine(region string, count int) string {
 	return fmt.Sprintf("%s/%s: dropped %d posture row(s) exceeding payload budget",
 		catalog.ServiceInspector2, region, count)
+}
+
+func (o *Outcome) upsertPayloadWarningLine(region string, delta int) {
+	prefix := catalog.ServiceInspector2 + "/" + region + ": dropped "
+	for i, line := range o.Warnings {
+		if strings.HasPrefix(line, prefix) {
+			rest := strings.TrimPrefix(line, prefix)
+			if fields := strings.Fields(rest); len(fields) > 0 {
+				if prev, err := strconv.Atoi(fields[0]); err == nil && prev > 0 {
+					o.Warnings[i] = payloadWarningLine(region, prev+delta)
+					return
+				}
+			}
+			o.Warnings[i] = payloadWarningLine(region, delta)
+			return
+		}
+	}
+	o.Warnings = append(o.Warnings, payloadWarningLine(region, delta))
+	o.postureWarningLines++
 }
 
 func (o *Outcome) replacePayloadWarningLine(region string, count int) {
@@ -221,8 +242,21 @@ func mergeRegionDrop(existing collector.WarningObservation, d *regionDrop) *regi
 		firstType: d.firstType, firstID: d.firstID, firstARN: d.firstARN,
 		pagesRead: d.pagesRead, pageLimit: d.pageLimit, maxObserved: d.maxObserved,
 	}
+	if out.region == "" {
+		out.region = strings.TrimSpace(existing.Boundary.Region)
+	}
 	if out.accountID == "" {
 		out.accountID = d.accountID
+	}
+	if out.pagesRead == 0 {
+		if pr, ok := existing.Attributes["pages_read"].(int); ok {
+			out.pagesRead = pr
+		}
+	}
+	if out.pageLimit == 0 {
+		if pl, ok := existing.Attributes["page_limit"].(int); ok {
+			out.pageLimit = pl
+		}
 	}
 	if n, ok := existing.Attributes["dropped_count"].(int); ok {
 		out.count = n
@@ -244,11 +278,31 @@ func mergeRegionDrop(existing collector.WarningObservation, d *regionDrop) *regi
 			out.sample = append(out.sample, s)
 		}
 	}
-	if out.count == d.count && len(out.sample) > 0 {
-		// First drop stays first in the sample.
-		parts := strings.SplitN(out.sample[0], ":", 2)
-		if len(parts) == 2 {
-			out.firstType, out.firstID = parts[0], parts[1]
+	if out.count == 1 {
+		if out.firstType == "" {
+			if rt, ok := existing.Attributes["resource_type"].(string); ok {
+				out.firstType = rt
+			}
+		}
+		if out.firstID == "" {
+			if rid, ok := existing.Attributes["resource_id"].(string); ok {
+				out.firstID = rid
+			}
+		}
+		if out.firstARN == "" {
+			if rarn, ok := existing.Attributes["resource_arn"].(string); ok {
+				out.firstARN = rarn
+			}
+		}
+		if (out.firstType == "" || out.firstID == "") && len(out.sample) > 0 {
+			if parts := strings.SplitN(out.sample[0], ":", 2); len(parts) == 2 {
+				if out.firstType == "" {
+					out.firstType = parts[0]
+				}
+				if out.firstID == "" {
+					out.firstID = parts[1]
+				}
+			}
 		}
 	}
 	return out
