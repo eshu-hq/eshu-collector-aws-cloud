@@ -175,3 +175,20 @@ func TestPostureTruncatedWarningMatchesGolden(t *testing.T) {
 	}
 	assertWarningMatchesGolden(t, onlyWarning(t, outcome, golden.Input.Service), golden)
 }
+
+// TestPostureCycleWarningMatchesGolden pins the warning one slice of a
+// multi-claim posture cycle emits (#108). Core carries the region's
+// unrefreshed posture on effect posture-truncated regardless of
+// stop_reason, so the shape is a cross-repo contract.
+func TestPostureCycleWarningMatchesGolden(t *testing.T) {
+	t.Parallel()
+
+	golden := loadWarningGolden(t, "../../testdata/aws_warning_loader_failed_posture_cycle.json")
+	fleet := newCycleFleet()
+	fleet.set("us-east-1", "AWS_EC2_INSTANCE", ec2IDs("i-", 9)...)
+	limits := roomLimits(cycleBaseFacts(t, fleet, nil), 1, 3)
+	outcome, _ := runCycleClaim(t, fleet, tailClaim{
+		limits: limits, rotation: cycleRotation(t.TempDir(), "work-1"),
+	})
+	assertWarningMatchesGolden(t, onlyWarning(t, outcome, golden.Input.Service), golden)
+}

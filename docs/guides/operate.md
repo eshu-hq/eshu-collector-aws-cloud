@@ -60,9 +60,23 @@ Every service read writes one `service read` line with `account_id`, `service`,
 succeeded or failed on its first attempt). Each region's Inspector v2
 vulnerability posture read adds one `posture read` line with `duration_ms`,
 `coverage_pages`, `finding_pages`, `rows`, `outcome` (`ok`, `optional_denial`,
-`truncated`, or `canceled`), `stop_reason`, `error_code`, and `sdk_retries`. A
+`truncated`, or `canceled`), `stop_reason`, `error_code`, and `sdk_retries`,
+plus the posture-cycle fields (`cycle_type`, `cycle_slice_rows`,
+`cycle_shard_rows`, `cycle_claims`, `cycle_age_seconds`, `cycle_complete`). A
 `truncated` outcome names why it stopped; see
-[Inspector v2 reads](../reference/configuration.md#inspector-v2-reads).
+[Inspector v2 reads](../reference/configuration.md#inspector-v2-reads). One
+claim-level `posture cycle` line per claim reports `claims_in_cycle`,
+`cycle_age_seconds`, `oldest_row_age_seconds`, `shards_done` of
+`shards_total`, where the next claim resumes (`next_region`, `next_type`),
+and the `outcome` (`advanced`, `stalled`, `complete`, or `reset`). A
+`stalled` outcome, or an `oldest_row_age_seconds` creeping toward core's
+`ESHU_AWS_CARRY_FORWARD_MAX_AGE`, means the largest accounts are not
+getting a complete posture in time: check that `snapshot.dir` persists
+across claims (below), then the claim timeout and record budget. The
+posture cycle cursor (`posture-cycle-<hash>.cursor`) sits beside the
+claim-rotation cursor; a malformed or unwritable one logs `posture cycle
+cursor` malformed, unreadable, or not persisted and the claim still
+succeeds from the canonical or seed start.
 
 Whenever any AWS SDK call in a claim retries — whether it recovers on a later
 attempt or exhausts its attempts, and including STS credential exchanges and
@@ -122,7 +136,14 @@ line with `account_id`, `rotation_offset`, `rotation_pairs`,
 That guarantee is only as strong as the cursor. Deterministic
 no-consecutive-skip requires `snapshot.dir` to persist across
 consecutive claims for a scope — and to be shared when more than
-one replica serves the scope. The `claim_seed` fallback gives
+one replica serves the scope. The Inspector v2 posture cycle
+cursor in the same directory has the same requirement, only
+stronger: without a persisting `snapshot.dir`, the claim seed
+only rotates which shard a claim starts from, and the watermark
+inside a single oversized shard cannot advance at all — its tail
+slices are not covered, probabilistically or otherwise — so a
+persistent state directory is required for a complete posture
+on the largest accounts. The `claim_seed` fallback gives
 only probabilistic anti-starvation: it varies the start, but it
 can still skip the same pair on back-to-back claims. The cursor
 is fairness state, not evidence: if it cannot be read or written

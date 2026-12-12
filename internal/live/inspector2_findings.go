@@ -88,16 +88,46 @@ func inspector2FoldFindings(
 	acc *inspector2PostureAccumulator,
 	tally *foreignAccountTally,
 ) ([]optionalDenial, error) {
+	denials, _, err := inspector2FoldFindingsMode(ctx, client, identity, cfg, acc, tally, "", nil)
+	return denials, err
+}
+
+// inspector2FoldFindingsMode is inspector2FoldFindings for one posture
+// cycle shard: awsType, when set, adds one resourceType EQUALS filter so
+// the fold streams only that type's findings, and pageBudget, when set,
+// is the claim-wide page allowance this call draws from (decremented per
+// page read) instead of a fresh per-region allowance. complete reports
+// whether the stream ended on its own (an empty token); a page limit, a
+// token cycle, or AccessDenied ends it incomplete, exactly as the legacy
+// fold marks the accumulator truncated.
+func inspector2FoldFindingsMode(
+	ctx context.Context,
+	client *awsinspector2.Client,
+	identity VerifiedIdentity,
+	cfg Inspector2FindingsConfig,
+	acc *inspector2PostureAccumulator,
+	tally *foreignAccountTally,
+	awsType string,
+	pageBudget *int,
+) (denials []optionalDenial, complete bool, err error) {
 	accountID := strings.TrimSpace(identity.AccountID)
 	// The posture request stays limited to active findings for the account:
 	// narrowing it would shrink the per-resource posture rollups.
 	// ListFindingAggregations account totals use a separate call.
 	filters := inspector2ActiveFindingFilters(accountID)
+	if awsType = strings.TrimSpace(awsType); awsType != "" {
+		filters.ResourceType = []inspectortypes.StringFilter{{
+			Comparison: inspectortypes.StringComparisonEquals,
+			Value:      aws.String(awsType),
+		}}
+	}
 	sortCriteria := inspector2SortCriteria()
 	regionResource := "region:" + acc.region
 	maxPages := cfg.effectiveMaxFindingPages()
+	if pageBudget != nil {
+		maxPages = *pageBudget
+	}
 
-	var denials []optionalDenial
 	seenFindings := make(map[[16]byte]struct{})
 	seenTokens := make(map[string]struct{})
 	var nextToken *string
@@ -120,9 +150,12 @@ func inspector2FoldFindings(
 				denials = append(denials, newPermissionDenial("ListFindings", regionResource, "inspector2-findings-unavailable", code))
 				break
 			}
-			return denials, fmt.Errorf("inspector2 list findings: %w", err)
+			return denials, false, fmt.Errorf("inspector2 list findings: %w", err)
 		}
 		acc.findingPages++
+		if pageBudget != nil && *pageBudget > 0 {
+			*pageBudget--
+		}
 
 		for _, item := range out.Findings {
 			if inspector2SkipForeignFinding(item, identity, accountID, tally) {
@@ -146,6 +179,7 @@ func inspector2FoldFindings(
 
 		token := strings.TrimSpace(aws.ToString(out.NextToken))
 		if token == "" {
+			complete = true
 			break
 		}
 		if _, dup := seenTokens[token]; dup {
@@ -156,7 +190,7 @@ func inspector2FoldFindings(
 		seenTokens[token] = struct{}{}
 		nextToken = aws.String(token)
 	}
-	return denials, nil
+	return denials, complete, nil
 }
 
 func inspector2CapTruncatedDenial(region string, limit, claimLimit int) optionalDenial {

@@ -41,6 +41,7 @@ func listInspector2WithBudget(ctx context.Context, cfg aws.Config, identity Veri
 	statusOut, err := client.BatchGetAccountStatus(ctx, statusIn)
 	if err != nil {
 		if code, skipped := isInspector2UnsubscribedError(err); skipped {
+			tally.postureDisabled = true
 			return nil, &optionalReadDenied{denials: []optionalDenial{{
 				operation:   "BatchGetAccountStatus",
 				resource:    "region:" + region,
@@ -108,6 +109,9 @@ func listInspector2WithBudget(ctx context.Context, cfg aws.Config, identity Veri
 		}
 	}
 	attrs["status"] = rawStatus
+	if disabled {
+		tally.postureDisabled = true
+	}
 
 	var denials []optionalDenial
 	var findings []collector.SecurityFindingObservation

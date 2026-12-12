@@ -63,6 +63,10 @@ type foreignAccountTally struct {
 	// succeeded and left the region's vulnerability posture to be read at the
 	// end of the claim, with this same tally.
 	posturePending bool
+	// postureDisabled is set when the bounded read proved Inspector v2
+	// is cleanly disabled or not subscribed in the region, so the
+	// posture cycle steps past it instead of wedging on its missing tail.
+	postureDisabled bool
 }
 
 type foreignTallyContextKey struct{}

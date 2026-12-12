@@ -135,7 +135,33 @@ func decodeFindingsRequest(t *testing.T, r *http.Request) findingsRequest {
 }
 
 func (f findingsRequest) isPosture() bool {
-	return len(f.FilterCriteria.Severity) == 0 && len(f.FilterCriteria.ResourceType) == 0
+	// Emission streams always send a severity at the default min_severity;
+	// the posture fold never does, but the posture cycle sends one
+	// resourceType per shard.
+	return len(f.FilterCriteria.Severity) == 0
+}
+
+// coverageRequest is the part of a ListCoverage request body the stubs
+// route on: the posture cycle sends one resourceType per shard.
+type coverageRequest struct {
+	FilterCriteria struct {
+		ResourceType []struct{ Value string } `json:"resourceType"`
+	} `json:"filterCriteria"`
+	NextToken string `json:"nextToken"`
+}
+
+func decodeCoverageRequest(t *testing.T, r *http.Request) coverageRequest {
+	t.Helper()
+	var request coverageRequest
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		t.Errorf("read ListCoverage body: %v", err)
+		return request
+	}
+	if err := json.Unmarshal(body, &request); err != nil {
+		t.Errorf("decode ListCoverage body: %v", err)
+	}
+	return request
 }
 
 // holdUntilClientGivesUp keeps a request unanswered until the client drops it.
@@ -153,6 +179,11 @@ type tailStubCall struct {
 	kind string
 	// n counts the requests of this region and kind, from 1.
 	n int
+	// resourceType is the one resourceType filter value of a coverage or
+	// posture-cycle findings request, empty when the request sends none.
+	resourceType string
+	// nextToken is the request's pagination value.
+	nextToken string
 }
 
 // tailStub is a scripted Inspector2 endpoint that logs every request in order.
@@ -204,7 +235,7 @@ func signingRegion(r *http.Request) string {
 
 func (s *tailStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	region := signingRegion(r)
-	var kind string
+	var kind, resourceType, nextToken string
 	switch r.URL.Path {
 	case "/status/batch/get":
 		kind = "status"
@@ -212,8 +243,17 @@ func (s *tailStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		kind = "aggregation"
 	case "/coverage/list":
 		kind = "coverage"
+		request := decodeCoverageRequest(s.t, r)
+		nextToken = request.NextToken
+		if len(request.FilterCriteria.ResourceType) == 1 {
+			resourceType = request.FilterCriteria.ResourceType[0].Value
+		}
 	case "/findings/list":
 		request := decodeFindingsRequest(s.t, r)
+		nextToken = request.NextToken
+		if len(request.FilterCriteria.ResourceType) == 1 {
+			resourceType = request.FilterCriteria.ResourceType[0].Value
+		}
 		kind = "posture"
 		if !request.isPosture() {
 			if len(request.FilterCriteria.Severity) != 1 {
@@ -235,7 +275,7 @@ func (s *tailStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.note(region, kind)
 	s.mu.Lock()
 	s.counts[region+" "+kind]++
-	call := tailStubCall{region: region, kind: kind, n: s.counts[region+" "+kind]}
+	call := tailStubCall{region: region, kind: kind, n: s.counts[region+" "+kind], resourceType: resourceType, nextToken: nextToken}
 	s.mu.Unlock()
 	if s.reply != nil && s.reply(w, r, call) {
 		return
@@ -269,6 +309,7 @@ type tailClaim struct {
 	regions  []string
 	findings Inspector2FindingsConfig
 	limits   collector.ResourceUse
+	rotation ClaimRotationConfig
 	logs     *syncBuffer
 	// onLambda runs after the fake lambda loader logged its read.
 	onLambda func(region string)
@@ -285,6 +326,7 @@ func (c tailClaim) run(ctx context.Context, t *testing.T, stub *tailStub) (Outco
 	config := Config{
 		AccountID: "123456789012", Regions: c.regions, Services: []string{"iam", "inspector2", "lambda"},
 		Limits: c.limits, Retry: RetryConfig{MaxAttempts: 1}, Inspector2Findings: c.findings,
+		ClaimRotation: c.rotation,
 	}
 	fake := func(service string, then func(string)) Loader {
 		return func(_ context.Context, cfg aws.Config, _ VerifiedIdentity) ([]collector.Record, error) {
