@@ -84,7 +84,7 @@ func TestPostureCycleMalformedAndUnwritableCursorDegrades(t *testing.T) {
 	if len(postureIDs(outcome)) != 3 {
 		t.Errorf("rows = %v, want a three-row slice after a malformed cursor", postureIDs(outcome))
 	}
-	if lines := linesWithMessage(t, logs, "posture cycle cursor malformed; canonical start applies"); len(lines) != 1 {
+	if lines := linesWithMessage(t, logs, "posture cycle cursor malformed; fresh cycle start applies"); len(lines) != 1 {
 		t.Errorf("malformed-cursor warnings = %v, want one", lines)
 	}
 

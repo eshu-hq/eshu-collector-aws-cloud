@@ -87,6 +87,12 @@ func (c Collector) openRegion(ctx context.Context, config Config, region string)
 // foreign-account skips are counted and logged: once per service-region, from
 // the read whose result is kept, never from a throttled read that is retried.
 func (o *Outcome) recordServiceResult(ctx context.Context, accountID, service, region string, listed []collector.Record, tally *foreignAccountTally, err error) (failed bool) {
+	if tally != nil && tally.postureDisabled {
+		if o.disabledPostureRegions == nil {
+			o.disabledPostureRegions = make(map[string]struct{})
+		}
+		o.disabledPostureRegions[region] = struct{}{}
+	}
 	var denied *optionalReadDenied
 	partial := errors.As(err, &denied) && len(denied.denials) > 0
 	if err != nil && !partial {

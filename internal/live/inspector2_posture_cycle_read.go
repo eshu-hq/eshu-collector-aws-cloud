@@ -6,6 +6,7 @@ package live
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -218,11 +219,61 @@ func (c Collector) readPostureTailsCycle(ctx context.Context, outcome *Outcome, 
 
 	room := outcome.postureRowRoom(config.Limits.MaxRecordsPerClaim, len(regions))
 	pageBudget := cfg.effectiveMaxFindingPages()
-	driverComplete := room > 0 && len(plan.shards) > 0
+	driverComplete := room > 0 && len(plan.shards) > 0 && !plan.cycleSkippedBefore
 	halt := false
+	// visitedRegions are the tail regions already read this claim, in
+	// order, so a cancellation in a later region still flushes them.
+	var visitedRegions []string
+	markVisited := func(region string) {
+		if !slices.Contains(visitedRegions, region) {
+			visitedRegions = append(visitedRegions, region)
+		}
+	}
+	flushRegion := func(region string, state *regionCycle, err error) {
+		read := postureRead{
+			denials: dedupeDenials(state.denials), cut: state.cut,
+			coveragePages: state.acc.coveragePages, findingPages: state.acc.findingPages,
+			cycleType: state.lastType, cycleSliceRows: state.sliceRows,
+			cycleShardRows: state.shardRows, cycleClaims: run.claims,
+			cycleAgeSeconds: max(int64(0), int64(now.Sub(plan.cycleStart).Seconds())),
+		}
+		outcome.recordForeignAccountSkips(ctx, config.AccountID, catalog.ServiceInspector2, region, tailByRegion[region].tally)
+		c.logPostureRead(config.AccountID, region, time.Since(state.started), read, int(state.retries.Load()), err)
+	}
 	if room > 0 {
 		for _, index := range plan.order() {
 			shard := plan.shards[index]
+			tail, hasTail := tailByRegion[shard.region]
+			if !hasTail {
+				if outcome.postureRegionDisabled(shard.region) {
+					// Cleanly disabled: done, never wedging.
+					run.runs[index] = shardRun{
+						visited: true, disabled: true, streamComplete: true,
+						complete: true, candidatesExhausted: true,
+					}
+				} else {
+					// The bounded read failed or was budget-skipped:
+					// step past without marking done, so healthy
+					// regions still cycle and this one stays stalled.
+					run.runs[index] = shardRun{visited: true, skipped: true}
+					driverComplete = false
+				}
+				continue
+			}
+			if state, ok := states[shard.region]; ok && state.fallback {
+				// Already-fallback shards need no room or page
+				// budget; step past them in this same claim even
+				// when the fallback fold filled the room.
+				state.lastType = shard.awsType
+				run.runs[index] = shardRun{
+					visited: true, fallback: true,
+					streamComplete: !state.fallbackIncomplete, complete: !state.fallbackIncomplete,
+				}
+				if state.fallbackIncomplete {
+					driverComplete = false
+				}
+				continue
+			}
 			if room <= 0 || pageBudget <= 0 {
 				// Never enter a new shard on an exhausted budget:
 				// seeding it would fold zero-finding coverage rows,
@@ -230,50 +281,73 @@ func (c Collector) readPostureTailsCycle(ctx context.Context, outcome *Outcome, 
 				driverComplete = false
 				break
 			}
-			tail, hasTail := tailByRegion[shard.region]
-			if !hasTail {
-				// No posture read was queued for this configured
-				// region; never advance past it.
-				driverComplete = false
-				break
-			}
 			state := stateFor(shard.region)
 			freshBudget := pageBudget >= cfg.effectiveMaxFindingPages()
 			visited, shardComplete, err := c.readPostureShard(ctx, config, readers[shard.region], tail.tally, state, shard, index, plan, &room, &pageBudget, &run.runs[index])
 			if err != nil {
-				read := postureRead{
-					coveragePages: state.acc.coveragePages, findingPages: state.acc.findingPages,
-					cycleType: state.lastType, cycleSliceRows: state.sliceRows,
-					cycleShardRows: state.shardRows, cycleClaims: run.claims,
-					cycleAgeSeconds: max(int64(0), int64(now.Sub(plan.cycleStart).Seconds())),
+				// Flush every region already visited, then the
+				// canceled one, before the claim fails.
+				for _, region := range visitedRegions {
+					if region != shard.region {
+						flushRegion(region, states[region], nil)
+					}
 				}
-				outcome.recordForeignAccountSkips(ctx, config.AccountID, catalog.ServiceInspector2, shard.region, tail.tally)
-				c.logPostureRead(config.AccountID, shard.region, time.Since(state.started), read, int(state.retries.Load()), err)
+				flushRegion(shard.region, state, err)
 				return err
 			}
+			if visited {
+				markVisited(shard.region)
+			}
 			shardRun := &run.runs[index]
+			progress := len(shardRun.candidates)+len(shardRun.spillCandidates) > 0
+			headWatermark, headSpill := "", ""
+			if index == plan.startIndex {
+				headWatermark, headSpill = plan.startWatermark, plan.startSpillWatermark
+			}
 			if shardRun.visited && !shardRun.complete && !shardRun.fallback {
 				switch {
-				case shardRun.denied:
+				case shardRun.cut && shardRun.denied:
+					// A permanent read error does no better on a
+					// later claim of this cycle.
 					shardRun.stuck = true
-				case shardRun.cut && index == plan.startIndex && plan.claimsBefore > 0:
-					// A cut on the shard a resumed cycle already
-					// started from: it failed at the head before.
+				case shardRun.cut && plan.stall.matches(shard, headWatermark, headSpill):
+					// The second consecutive zero-progress cut at
+					// this exact head: step past for this cycle. A
+					// first cut, however long the cycle has run,
+					// never steps past.
 					shardRun.stuck = true
-				case freshBudget && !shardRun.cut && !shardRun.streamComplete:
-					// A page cap hit with a fresh full budget is a
-					// deterministic property of this shard alone.
+				case !shardRun.cut && !progress && !shardRun.streamComplete && (shardRun.denied || freshBudget || shardRun.candidatesExhausted):
+					// Denied or capped with zero forward progress:
+					// no later claim of this cycle can advance it.
+					// With progress it advances instead (the finish
+					// step moves the watermark over its rows).
 					shardRun.stuck = true
 				}
 			}
 			switch {
-			case shardRun.fallback && shardComplete:
-				if state.fallbackIncomplete {
+			case shardRun.fallback:
+				// Complete, incomplete, and cut fallback folds all
+				// step past the region's shards for this cycle, so
+				// a denied-coverage fold error never wedges the
+				// healthy regions behind it.
+				if !shardComplete || state.fallbackIncomplete || shardRun.cut {
 					driverComplete = false
 				}
-			case shardRun.stuck && !shardRun.fallback:
+			case shardRun.stuck:
 				driverComplete = false
-			case !visited || !shardComplete:
+			case shardRun.cut || !visited:
+				driverComplete = false
+				halt = true
+			case !shardComplete && !shardRun.streamComplete && progress && shardRun.candidatesExhausted && shardRun.spillLeftover == 0:
+				// Denied or capped, but every resource was taken:
+				// done for this cycle (stalled), read on.
+				driverComplete = false
+			case !shardComplete:
+				driverComplete = false
+				halt = true
+			}
+			if ctx.Err() != nil {
+				// Never run another shard on an expired context.
 				driverComplete = false
 				halt = true
 			}
@@ -290,20 +364,20 @@ func (c Collector) readPostureTailsCycle(ctx context.Context, outcome *Outcome, 
 		}
 	}
 	for i := range run.runs {
-		if run.runs[i].stuck {
+		if run.runs[i].stuck || run.runs[i].skipped {
 			driverComplete = false
 		}
 	}
 	// Any claim past the first slice of its cycle (or resuming mid-shard
 	// from a watermark) is partial by construction, whatever this
 	// claim's own shards did.
-	partial := !driverComplete || run.claims > 1 || plan.claimsBefore > 0 || plan.startWatermark != ""
+	partial := !driverComplete || run.claims > 1 || plan.claimsBefore > 0 || plan.startWatermark != "" || plan.startSpillWatermark != ""
 
 	for _, region := range regions {
 		state := stateFor(region)
 		tail := tailByRegion[region]
 		read := postureRead{
-			denials: state.denials, cut: state.cut,
+			denials: dedupeDenials(state.denials), cut: state.cut,
 			coveragePages: state.acc.coveragePages, findingPages: state.acc.findingPages,
 			cycleType: state.lastType, cycleSliceRows: state.sliceRows,
 			cycleShardRows: state.shardRows, cycleClaims: run.claims,
@@ -324,171 +398,4 @@ func (c Collector) readPostureTailsCycle(ctx context.Context, outcome *Outcome, 
 		outcome.recordPostureRead(ctx, config, region, read)
 	}
 	return nil
-}
-
-// readPostureShard reads one shard: its coverage keys after the
-// watermark, the first room-many as candidates, then that type's
-// findings fold admitting only the candidates (finding-only resources
-// spill and are admitted while room remains). It reports whether the
-// shard was visited and whether it completed; a mid-stream cut keeps
-// what was folded, records the real cut on the region, and completes
-// nothing. A denied ListCoverage keeps the legacy full fold for the
-// region on its own page allowance, and the cycle steps past its
-// shards for this cycle.
-func (c Collector) readPostureShard(
-	ctx context.Context,
-	config Config,
-	reader regionReader,
-	tally *foreignAccountTally,
-	state *regionCycle,
-	shard postureShard,
-	index int,
-	plan postureCyclePlan,
-	room, pageBudget *int,
-	run *shardRun,
-) (visited, complete bool, err error) {
-	cfg := config.Inspector2Findings
-	ctx = contextWithReadRetryCounter(ctx, &state.retries)
-	client := awsinspector2.NewFromConfig(reader.cfg)
-	state.lastType = shard.awsType
-	if state.fallback {
-		*run = shardRun{visited: true, fallback: true, streamComplete: !state.fallbackIncomplete, complete: !state.fallbackIncomplete}
-		return true, true, nil
-	}
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		cut, canceled := cutPosture(ctx, postureStreamCoverage, ctxErr)
-		if canceled != nil {
-			return false, false, fmt.Errorf("inspector2 posture read in %s: %w", shard.region, canceled)
-		}
-		cut.pagesRead, cut.pageLimit = state.acc.coveragePages, cfg.effectiveMaxCoveragePages()
-		state.acc.markCoverageTruncated(cut.reason)
-		state.cut = &cut
-		*run = shardRun{visited: true, cut: true}
-		return true, false, nil
-	}
-	watermark := ""
-	if index == plan.startIndex {
-		watermark = plan.startWatermark
-	}
-	seed, seedErr := state.acc.seedFromCoverageShard(ctx, client, cfg, shard.awsType, watermark, tally)
-	state.denials = append(state.denials, seed.denials...)
-	if seedErr != nil {
-		cut, canceled := cutPosture(ctx, postureStreamCoverage, seedErr)
-		if canceled != nil {
-			return false, false, fmt.Errorf("inspector2 posture read in %s: %w", shard.region, canceled)
-		}
-		cut.pagesRead, cut.pageLimit = state.acc.coveragePages, cfg.effectiveMaxCoveragePages()
-		state.acc.markCoverageTruncated(cut.reason)
-		state.cut = &cut
-		*run = shardRun{visited: true, cut: true, denied: shardCutIsPermanent(cut)}
-		return true, false, nil
-	}
-	if seed.denied {
-		state.fallback = true
-		*run = shardRun{visited: true, fallback: true}
-		// The fallback fold keeps the legacy per-region allowance: it
-		// replaces the region's whole posture read, so it must not
-		// draw from (or be starved by) the claim-wide shard budget.
-		fallbackBudget := cfg.effectiveMaxFindingPages()
-		denials, foldComplete, foldErr := inspector2FoldFindingsMode(ctx, client, reader.identity, cfg, state.acc, tally, "", &fallbackBudget)
-		state.denials = append(state.denials, denials...)
-		state.fallbackIncomplete = !foldComplete || foldErr != nil
-		if foldErr != nil {
-			cut, canceled := cutPosture(ctx, postureStreamFindings, foldErr)
-			if canceled != nil {
-				return false, false, fmt.Errorf("inspector2 posture read in %s: %w", shard.region, canceled)
-			}
-			cut.pagesRead, cut.pageLimit = state.acc.findingPages, cfg.effectiveMaxFindingPages()
-			state.acc.markFindingsTruncated(cut.reason)
-			state.cut = &cut
-			run.cut = true
-			run.denied = shardCutIsPermanent(cut)
-		}
-		if findingsDenied(denials) {
-			run.denied = true
-		}
-		run.streamComplete, run.complete = foldComplete, foldComplete
-		state.sliceRows = len(state.acc.entries)
-		*room = max(0, *room-len(state.acc.entries))
-		return true, foldErr == nil, nil
-	}
-
-	take := min(len(seed.keys), *room)
-	candidates := seed.keys[:take]
-	candidateSet := make(map[string]struct{}, take)
-	for _, key := range candidates {
-		candidateSet[key] = struct{}{}
-	}
-	for _, covered := range seed.covered {
-		id, ok := extractCoveragePostureIdentity(covered, shard.region, reader.identity)
-		if ok {
-			if _, admitted := candidateSet[postureIdentityKey(id)]; admitted {
-				state.acc.observeCoverage(covered)
-			}
-		}
-	}
-	streamComplete := seed.complete
-	denied := false
-	if take > 0 || *room > 0 {
-		if *pageBudget <= 0 {
-			streamComplete = false
-		} else {
-			state.acc.admitKeys, state.acc.spill = candidateSet, state.spill
-			denials, foldComplete, foldErr := inspector2FoldFindingsMode(ctx, client, reader.identity, cfg, state.acc, tally, shard.awsType, pageBudget)
-			state.acc.admitKeys, state.acc.spill = nil, nil
-			state.denials = append(state.denials, denials...)
-			denied = findingsDenied(denials)
-			if foldErr != nil {
-				cut, canceled := cutPosture(ctx, postureStreamFindings, foldErr)
-				if canceled != nil {
-					return false, false, fmt.Errorf("inspector2 posture read in %s: %w", shard.region, canceled)
-				}
-				cut.pagesRead, cut.pageLimit = state.acc.findingPages, cfg.effectiveMaxFindingPages()
-				state.acc.markFindingsTruncated(cut.reason)
-				state.cut = &cut
-				*run = shardRun{visited: true, cut: true, candidates: candidates, denied: shardCutIsPermanent(cut)}
-				return true, false, nil
-			}
-			streamComplete = streamComplete && foldComplete
-		}
-	}
-	admitted := state.admitSpill(*room - take)
-	*room -= take + admitted
-	state.shardRows += take
-	state.sliceRows += take + admitted
-	complete = streamComplete && take == len(seed.keys)
-	*run = shardRun{
-		visited: true, candidates: candidates,
-		streamComplete: streamComplete, complete: complete, denied: denied,
-	}
-	return true, complete, nil
-}
-
-// admitSpill moves up to room finding-only entries from the spill
-// accumulator into the region's rows, in key order, and counts the rest
-// as leftover (they keep the claim partial but never block the
-// coverage watermark).
-func (s *regionCycle) admitSpill(room int) int {
-	if len(s.spill.entries) == 0 {
-		return 0
-	}
-	keys := make([]string, 0, len(s.spill.entries))
-	for key := range s.spill.entries {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	admitted := 0
-	for _, key := range keys {
-		if admitted >= room {
-			break
-		}
-		if _, exists := s.acc.entries[key]; exists {
-			continue
-		}
-		s.acc.entries[key] = s.spill.entries[key]
-		admitted++
-	}
-	s.leftoverSpill += len(keys) - admitted
-	s.spill.entries = make(map[string]*inspector2PostureEntry)
-	return admitted
 }

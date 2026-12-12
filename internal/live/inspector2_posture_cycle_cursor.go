@@ -63,13 +63,18 @@ func decodeWatermark(field string) (string, error) {
 }
 
 // loadPostureCycleCursor reads the scope's cycle cursor: one line,
-// "v2 <workHash> <startRegion> <startType> <startWatermark>
+// "v3 <workHash> <startRegion> <startType> <startWatermark>
 // <nextRegion> <nextType> <nextWatermark> <startCycleStartUnix>
 // <startClaims> <nextCycleStartUnix> <nextClaims> <originRegion>
 // <originType> <prevCycleStartUnix> <startShardsDone> <nextShardsDone>
-// stream", watermarks base64url ("-" for none). A missing cursor is
-// silent; an unreadable or malformed one (a v1 line included) warns
-// and reports discarded so the claim restarts canonically.
+// <startSpillWatermark> <nextSpillWatermark> <startStall fields>
+// <nextStall fields> <startCycleSkipped> <nextCycleSkipped> stream",
+// watermarks base64url ("-" for none) and a stall as region, type,
+// watermark, spill watermark, count ("-" region for none). The prior
+// v2 line (the first 17 fields then "stream") still loads, with no
+// spill, stall, or skipped state. A missing cursor is silent; an
+// unreadable or malformed one (a v1 line included) warns and reports
+// discarded so the claim restarts from a fresh cycle start.
 func (c Collector) loadPostureCycleCursor(config Config, regions []string) (postureCycleCursor, bool, bool) {
 	path, ok := postureCycleCursorPath(config, regions)
 	if !ok {
@@ -78,15 +83,17 @@ func (c Collector) loadPostureCycleCursor(config Config, regions []string) (post
 	raw, err := os.ReadFile(path) // #nosec G304 -- path is the state dir joined with a hash of config the operator supplied
 	if err != nil {
 		if !os.IsNotExist(err) {
-			c.logger().Warn("posture cycle cursor unreadable; canonical start applies",
+			c.logger().Warn("posture cycle cursor unreadable; fresh cycle start applies",
 				"account_id", config.AccountID)
 			return postureCycleCursor{}, false, true
 		}
 		return postureCycleCursor{}, false, false
 	}
 	fields := strings.Fields(string(raw))
-	if len(fields) != 18 || fields[0] != "v2" || fields[17] != "stream" {
-		c.logger().Warn("posture cycle cursor malformed; canonical start applies",
+	isV2 := len(fields) == 18 && fields[0] == "v2" && fields[17] == "stream"
+	isV3 := len(fields) == 32 && fields[0] == "v3" && fields[31] == "stream"
+	if !isV2 && !isV3 {
+		c.logger().Warn("posture cycle cursor malformed; fresh cycle start applies",
 			"account_id", config.AccountID)
 		return postureCycleCursor{}, false, true
 	}
@@ -95,8 +102,12 @@ func (c Collector) loadPostureCycleCursor(config Config, regions []string) (post
 	if err == nil {
 		nextWatermark, err = decodeWatermark(fields[7])
 	}
-	nums := make([]int64, 0, 7)
-	for _, field := range []string{fields[8], fields[9], fields[10], fields[11], fields[14], fields[15], fields[16]} {
+	numFields := []string{fields[8], fields[9], fields[10], fields[11], fields[14], fields[15], fields[16]}
+	if isV3 {
+		numFields = append(numFields, fields[23], fields[28], fields[29], fields[30])
+	}
+	nums := make([]int64, 0, len(numFields))
+	for _, field := range numFields {
 		var value int64
 		if err == nil {
 			value, err = strconv.ParseInt(field, 10, 64)
@@ -106,29 +117,89 @@ func (c Collector) loadPostureCycleCursor(config Config, regions []string) (post
 		}
 		nums = append(nums, value)
 	}
+	var startSpill, nextSpill string
+	var startStall, nextStall postureStall
+	if err == nil && isV3 {
+		if startSpill, err = decodeWatermark(fields[17]); err == nil {
+			nextSpill, err = decodeWatermark(fields[18])
+		}
+		if err == nil {
+			startStall, err = decodeStall(fields[19:24], nums[7])
+		}
+		if err == nil {
+			nextStall, err = decodeStall(fields[24:29], nums[8])
+		}
+	}
 	if err != nil {
-		c.logger().Warn("posture cycle cursor malformed; canonical start applies",
+		c.logger().Warn("posture cycle cursor malformed; fresh cycle start applies",
 			"account_id", config.AccountID)
 		return postureCycleCursor{}, false, true
 	}
 	cursor := postureCycleCursor{
 		start:               postureShard{region: fields[2], awsType: fields[3]},
 		startWatermark:      startWatermark,
+		startSpillWatermark: startSpill,
 		startCycleStartUnix: nums[0],
 		startClaims:         int(nums[1]),
+		startStall:          startStall,
 		next:                postureShard{region: fields[5], awsType: fields[6]},
 		nextWatermark:       nextWatermark,
+		nextSpillWatermark:  nextSpill,
 		nextCycleStartUnix:  nums[2],
 		nextClaims:          int(nums[3]),
+		nextStall:           nextStall,
 		origin:              postureShard{region: fields[12], awsType: fields[13]},
 		prevCycleStartUnix:  nums[4],
 		startShardsDone:     int(nums[5]),
 		nextShardsDone:      int(nums[6]),
 	}
+	if isV3 {
+		cursor.startCycleSkipped = nums[9] != 0
+		cursor.nextCycleSkipped = nums[10] != 0
+	}
 	if fields[1] != "-" {
 		cursor.workHash = fields[1]
 	}
 	return cursor, true, false
+}
+
+// decodeStall parses one stall's region, type, and watermarks; a "-"
+// region is the zero stall and its count must read zero.
+func decodeStall(parts []string, count int64) (postureStall, error) {
+	if parts[0] == "-" {
+		if count != 0 {
+			return postureStall{}, strconv.ErrSyntax
+		}
+		return postureStall{}, nil
+	}
+	watermark, err := decodeWatermark(parts[2])
+	if err != nil {
+		return postureStall{}, err
+	}
+	spill, err := decodeWatermark(parts[3])
+	if err != nil {
+		return postureStall{}, err
+	}
+	return postureStall{
+		shard:     postureShard{region: parts[0], awsType: parts[1]},
+		watermark: watermark, spillWatermark: spill, count: int(count),
+	}, nil
+}
+
+// stallFields renders one stall for the cursor line.
+func stallFields(stall postureStall) (string, string, string, string, int) {
+	if stall.count <= 0 {
+		return "-", "-", "-", "-", 0
+	}
+	return stall.shard.region, stall.shard.awsType,
+		encodeWatermark(stall.watermark), encodeWatermark(stall.spillWatermark), stall.count
+}
+
+func boolField(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
 }
 
 // savePostureCycleCursor persists the cycle cursor atomically (temp
@@ -137,7 +208,7 @@ func (c Collector) loadPostureCycleCursor(config Config, regions []string) (post
 // removal error is logged, never discarded silently. The start state
 // is the writing claim's own plan, so its same-work retry restores it
 // exactly; the next state is where a new work item resumes.
-func (c Collector) savePostureCycleCursor(config Config, run *postureCycleRun, next postureShard, nextWatermark string, nextClaims int, nextCycleStart, prevCycleStart time.Time, nextShardsDone int) {
+func (c Collector) savePostureCycleCursor(config Config, run *postureCycleRun, next postureShard, nextWatermark, nextSpillWatermark string, nextClaims int, nextCycleStart, prevCycleStart time.Time, nextShardsDone int, nextStall postureStall, nextCycleSkipped bool) {
 	path, ok := postureCycleCursorPath(config, run.regions)
 	if !ok || len(run.plan.shards) == 0 {
 		return
@@ -160,13 +231,18 @@ func (c Collector) savePostureCycleCursor(config Config, run *postureCycleRun, n
 		temp, err = os.CreateTemp(dir, ".posture-cycle-*")
 	}
 	if err == nil {
-		_, err = fmt.Fprintf(temp, "v2 %s %s %s %s %s %s %s %d %d %d %d %s %s %d %d %d stream\n",
+		sr, st, swm, ssp, sc := stallFields(plan.stall)
+		nr, nt, nwm, nsp, nc := stallFields(nextStall)
+		_, err = fmt.Fprintf(temp, "v3 %s %s %s %s %s %s %s %d %d %d %d %s %s %d %d %d %s %s %s %s %s %s %d %s %s %s %s %d %d %d stream\n",
 			work, start.region, start.awsType, encodeWatermark(plan.startWatermark),
 			next.region, next.awsType, encodeWatermark(nextWatermark),
 			plan.cycleStart.Unix(), plan.claimsBefore,
 			nextCycleStart.Unix(), nextClaims,
 			origin.region, origin.awsType, prevUnix,
-			plan.shardsDoneBefore, nextShardsDone)
+			plan.shardsDoneBefore, nextShardsDone,
+			encodeWatermark(plan.startSpillWatermark), encodeWatermark(nextSpillWatermark),
+			sr, st, swm, ssp, sc, nr, nt, nwm, nsp, nc,
+			boolField(plan.cycleSkippedBefore), boolField(nextCycleSkipped))
 		if closeErr := temp.Close(); err == nil {
 			err = closeErr
 		}

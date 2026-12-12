@@ -338,7 +338,7 @@ func TestPostureCycleSmallAccountMatchesLegacyCleanly(t *testing.T) {
 		t.Fatal(err)
 	}
 	fields := strings.Fields(string(raw))
-	if len(fields) != 18 || fields[0] != "v2" || fields[11] != "0" || fields[17] != "stream" {
-		t.Errorf("reset cursor = %q, want v2 ... 0 stream", raw)
+	if len(fields) != 32 || fields[0] != "v3" || fields[11] != "0" || fields[31] != "stream" {
+		t.Errorf("reset cursor = %q, want v3 ... 0 stream", raw)
 	}
 }

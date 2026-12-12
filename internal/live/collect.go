@@ -137,6 +137,10 @@ type Outcome struct {
 	// postureCycle is the posture cycle run of this claim, set by the
 	// cycle tail driver and consumed after bounding (finishPostureCycle).
 	postureCycle *postureCycleRun
+	// disabledPostureRegions holds regions whose bounded Inspector v2
+	// read proved the service cleanly disabled, so the posture cycle
+	// steps past their shards as done instead of wedging.
+	disabledPostureRegions map[string]struct{}
 }
 
 func (c Collector) now() time.Time {

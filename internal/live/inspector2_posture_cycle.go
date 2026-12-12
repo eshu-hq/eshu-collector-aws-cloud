@@ -10,7 +10,6 @@ import (
 	"time"
 
 	inspectortypes "github.com/aws/aws-sdk-go-v2/service/inspector2/types"
-	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 )
 
 // Complete posture for the largest accounts (#108): one claim's record
@@ -88,6 +87,10 @@ func postureCycleEnabled(config Config) bool {
 		strings.TrimSpace(rotation.WorkKey) != ""
 }
 
+func (s postureStall) matches(shard postureShard, watermark, spillWatermark string) bool {
+	return s.count > 0 && s.shard == shard && s.watermark == watermark && s.spillWatermark == spillWatermark
+}
+
 // postureCycleCursor is the parsed on-disk cycle cursor. It persists
 // the writing claim's start-of-claim state (start*, plus origin and the
 // shards done before it) separately from the next-work state (next*),
@@ -97,23 +100,30 @@ type postureCycleCursor struct {
 	workHash            string
 	start               postureShard
 	startWatermark      string
+	startSpillWatermark string
 	startCycleStartUnix int64
 	startClaims         int
 	startShardsDone     int
+	startStall          postureStall
+	startCycleSkipped   bool
 	next                postureShard
 	nextWatermark       string
+	nextSpillWatermark  string
 	nextCycleStartUnix  int64
 	nextClaims          int
 	nextShardsDone      int
+	nextStall           postureStall
+	nextCycleSkipped    bool
 	origin              postureShard
 	prevCycleStartUnix  int64
 }
 
 // postureCyclePlan is one claim's resolved cycle start.
 type postureCyclePlan struct {
-	shards         []postureShard
-	startIndex     int
-	startWatermark string
+	shards              []postureShard
+	startIndex          int
+	startWatermark      string
+	startSpillWatermark string
 	// originIndex is the first shard of the current cycle: order
 	// walks modulo from startIndex until it would return to it.
 	originIndex      int
@@ -124,11 +134,23 @@ type postureCyclePlan struct {
 	prevCycleStart   time.Time
 	shardsDoneBefore int
 	cursorReset      bool
+	// stall is the prior claim's zero-progress cut at this head, when
+	// it recorded one; cycleSkippedBefore is whether an earlier claim
+	// of this cycle already skipped a shard.
+	stall              postureStall
+	cycleSkippedBefore bool
 }
 
 // shardRun is what one shard's visit this claim produced.
 type shardRun struct {
 	candidates []string
+	// spillCandidates are the finding-only keys admitted after the
+	// covered candidates; spillLeftover counts those still waiting.
+	spillCandidates []string
+	spillLeftover   int
+	// candidatesExhausted: every covered key after the watermark was
+	// taken, whether or not its findings stream completed.
+	candidatesExhausted bool
 	// visited: the shard's coverage was read (or its region fell back).
 	visited bool
 	// streamComplete: coverage and findings both ended on their own.
@@ -137,6 +159,11 @@ type shardRun struct {
 	complete bool
 	cut      bool
 	fallback bool
+	// disabled: Inspector v2 is cleanly disabled in the shard region,
+	// so it counts done; skipped: the bounded read produced no tail
+	// for another reason, so it never counts done.
+	disabled bool
+	skipped  bool
 	// denied: the findings fold met a permanent access denial (or the
 	// shard's read error carries a permanent code), so no later claim
 	// of this cycle would do better on it.
@@ -179,10 +206,16 @@ func (c Collector) planPostureCycle(config Config, regions []string, now time.Ti
 		want, watermark := cursor.next, cursor.nextWatermark
 		claims, cycleStart := cursor.nextClaims, cursor.nextCycleStartUnix
 		shardsDone := cursor.nextShardsDone
+		plan.startSpillWatermark = cursor.nextSpillWatermark
+		plan.stall = cursor.nextStall
+		plan.cycleSkippedBefore = cursor.nextCycleSkipped
 		if plan.workHash != "" && cursor.workHash == plan.workHash {
 			want, watermark = cursor.start, cursor.startWatermark
 			claims, cycleStart = cursor.startClaims, cursor.startCycleStartUnix
 			shardsDone = cursor.startShardsDone
+			plan.startSpillWatermark = cursor.startSpillWatermark
+			plan.stall = cursor.startStall
+			plan.cycleSkippedBefore = cursor.startCycleSkipped
 			plan.sameWork = true
 		}
 		if cursor.prevCycleStartUnix > 0 {
@@ -204,6 +237,7 @@ func (c Collector) planPostureCycle(config Config, regions []string, now time.Ti
 			return plan
 		}
 		plan.cursorReset = true
+		plan.startSpillWatermark, plan.stall, plan.cycleSkippedBefore = "", postureStall{}, false
 	} else if discarded {
 		plan.cursorReset = true
 	}
@@ -242,33 +276,6 @@ func (p postureCyclePlan) claimsInCycle() int {
 	return p.claimsBefore + 1
 }
 
-// postureRowKeySet indexes posture rows by region and resource key,
-// with the ECR digest alias the coverage key may carry before a finding
-// promoted the row to repo@digest.
-func postureRowKeySet(rows []collector.VulnerabilityPostureObservation) map[string]struct{} {
-	set := make(map[string]struct{}, len(rows)*2)
-	for _, row := range rows {
-		set[row.Boundary.Region+"\x00"+row.ResourceType+"\x00"+row.ResourceID] = struct{}{}
-		if row.ResourceType == inspector2ResourceTypeECRImage && row.ImageDigest != "" {
-			set[row.Boundary.Region+"\x00"+row.ResourceType+"\x00"+row.ImageDigest] = struct{}{}
-		}
-	}
-	return set
-}
-
-// postureDroppedKeys returns the keys in before that a bounding pass
-// removed, given the rows that remain.
-func postureDroppedKeys(before map[string]struct{}, remaining []collector.VulnerabilityPostureObservation) map[string]struct{} {
-	kept := postureRowKeySet(remaining)
-	dropped := make(map[string]struct{})
-	for key := range before {
-		if _, ok := kept[key]; !ok {
-			dropped[key] = struct{}{}
-		}
-	}
-	return dropped
-}
-
 // finishPostureCycle saves the cycle cursor after payload and record
 // bounding, on the success path only, advancing the watermark over
 // surviving rows (and past payload-dropped oversized rows, which would
@@ -292,47 +299,76 @@ func (c Collector) finishPostureCycle(config Config, outcome *Outcome, payloadDr
 	}
 	next := plan.shards[plan.startIndex]
 	nextWatermark := plan.startWatermark
+	nextSpillWatermark := plan.startSpillWatermark
+	var nextStall postureStall
 	progress := false
 	shardsDone := 0
-	skippedStuck := false
+	skippedStuck := plan.cycleSkippedBefore
 	complete := true
+	stepPast := func(index int) {
+		progress = true
+		next = plan.shards[(index+1)%len(plan.shards)]
+		nextWatermark, nextSpillWatermark = "", ""
+	}
 	for _, index := range plan.order() {
 		shard := plan.shards[index]
 		shardRun := run.runs[index]
-		prior := ""
+		prior, priorSpill := "", ""
 		if index == plan.startIndex {
-			prior = plan.startWatermark
+			prior, priorSpill = plan.startWatermark, plan.startSpillWatermark
 		}
-		if shardRun.visited && shardRun.fallback && !shardRun.cut {
-			// The region's full fold stands in for its shards this
-			// cycle; step past so healthy regions still advance.
+		if shardRun.disabled {
+			// Cleanly disabled: done for this and every cycle.
 			shardsDone++
-			progress = true
-			next = plan.shards[(index+1)%len(plan.shards)]
-			nextWatermark = ""
+			stepPast(index)
+			continue
+		}
+		if shardRun.skipped {
+			// No bounded tail for another reason: never done.
+			skippedStuck = true
+			stepPast(index)
+			continue
+		}
+		if shardRun.visited && shardRun.fallback {
+			// The region's full fold stands in for its shards this
+			// cycle; an incomplete or cut fold counts as skipped,
+			// never done, and never wedges healthy regions.
+			if shardRun.cut || !shardRun.complete {
+				skippedStuck = true
+			} else {
+				shardsDone++
+			}
+			stepPast(index)
 			continue
 		}
 		if shardRun.visited && shardRun.stuck {
 			// Retried next cycle; later healthy shards still advance.
 			skippedStuck = true
-			progress = true
-			next = plan.shards[(index+1)%len(plan.shards)]
-			nextWatermark = ""
+			stepPast(index)
 			continue
 		}
-		if !shardRun.visited || shardRun.cut {
-			next, nextWatermark, complete = shard, prior, false
+		if !shardRun.visited {
+			next, nextWatermark, nextSpillWatermark, complete = shard, prior, priorSpill, false
 			break
 		}
-		if !shardRun.streamComplete {
-			next, nextWatermark, complete = shard, prior, false
+		if shardRun.cut {
+			// A cut never advances; record the stall at this exact
+			// head so a second consecutive cut can step past.
+			next, nextWatermark, nextSpillWatermark, complete = shard, prior, priorSpill, false
+			nextStall = postureStall{shard: shard, watermark: prior, spillWatermark: priorSpill, count: 1}
+			if plan.stall.matches(shard, prior, priorSpill) {
+				nextStall.count = plan.stall.count + 1
+			}
 			break
 		}
+		// A denied or capped stream still advances over the
+		// truncated rows it emitted, so resources past this
+		// claim's room are reached by later claims.
 		watermark := prior
 		stopped := false
 		for _, key := range shardRun.candidates {
 			if !done(shard, key) {
-				next, nextWatermark, complete, stopped = shard, watermark, false, true
+				next, nextWatermark, nextSpillWatermark, complete, stopped = shard, watermark, priorSpill, false, true
 				break
 			}
 			watermark = key
@@ -341,13 +377,29 @@ func (c Collector) finishPostureCycle(config Config, outcome *Outcome, payloadDr
 		if stopped {
 			break
 		}
-		if !shardRun.complete {
-			next, nextWatermark, complete = shard, watermark, false
+		spillWatermark := priorSpill
+		for _, key := range shardRun.spillCandidates {
+			if !done(shard, key) {
+				next, nextWatermark, nextSpillWatermark, complete, stopped = shard, watermark, spillWatermark, false, true
+				break
+			}
+			spillWatermark = key
+			progress = true
+		}
+		if stopped {
 			break
 		}
+		if !shardRun.candidatesExhausted || shardRun.spillLeftover > 0 {
+			next, nextWatermark, nextSpillWatermark, complete = shard, watermark, spillWatermark, false
+			break
+		}
+		if !shardRun.streamComplete {
+			// Every resource was taken on an incomplete stream:
+			// done for this cycle, but the cycle stays stalled.
+			skippedStuck = true
+		}
 		shardsDone++
-		next = plan.shards[(index+1)%len(plan.shards)]
-		nextWatermark = ""
+		stepPast(index)
 	}
 	now := c.now()
 	claims, cycleStart := run.claims, plan.cycleStart
@@ -355,15 +407,20 @@ func (c Collector) finishPostureCycle(config Config, outcome *Outcome, payloadDr
 	cumulativeShardsDone := plan.shardsDoneBefore + shardsDone
 	nextShardsDone := cumulativeShardsDone
 	outcomeKind := "advanced"
+	nextCycleSkipped := skippedStuck && !complete
 	switch {
 	case complete && skippedStuck:
 		outcomeKind = "stalled"
-		next, nextWatermark = plan.shards[0], ""
+		next, nextWatermark, nextSpillWatermark = plan.shards[0], "", ""
 		claims, cycleStart, nextShardsDone = 0, now, 0
-		prevCycleStart = plan.cycleStart
+		// A stalled reset never refreshed its stuck rows, so the
+		// oldest carried rows still date from the earlier start.
+		if plan.prevCycleStart.IsZero() {
+			prevCycleStart = plan.cycleStart
+		}
 	case complete:
 		outcomeKind = "complete"
-		next, nextWatermark = plan.shards[0], ""
+		next, nextWatermark, nextSpillWatermark = plan.shards[0], "", ""
 		claims, cycleStart, nextShardsDone = 0, now, 0
 		prevCycleStart = plan.cycleStart
 	case plan.cursorReset:
@@ -371,12 +428,15 @@ func (c Collector) finishPostureCycle(config Config, outcome *Outcome, payloadDr
 	case skippedStuck || !progress:
 		outcomeKind = "stalled"
 	}
-	c.savePostureCycleCursor(config, run, next, nextWatermark, claims, cycleStart, prevCycleStart, nextShardsDone)
+	if complete {
+		nextStall = postureStall{}
+	}
+	c.savePostureCycleCursor(config, run, next, nextWatermark, nextSpillWatermark, claims, cycleStart, prevCycleStart, nextShardsDone, nextStall, nextCycleSkipped)
 	age := max(int64(0), int64(now.Sub(plan.cycleStart).Seconds()))
 	oldestAge := age
-	if plan.claimsBefore == 0 && !plan.prevCycleStart.IsZero() {
-		// Claim 1 of a new cycle: carried rows date from the prior
-		// cycle's start, not from this claim.
+	if !plan.prevCycleStart.IsZero() && (!complete || skippedStuck || plan.claimsBefore == 0) {
+		// Rows this cycle has not refreshed (or, on its first claim,
+		// any rows at all) date from the prior cycle's start.
 		oldestAge = max(oldestAge, int64(now.Sub(plan.prevCycleStart).Seconds()))
 	}
 	c.logger().Info("posture cycle",
@@ -389,25 +449,4 @@ func (c Collector) finishPostureCycle(config Config, outcome *Outcome, payloadDr
 		"next_region", next.region,
 		"next_type", next.awsType,
 		"outcome", outcomeKind)
-}
-
-// findingsDenied reports whether a fold's denials carry the permanent
-// ListFindings access denial.
-func findingsDenied(denials []optionalDenial) bool {
-	for _, denial := range denials {
-		if denial.effect == "inspector2-findings-unavailable" {
-			return true
-		}
-	}
-	return false
-}
-
-// shardCutIsPermanent reports whether a read-error cut names a
-// permanent failure (an access denial or a validation error), as
-// opposed to a deadline, throttle, or transient server error.
-func shardCutIsPermanent(cut postureCut) bool {
-	if isAccessDeniedCode(cut.awsCode) {
-		return true
-	}
-	return strings.Contains(cut.awsCode, "Validation")
 }
