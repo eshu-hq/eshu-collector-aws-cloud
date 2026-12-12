@@ -141,6 +141,10 @@ type Outcome struct {
 	// read proved the service cleanly disabled, so the posture cycle
 	// steps past their shards as done instead of wedging.
 	disabledPostureRegions map[string]struct{}
+	// claimRegions is the canonical (sorted, deduplicated) region list of
+	// the claim that produced this outcome, stamped as claim_regions on
+	// every loader_failed warning (claim_regions.go).
+	claimRegions []string
 }
 
 func (c Collector) now() time.Time {
@@ -218,6 +222,7 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 		registry = configureSSMHostInventoryLoader(registry, config, c.now)
 	}
 	outcome := newEmptyOutcome()
+	outcome.claimRegions = canonicalClaimRegions(config.Regions)
 	// The read order rotates for claim-budget fairness (collect_rotation.go):
 	// the pairs one claim never read go first on the next claim for the
 	// scope, instead of losing to the same early services every time.
@@ -281,6 +286,7 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 				"dropped_rows", again, "max_payload_bytes", maxPayloadBytes)
 		}
 	}
+	outcome.stampLoaderFailedClaimRegions()
 	outcome.sdkRetries = retryTally.snapshot()
 	c.finishPostureCycle(config, &outcome, payloadDropped)
 	outcome.Report.GeneratedAt = c.now()

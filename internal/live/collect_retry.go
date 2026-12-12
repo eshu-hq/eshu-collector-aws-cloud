@@ -100,6 +100,7 @@ func (o *Outcome) recordServiceResult(ctx context.Context, accountID, service, r
 		o.Warnings = append(o.Warnings, fmt.Sprintf("%s/%s: %s", service, region, firstLine(err.Error())))
 		observation := loaderFailedObservation(service, region, err)
 		observation.Boundary.AccountID = accountID
+		o.stampLoaderFailedObservation(&observation)
 		o.WarningObservations = append(o.WarningObservations, observation)
 		return true
 	}
@@ -128,13 +129,15 @@ func (o *Outcome) recordServiceResult(ctx context.Context, accountID, service, r
 func (o *Outcome) recordDenials(accountID, service, region string, denied *optionalReadDenied) {
 	o.Warnings = append(o.Warnings, fmt.Sprintf("%s/%s: %s", service, region, denied.Error()))
 	for _, entry := range denied.denials {
-		o.WarningObservations = append(o.WarningObservations, collector.WarningObservation{
+		observation := collector.WarningObservation{
 			Boundary:    collector.Boundary{AccountID: accountID, Region: region, ServiceKind: service},
 			WarningKind: optionalDenialWarningKind(entry), ErrorClass: optionalDenialErrorClass(entry),
 			Message:        optionalDenialMessage(entry),
 			SourceRecordID: entry.operation + ":" + entry.resource,
 			Attributes:     optionalDenialAttributes(entry),
-		})
+		}
+		o.stampLoaderFailedObservation(&observation)
+		o.WarningObservations = append(o.WarningObservations, observation)
 	}
 }
 
@@ -143,7 +146,7 @@ func (o *Outcome) recordDenials(accountID, service, region string, denied *optio
 // all-exhausted claim still fails instead of retiring evidence.
 func (o *Outcome) recordBudgetExhausted(accountID, service, region string) {
 	o.Warnings = append(o.Warnings, fmt.Sprintf("%s/%s: claim budget exhausted before the service was read", service, region))
-	o.WarningObservations = append(o.WarningObservations, collector.WarningObservation{
+	observation := collector.WarningObservation{
 		Boundary:    collector.Boundary{AccountID: accountID, Region: region, ServiceKind: service},
 		WarningKind: awsv1.WarningKindLoaderFailed, ErrorClass: awsv1.ErrorClassNetworkTimeout,
 		Message:        service + "/" + region + " loader skipped (claim budget exhausted)",
@@ -152,7 +155,9 @@ func (o *Outcome) recordBudgetExhausted(accountID, service, region string) {
 			"operation": "Load", "resource": "region:" + region,
 			"effect": "loader-failed", "error_code": errorCodeClaimBudgetExhausted,
 		},
-	})
+	}
+	o.stampLoaderFailedObservation(&observation)
+	o.WarningObservations = append(o.WarningObservations, observation)
 }
 
 // isThrottledFailure reports an ordinary failure the end-of-pass retry may

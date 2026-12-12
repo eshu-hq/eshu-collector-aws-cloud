@@ -448,6 +448,7 @@ Each region cut this way raises at most one `aws_warning` per region with `warni
 | `operation`, `resource` | `ListCoverage` or `ListFindings`, and `region:<region>` (the capped row when one row dropped for the payload limit) |
 | `reason`, `dropped_count`, `dropped_resources`, `max_payload_bytes`, `max_observed_payload_bytes` | for `payload_budget` only: `payload_budget`, the count, first 5 `<type>:<id>` capped at 128 chars, and sizes; a single drop also sets `resource_type`, `resource_id`, `payload_bytes`, and `resource_arn` (when known, capped at 128 chars) |
 | `aws_error_code` | for `read_error` only, the error code of the failed call |
+| `claim_regions` | JSON array of lowercased, trimmed, sorted, deduplicated AWS regions the claim iterated (present on every `loader_failed` warning) |
 
 | Reason | `error_class` | When |
 |---|---|---|

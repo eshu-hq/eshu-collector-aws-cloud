@@ -83,6 +83,15 @@
 // spelling, or a null <service>, findings, or source block rejects the config.
 // Trusted Advisor keys keep first-spelling-wins and read null as unset.
 //
+// Every loader_failed aws_warning this package emits — an ordinary
+// service-read failure, a pair skipped for a spent claim budget, a
+// loader_failed optional denial, and the posture-truncated warnings
+// below — carries attributes.claim_regions (claim_regions.go): the
+// sorted, deduplicated regions the claim iterated, as a JSON array of
+// strings in a slice no sibling fact aliases. Account-global services
+// run once in the first configured region, so their warning.region is
+// that pair region while claim_regions stays the full claim list.
+//
 // The second part is the vulnerability posture: ListCoverage, then a fold of
 // the unfiltered active findings of the account into
 // cloud_resource_vulnerability_posture rows. It never emits findings. It runs

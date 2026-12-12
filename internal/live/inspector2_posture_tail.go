@@ -285,7 +285,9 @@ func (o *Outcome) recordPostureRead(ctx context.Context, config Config, region s
 func (o *Outcome) recordPostureWarning(accountID, region string, cut postureCut) {
 	o.Warnings = append(o.Warnings, fmt.Sprintf("%s/%s: vulnerability posture truncated (%s)",
 		catalog.ServiceInspector2, region, cut.stopReason))
-	o.WarningObservations = append(o.WarningObservations, postureTruncatedWarning(accountID, region, cut))
+	warning := postureTruncatedWarning(accountID, region, cut)
+	o.stampLoaderFailedObservation(&warning)
+	o.WarningObservations = append(o.WarningObservations, warning)
 	o.postureWarnings++
 	o.postureWarningLines++
 }
