@@ -340,24 +340,23 @@ func (c Collector) finishPostureCycle(config Config, outcome *Outcome, payloadDr
 		next = plan.shards[(index+1)%len(plan.shards)]
 		nextWatermark, nextSpillWatermark = "", ""
 	}
+	stuckFallbackRegion := ""
 	for _, index := range plan.order() {
 		shard := plan.shards[index]
 		shardRun := run.runs[index]
-		prior, priorSpill := "", ""
-		if index == plan.startIndex {
-			prior, priorSpill = plan.startWatermark, plan.startSpillWatermark
-		}
 		if shardRun.disabled {
-			// Cleanly disabled: done for this and every cycle.
 			shardsDone++
 			stepPast(index)
 			continue
 		}
-		if shardRun.skipped {
-			// No bounded tail for another reason: never done.
+		if shardRun.skipped || (stuckFallbackRegion != "" && shard.region == stuckFallbackRegion) {
 			skippedStuck = true
 			stepPast(index)
 			continue
+		}
+		prior, priorSpill := "", ""
+		if index == plan.startIndex {
+			prior, priorSpill = plan.startWatermark, plan.startSpillWatermark
 		}
 		shardDone := func(key string) bool { return done(shard, key) }
 		if shardRun.visited && shardRun.fallback && !shardRun.ctxExpired {
@@ -374,6 +373,9 @@ func (c Collector) finishPostureCycle(config Config, outcome *Outcome, payloadDr
 		}
 		if shardRun.visited && shardRun.stuck {
 			skippedStuck = true
+			if shardRun.fallback {
+				stuckFallbackRegion = shard.region
+			}
 			stepPast(index)
 			continue
 		}

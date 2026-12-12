@@ -131,3 +131,57 @@ func TestPostureCycleR3FallbackRoomAndTightDenialRoom(t *testing.T) {
 		}
 	})
 }
+
+// TestPostureCycleR5StuckExpiredFallbackSkipsWholeRegion proves that when a
+// denied-coverage region's whole-region fallback fold expires mid-read on two
+// consecutive claims, the stuck step-past skips all remaining shards of that
+// region so healthy later regions refresh on claim 3 instead of repeating the
+// same whole-region fold four times.
+func TestPostureCycleR5StuckExpiredFallbackSkipsWholeRegion(t *testing.T) {
+	t.Parallel()
+
+	fleet := newCycleFleet()
+	fleet.set("us-west-2", "AWS_EC2_INSTANCE", "i-w1")
+	regions := []string{"us-east-1", "us-west-2"}
+	limits := roomLimits(cycleBaseFacts(t, fleet, regions), 2, 10)
+	dir := t.TempDir()
+
+	for claim := 1; claim <= 2; claim++ {
+		expCtx := newExpiringContext()
+		stub := layeredCycleStub(t, fleet, func(w http.ResponseWriter, _ *http.Request, call tailStubCall) bool {
+			if call.region == "us-east-1" && call.kind == "coverage" {
+				serveJSONError(t, w, http.StatusForbidden, "AccessDeniedException")
+				return true
+			}
+			if call.region == "us-east-1" && call.kind == "posture" {
+				expCtx.expire()
+				serveJSONError(t, w, http.StatusServiceUnavailable, "ServiceUnavailableException")
+				return true
+			}
+			return false
+		})
+		logs := &syncBuffer{}
+		if _, err := (tailClaim{
+			regions: regions, limits: limits, logs: logs,
+			rotation: cycleRotation(dir, fmt.Sprintf("work-%d", claim)),
+		}).run(expCtx, t, stub); err != nil {
+			t.Fatalf("claim %d CollectReport error = %v", claim, err)
+		}
+		expCtx.expire()
+		wantNextRegion := "us-east-1"
+		if claim == 2 {
+			wantNextRegion = "us-west-2"
+		}
+		requireLine(t, linesWithMessage(t, logs, "posture cycle"), map[string]any{
+			"next_region": wantNextRegion, "next_type": "AWS_EC2_INSTANCE",
+		})
+	}
+
+	third := runWithStub(t, tailClaim{
+		regions: regions, limits: limits,
+		rotation: cycleRotation(dir, "work-3"),
+	}, deniedCoverageStub(t, fleet, "us-east-1"))
+	if got := postureIDs(third); !slices.Equal(got, []string{"i-w1"}) {
+		t.Fatalf("claim 3 rows = %v, want healthy us-west-2 [i-w1]", got)
+	}
+}
