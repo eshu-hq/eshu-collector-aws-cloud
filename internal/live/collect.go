@@ -211,7 +211,7 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 	// scope, instead of losing to the same early services every time.
 	plan := c.planRotation(config)
 	c.logRotation(config, plan)
-	readers, ordinaryFailure, firstSkipped, skipped, err := c.collectRotatedPairs(ctx, &outcome, config, registry, plan)
+	readers, ordinaryFailure, firstSkipped, skipped, cutInFlight, err := c.collectRotatedPairs(ctx, &outcome, config, registry, plan)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -220,11 +220,14 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 	// the host commits this claim's result; the work identity it carries
 	// makes a retry of this same work item reuse this claim's start
 	// instead of advancing past pairs no committed claim read. The one
-	// exception is a claim about to fail as read-nothing (no posture tail
-	// can still rescue it): pinning its start would make every retry
-	// re-attempt the same first pair that spent the whole budget, so its
-	// cursor carries no work identity and the retry advances instead.
-	advancePastStart := len(outcome.postureTails) == 0 && outcome.readNothingFailure(ordinaryFailure)
+	// exception is a claim about to fail as read-nothing because the
+	// deadline cut a read in flight (no posture tail can still rescue
+	// it): pinning its start would make every retry re-attempt the same
+	// first pair that spent the whole budget, so its cursor carries no
+	// work identity and the retry advances instead. A read-nothing
+	// claim with no cut (every pair failed fast, or the context was
+	// already expired) keeps the pin, so its retry reuses the start.
+	advancePastStart := cutInFlight && len(outcome.postureTails) == 0 && outcome.readNothingFailure(ordinaryFailure)
 	c.saveRotationCursor(config, plan, firstSkipped, skipped, advancePastStart)
 	if err := c.readPostureTails(ctx, &outcome, config, readers); err != nil {
 		return Outcome{}, err

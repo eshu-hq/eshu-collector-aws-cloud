@@ -27,9 +27,10 @@ import (
 // cursor also records the work identity and the start pair of the claim
 // that wrote it: a host retry of the same work item reuses that start
 // instead of advancing past pairs whose result was never committed. A
-// claim that read nothing at all is the exception: it writes no work
-// identity ("-"), so its retry takes the next pair instead of retrying
-// the first pair that spent the whole budget on every attempt. Where
+// claim that reads nothing after the deadline cuts a read is the
+// exception: it writes no work identity ("-"), so its retry takes the
+// next pair instead of retrying the first pair that spent the whole
+// budget on every attempt. Where
 // no cursor survives (first claim, ephemeral state), the start offset is
 // derived deterministically from the per-claim seed the command boundary
 // copies from the SDK claim (generation, source run, work item, attempt),
@@ -261,7 +262,8 @@ func (c Collector) loadRotationCursor(config Config) (rotationCursor, bool) {
 // this claim's work identity and start pair (so a same-work retry reuses
 // the start), plus the first pair this claim never read for budget, or the
 // canonical first pair when everything was read. When advancePastStart is
-// set (the claim read nothing and is about to fail as such) it writes no
+// set (the claim reads nothing after the deadline cuts a read and is
+// about to fail as such) it writes no
 // work identity and never re-selects the start pair as next, so a retry
 // of the same work item advances to the pair after the one that spent the
 // whole budget instead of failing on it again. The write is atomic
@@ -353,13 +355,17 @@ func (c Collector) logRotation(config Config, plan rotationPlan) {
 // region readers (the posture tail reuses them), whether any pair failed
 // ordinarily, and the first pair never read because the claim budget was
 // spent — including a pair whose own read the deadline cut off mid-flight.
+// cutInFlight reports whether the claim deadline cut a pair mid-read, in
+// the initial pass or the throttle retry, so the caller can tell a first
+// pair that spent the whole budget apart from pairs that failed fast (or
+// a context expired before any loader ran).
 func (c Collector) collectRotatedPairs(
 	ctx context.Context,
 	outcome *Outcome,
 	config Config,
 	registry map[string]Loader,
 	plan rotationPlan,
-) (readers map[string]regionReader, ordinaryFailure bool, firstSkipped serviceRegionPair, skipped bool, err error) {
+) (readers map[string]regionReader, ordinaryFailure bool, firstSkipped serviceRegionPair, skipped bool, cutInFlight bool, err error) {
 	readers = make(map[string]regionReader, len(config.Regions))
 	// inFlight names the first service whose read the claim deadline cut
 	// off, so every later skip line says where the budget died.
@@ -378,7 +384,7 @@ func (c Collector) collectRotatedPairs(
 			if ctx.Err() == nil {
 				var openErr error
 				if reader, openErr = c.openRegion(ctx, config, region); openErr != nil && ctx.Err() == nil {
-					return readers, ordinaryFailure, firstSkipped, skipped, openErr
+					return readers, ordinaryFailure, firstSkipped, skipped, inFlight != "", openErr
 				}
 			}
 			readers[region] = reader
@@ -386,7 +392,7 @@ func (c Collector) collectRotatedPairs(
 		for _, pair := range order[start:end] {
 			load, ok := registry[pair.service]
 			if !ok {
-				return readers, ordinaryFailure, firstSkipped, skipped, fmt.Errorf("live service %q has no loader", pair.service)
+				return readers, ordinaryFailure, firstSkipped, skipped, inFlight != "", fmt.Errorf("live service %q has no loader", pair.service)
 			}
 			if ctx.Err() != nil {
 				c.logger().Warn("claim budget exhausted; service not read", "account_id", config.AccountID, "service", pair.service, "region", region, "service_in_flight", inFlight)
@@ -429,7 +435,7 @@ func (c Collector) collectRotatedPairs(
 		}
 		start = end
 	}
-	return readers, ordinaryFailure, firstSkipped, skipped, nil
+	return readers, ordinaryFailure, firstSkipped, skipped, inFlight != "", nil
 }
 
 // regionAppearsAfter reports whether the region has another run later in

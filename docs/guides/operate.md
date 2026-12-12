@@ -84,11 +84,12 @@ claim for that scope starts there. The cursor also carries the
 writing work item's identity and start pair, so a retry of the
 same work item reuses that start instead of advancing past pairs
 whose result never committed. One exception: a claim that reads
-nothing at all writes no work identity, so its retry starts at
-the next pair instead of failing on the same first pair on every
-attempt. When no cursor survives (the first claim, or ephemeral
-state), the start is hashed from the claim's generation, source
-run, work item, and attempt instead (`claim_seed`). There is no
+nothing after the deadline cuts a read writes no work identity,
+so its retry starts at the next pair instead of failing on the
+same first pair on every attempt. When no cursor survives (the
+first claim, or ephemeral state), the start is hashed from the
+claim's generation, source run, work item, and attempt instead
+(`claim_seed`). There is no
 config field for this; an activation cannot pin or disable it. A
 claim that starts late logs one `claim service order rotated`
 line with `account_id`, `rotation_offset`, `rotation_pairs`,
