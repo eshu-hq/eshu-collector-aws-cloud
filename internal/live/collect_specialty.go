@@ -101,6 +101,15 @@ func (o *Outcome) appendRecordObservations(item collector.Record, accountID stri
 	}
 }
 
+// readNothingFailure reports whether this outcome is the read-nothing
+// failure CollectReport returns instead of an empty success: nothing was
+// read, warnings explain why, and at least one pair failed ordinarily (or
+// no typed warning survived to carry the partial result).
+func (o Outcome) readNothingFailure(ordinaryFailure bool) bool {
+	return o.readNothing() && len(o.Warnings) > 0 &&
+		(ordinaryFailure || len(o.WarningObservations) == 0)
+}
+
 func (o Outcome) readNothing() bool {
 	return len(o.Report.Records) == 0 &&
 		len(o.Resources) == 0 &&

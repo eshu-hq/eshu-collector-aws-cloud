@@ -26,7 +26,10 @@ import (
 // boundary already keeps), keyed by scope, account, and allowlists. The
 // cursor also records the work identity and the start pair of the claim
 // that wrote it: a host retry of the same work item reuses that start
-// instead of advancing past pairs whose result was never committed. Where
+// instead of advancing past pairs whose result was never committed. A
+// claim that read nothing at all is the exception: it writes no work
+// identity ("-"), so its retry takes the next pair instead of retrying
+// the first pair that spent the whole budget on every attempt. Where
 // no cursor survives (first claim, ephemeral state), the start offset is
 // derived deterministically from the per-claim seed the command boundary
 // copies from the SDK claim (generation, source run, work item, attempt),
@@ -257,7 +260,11 @@ func (c Collector) loadRotationCursor(config Config) (rotationCursor, bool) {
 // saveRotationCursor records where the next claim for this scope starts:
 // this claim's work identity and start pair (so a same-work retry reuses
 // the start), plus the first pair this claim never read for budget, or the
-// canonical first pair when everything was read. The write is atomic
+// canonical first pair when everything was read. When advancePastStart is
+// set (the claim read nothing and is about to fail as such) it writes no
+// work identity and never re-selects the start pair as next, so a retry
+// of the same work item advances to the pair after the one that spent the
+// whole budget instead of failing on it again. The write is atomic
 // (temp file plus rename) so a crashed claim never leaves a torn cursor.
 // Persistence is best-effort fairness state, never evidence: a failure is
 // logged and the claim still succeeds, with seed rotation covering the
@@ -266,7 +273,7 @@ func (c Collector) loadRotationCursor(config Config) (rotationCursor, bool) {
 // heals this way once it frees space; a read-only directory defeats the
 // removal too and keeps the stale cursor). Single-pair scopes never write
 // one: there is no order to rotate.
-func (c Collector) saveRotationCursor(config Config, plan rotationPlan, firstSkipped serviceRegionPair, skipped bool) {
+func (c Collector) saveRotationCursor(config Config, plan rotationPlan, firstSkipped serviceRegionPair, skipped bool, advancePastStart bool) {
 	path, ok := rotationCursorPath(config)
 	if !ok || len(plan.pairs) <= 1 || len(plan.order) == 0 {
 		return
@@ -277,6 +284,16 @@ func (c Collector) saveRotationCursor(config Config, plan rotationPlan, firstSki
 	}
 	start := plan.order[0]
 	work := plan.workHash
+	if advancePastStart {
+		// No work identity: a same-work retry must take next, not the
+		// pinned start. And next must not be the start pair itself (the
+		// pair just cut at order[0], or the canonical reset when that
+		// pair is first): advance one pair past it.
+		work = ""
+		if !skipped || next == start {
+			next = plan.order[1]
+		}
+	}
 	if work == "" {
 		work = "-"
 	}
@@ -303,7 +320,9 @@ func (c Collector) saveRotationCursor(config Config, plan rotationPlan, firstSki
 	if err != nil {
 		// Drop the stale cursor so it cannot pin the scope; best-effort,
 		// like the write itself.
-		_ = os.Remove(path)
+		if removeErr := os.Remove(path); removeErr != nil && !os.IsNotExist(removeErr) {
+			c.logger().Warn("claim rotation stale cursor not removed", "account_id", config.AccountID)
+		}
 		c.logger().Warn("claim rotation cursor not persisted", "account_id", config.AccountID,
 			"next_service", next.service, "next_region", next.region)
 	}

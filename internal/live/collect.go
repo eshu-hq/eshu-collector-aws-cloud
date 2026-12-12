@@ -219,12 +219,17 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 	// cannot lose where the next claim should resume. It is saved before
 	// the host commits this claim's result; the work identity it carries
 	// makes a retry of this same work item reuse this claim's start
-	// instead of advancing past pairs no committed claim read.
-	c.saveRotationCursor(config, plan, firstSkipped, skipped)
+	// instead of advancing past pairs no committed claim read. The one
+	// exception is a claim about to fail as read-nothing (no posture tail
+	// can still rescue it): pinning its start would make every retry
+	// re-attempt the same first pair that spent the whole budget, so its
+	// cursor carries no work identity and the retry advances instead.
+	advancePastStart := len(outcome.postureTails) == 0 && outcome.readNothingFailure(ordinaryFailure)
+	c.saveRotationCursor(config, plan, firstSkipped, skipped, advancePastStart)
 	if err := c.readPostureTails(ctx, &outcome, config, readers); err != nil {
 		return Outcome{}, err
 	}
-	if outcome.readNothing() && len(outcome.Warnings) > 0 && (ordinaryFailure || len(outcome.WarningObservations) == 0) {
+	if outcome.readNothingFailure(ordinaryFailure) {
 		return Outcome{}, fmt.Errorf("live collection read nothing: %s", strings.Join(outcome.Warnings, "; "))
 	}
 	droppedPayload := outcome.boundPosturePayloadRows(config.Limits.MaxPayloadBytes, "")

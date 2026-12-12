@@ -139,6 +139,42 @@ func TestParseSDKStdioWiresClaimRotationFromClaim(t *testing.T) {
 	}
 }
 
+// TestParseSDKStdioSameWorkItemAttemptsShareWorkKey pins the production
+// wiring two attempts of one work item rely on: the WorkKey is the same
+// across attempts (so a same-work retry is told apart from the next work
+// item), while the Seed differs per attempt.
+func TestParseSDKStdioSameWorkItemAttemptsShareWorkKey(t *testing.T) {
+	t.Parallel()
+
+	parse := func(attempt int) live.ClaimRotationConfig {
+		config := hostActivationConfig()
+		config["snapshot"] = map[string]any{"dir": t.TempDir()}
+		var stdin bytes.Buffer
+		request := sdkRequest{ProtocolVersion: "collector-sdk/v1alpha1", Config: config}
+		request.Claim.Scope.ID = "component:aws-cloud-primary"
+		request.Claim.InstanceID = "aws-cloud-primary"
+		request.Claim.GenerationID = "generation-1"
+		request.Claim.SourceRunID = "run-1"
+		request.Claim.WorkItemID = "work-1"
+		request.Claim.Attempt = attempt
+		if err := json.NewEncoder(&stdin).Encode(request); err != nil {
+			t.Fatalf("encode request: %v", err)
+		}
+		plan, err := parseSDKStdio(&stdin)
+		if err != nil {
+			t.Fatalf("parseSDKStdio error = %v", err)
+		}
+		return plan.live.ClaimRotation
+	}
+	first, second := parse(1), parse(2)
+	if first.WorkKey == "" || first.WorkKey != second.WorkKey {
+		t.Fatalf("attempt work keys %q and %q, want the same non-empty work key", first.WorkKey, second.WorkKey)
+	}
+	if first.Seed == "" || first.Seed == second.Seed {
+		t.Fatalf("attempt seeds %q and %q, want different per-attempt seeds", first.Seed, second.Seed)
+	}
+}
+
 // TestParseSDKStdioOmittedClaimSeedsNoRotation proves a request that omits
 // the claim identity wires no rotation scope (so the source URI fallback
 // applies in the live package) and no seed: the placeholder generation the

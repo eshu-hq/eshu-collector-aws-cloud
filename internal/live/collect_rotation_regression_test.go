@@ -130,6 +130,37 @@ func TestCollectReportOversizedFirstPairStillAdvances(t *testing.T) {
 	}
 }
 
+// TestCollectReportReadNothingRetryAdvancesPastSlowPair proves the
+// oversized-first-pair exception to same-work pinning: attempt 1 of a
+// work item reads nothing because svc-slow at order[0] spends the whole
+// budget, so its cursor must not pin the work item to that start. The
+// retry (same WorkKey, svc-slow still hanging) starts at the next pair
+// and commits the healthy services instead of failing every attempt.
+func TestCollectReportReadNothingRetryAdvancesPastSlowPair(t *testing.T) {
+	t.Parallel()
+
+	services := []string{"svc-slow", "svc-b", "svc-c"}
+	dir := t.TempDir()
+	// No seed on attempt 1, so it starts canonical at svc-slow.
+	first := ClaimRotationConfig{Scope: "scope-1", WorkKey: "work-1", StateDir: dir}
+	attemptedFirst, readFirst, _ := deadlineClaim(t, services, "svc-slow", true, first)
+	if len(readFirst) != 0 {
+		t.Fatalf("first attempt read = %v, want nothing read (svc-slow spent the budget)", readFirst)
+	}
+	if len(attemptedFirst) == 0 || attemptedFirst[0] != "svc-slow" {
+		t.Fatalf("first attempt attempted = %v, want a start at svc-slow", attemptedFirst)
+	}
+
+	retry := ClaimRotationConfig{Scope: "scope-1", WorkKey: "work-1", Seed: "work-1-attempt-2", StateDir: dir}
+	attemptedRetry, readRetry, _ := deadlineClaim(t, services, "svc-slow", true, retry)
+	if len(attemptedRetry) == 0 || attemptedRetry[0] != "svc-b" {
+		t.Fatalf("retry attempted = %v, want an advance past svc-slow to svc-b, not a pinned start", attemptedRetry)
+	}
+	if got := strings.Join(readRetry, ","); got != "svc-b,svc-c" {
+		t.Fatalf("retry read = %s, want the healthy services svc-b,svc-c committed", got)
+	}
+}
+
 // TestCollectReportSameWorkRetryReusesStart proves a claim whose result
 // was never committed does not advance the rotation: its retry (same work
 // item, later attempt) starts where the uncommitted attempt started, so
@@ -228,6 +259,33 @@ func TestCollectReportMalformedCursorFallsBackWithWarning(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "claim rotation cursor malformed") {
 		t.Fatalf("logs missing the malformed-cursor warning:\n%s", logs.String())
+	}
+}
+
+// TestCollectReportUnreadableCursorFallsBackWithWarning proves an
+// unreadable cursor (the path is a directory, so the read fails with a
+// non-not-exist error) degrades to the canonical start on its own log
+// line, distinct from the malformed-content warning above.
+func TestCollectReportUnreadableCursorFallsBackWithWarning(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	rotation := ClaimRotationConfig{Scope: "scope-1", StateDir: dir}
+	config := Config{
+		AccountID: "111122223333", Regions: []string{"us-east-1"},
+		Services: rotationServices, ClaimRotation: rotation,
+	}
+	path, _ := rotationCursorPath(config)
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		t.Fatalf("MkdirAll(cursor path) = %v", err)
+	}
+	var logs bytes.Buffer
+	read, _ := rotationBudgetClaim(t, rotation, 0, &logs)
+	if got := strings.Join(read, ","); got != strings.Join(rotationServices, ",") {
+		t.Fatalf("unreadable-cursor claim read = %s, want the canonical start", got)
+	}
+	if !strings.Contains(logs.String(), "claim rotation cursor unreadable") {
+		t.Fatalf("logs missing the unreadable-cursor warning:\n%s", logs.String())
 	}
 }
 
@@ -386,7 +444,10 @@ func TestReadPostureTailsRunsInRegionNameOrder(t *testing.T) {
 	var order []string
 	for _, line := range logLines(t, &logs) {
 		if line["msg"] == "posture read" {
-			region, _ := line["region"].(string)
+			region, ok := line["region"].(string)
+			if !ok {
+				t.Fatalf("posture read line region = %v, want a string", line["region"])
+			}
 			order = append(order, region)
 		}
 	}
