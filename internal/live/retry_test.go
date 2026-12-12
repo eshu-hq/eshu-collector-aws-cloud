@@ -18,6 +18,12 @@ import (
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 )
 
+// applyRetry is a test helper wrapping applyRetryWithContext with a background
+// context and the config's own region as fallback.
+func applyRetry(cfg aws.Config, rc RetryConfig, backoff retry.BackoffDelayer) (aws.Config, retrySettings, error) {
+	return applyRetryWithContext(context.Background(), cfg, cfg.Region, rc, backoff)
+}
+
 // retryConfigWith builds the host config map for a retry block.
 func retryConfigWith(block map[string]any) map[string]any {
 	return map[string]any{

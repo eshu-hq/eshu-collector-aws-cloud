@@ -45,7 +45,7 @@ func requireLine(t *testing.T, lines []map[string]any, want map[string]any) {
 }
 
 // TestInspector2PostureReadLogsOneLine proves each region's posture read leaves
-// one `posture read` line with the fields docs/reference/configuration.md names,
+// one `posture read` line with the fields docs/guides/operate.md names,
 // at warn level only when the read was truncated or canceled.
 func TestInspector2PostureReadLogsOneLine(t *testing.T) {
 	t.Parallel()
