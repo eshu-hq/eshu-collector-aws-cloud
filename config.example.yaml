@@ -49,6 +49,9 @@ config:
 #  retry:
 #    max_attempts: 10          # 1..20 total attempts per AWS call
 #    max_backoff_seconds: 20   # 1..60 cap on one jittered backoff delay
+#  # guardduty, securityhub, and inspector2 finding keys take one spelling
+#  # each: a second spelling of the same key, or an explicit null, fails the
+#  # config. See docs/reference/configuration.md.
 #  guardduty:
 #    findings:
 #      max_findings: 200

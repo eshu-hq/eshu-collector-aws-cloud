@@ -330,33 +330,6 @@ func TestParseConfigSecurityHubProductsUnsetKeepsFiveDefaults(t *testing.T) {
 	}
 }
 
-// TestParseConfigSecurityHubProductsNullMeansUnset pins the documented null
-// handling: an explicit null products key is unset, so the flat keys are
-// tried next and the five defaults apply when none is set.
-func TestParseConfigSecurityHubProductsNullMeansUnset(t *testing.T) {
-	t.Parallel()
-
-	cfg := hostConfig()
-	cfg["securityhub"] = map[string]any{"findings": map[string]any{"products": nil}}
-	parsed, err := ParseConfig(cfg)
-	if err != nil {
-		t.Fatalf("ParseConfig() error = %v", err)
-	}
-	want := []string{"GuardDuty", "Security Hub", "Health", "Inspector", "Config"}
-	if !reflect.DeepEqual(parsed.SecurityHubFindings.Products, want) {
-		t.Fatalf("Products = %v, want defaults %v", parsed.SecurityHubFindings.Products, want)
-	}
-
-	cfg["securityhub_products"] = []any{"Health"}
-	parsed, err = ParseConfig(cfg)
-	if err != nil {
-		t.Fatalf("ParseConfig() with flat key error = %v", err)
-	}
-	if want := []string{"Health"}; !reflect.DeepEqual(parsed.SecurityHubFindings.Products, want) {
-		t.Fatalf("Products = %v, want the flat key %v", parsed.SecurityHubFindings.Products, want)
-	}
-}
-
 // TestSecurityHubKnownProductSetIsExplicit pins the accepted product names and
 // the defaults as two separate, exact lists, so widening the defaults can never
 // silently widen what an operator may configure, and the reverse.

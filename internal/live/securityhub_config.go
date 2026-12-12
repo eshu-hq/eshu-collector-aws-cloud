@@ -83,20 +83,12 @@ func parseSecurityHubFindingsConfig(config map[string]any) (SecurityHubFindingsC
 		return parsed, nil
 	}
 
-	shMap, findingsMap, sourceMap, err := parseServiceFindingsMaps(config, "securityhub")
+	keys, err := newFindingKeys(config, "securityhub")
 	if err != nil {
 		return SecurityHubFindingsConfig{}, err
 	}
 
-	maxFindings, maxSet, err := resolveFindingIntBound(
-		[]findingIntLookup{
-			{findingsMap, "max_findings", "securityhub.findings.max_findings"},
-			{findingsMap, "maxFindings", "securityhub.findings.maxFindings"},
-			{shMap, "max_findings", "securityhub.max_findings"},
-			{shMap, "maxFindings", "securityhub.maxFindings"},
-			{sourceMap, "securityhub_max_findings", "source.securityhub_max_findings"},
-			{config, "securityhub_max_findings", "securityhub_max_findings"},
-		},
+	maxFindings, maxSet, err := resolveFindingIntBound(keys.lookup("max_findings", "maxFindings"),
 		0,
 		math.MaxInt,
 		"a non-negative integer",
@@ -109,15 +101,7 @@ func parseSecurityHubFindingsConfig(config map[string]any) (SecurityHubFindingsC
 		parsed.FindingsDisabled = maxFindings == 0
 	}
 
-	perProduct, perProductSet, err := resolveFindingIntBound(
-		[]findingIntLookup{
-			{findingsMap, "max_findings_per_product", "securityhub.findings.max_findings_per_product"},
-			{findingsMap, "maxFindingsPerProduct", "securityhub.findings.maxFindingsPerProduct"},
-			{shMap, "max_findings_per_product", "securityhub.max_findings_per_product"},
-			{shMap, "maxFindingsPerProduct", "securityhub.maxFindingsPerProduct"},
-			{sourceMap, "securityhub_max_findings_per_product", "source.securityhub_max_findings_per_product"},
-			{config, "securityhub_max_findings_per_product", "securityhub_max_findings_per_product"},
-		},
+	perProduct, perProductSet, err := resolveFindingIntBound(keys.lookup("max_findings_per_product", "maxFindingsPerProduct"),
 		1,
 		math.MaxInt,
 		"a positive integer",
@@ -129,15 +113,7 @@ func parseSecurityHubFindingsConfig(config map[string]any) (SecurityHubFindingsC
 		parsed.MaxFindingsPerProduct = perProduct
 	}
 
-	lookbackDays, lookbackSet, err := resolveFindingIntBound(
-		[]findingIntLookup{
-			{findingsMap, "lookback_days", "securityhub.findings.lookback_days"},
-			{findingsMap, "lookbackDays", "securityhub.findings.lookbackDays"},
-			{shMap, "lookback_days", "securityhub.lookback_days"},
-			{shMap, "lookbackDays", "securityhub.lookbackDays"},
-			{sourceMap, "securityhub_lookback_days", "source.securityhub_lookback_days"},
-			{config, "securityhub_lookback_days", "securityhub_lookback_days"},
-		},
+	lookbackDays, lookbackSet, err := resolveFindingIntBound(keys.lookup("lookback_days", "lookbackDays"),
 		1,
 		maxSecurityHubLookbackDays,
 		fmt.Sprintf("an integer between 1 and %d", maxSecurityHubLookbackDays),
@@ -149,16 +125,7 @@ func parseSecurityHubFindingsConfig(config map[string]any) (SecurityHubFindingsC
 		parsed.LookbackDays = lookbackDays
 	}
 
-	minSev, sevSet, err := resolveSecurityHubMinSeverity(
-		[]findingIntLookup{
-			{findingsMap, "min_severity", "securityhub.findings.min_severity"},
-			{findingsMap, "minSeverity", "securityhub.findings.minSeverity"},
-			{shMap, "min_severity", "securityhub.min_severity"},
-			{shMap, "minSeverity", "securityhub.minSeverity"},
-			{sourceMap, "securityhub_min_severity", "source.securityhub_min_severity"},
-			{config, "securityhub_min_severity", "securityhub_min_severity"},
-		},
-	)
+	minSev, sevSet, err := resolveSecurityHubMinSeverity(keys.lookup("min_severity", "minSeverity"))
 	if err != nil {
 		return SecurityHubFindingsConfig{}, err
 	}
@@ -166,14 +133,7 @@ func parseSecurityHubFindingsConfig(config map[string]any) (SecurityHubFindingsC
 		parsed.MinSeverity = minSev
 	}
 
-	products, productsSet, err := resolveSecurityHubProducts(
-		[]findingIntLookup{
-			{findingsMap, "products", "securityhub.findings.products"},
-			{shMap, "products", "securityhub.products"},
-			{sourceMap, "securityhub_products", "source.securityhub_products"},
-			{config, "securityhub_products", "securityhub_products"},
-		},
-	)
+	products, productsSet, err := resolveSecurityHubProducts(keys.lookup("products", ""))
 	if err != nil {
 		return SecurityHubFindingsConfig{}, err
 	}
@@ -181,6 +141,9 @@ func parseSecurityHubFindingsConfig(config map[string]any) (SecurityHubFindingsC
 		parsed.Products = products
 	}
 
+	if keys.err != nil {
+		return SecurityHubFindingsConfig{}, keys.err
+	}
 	return parsed, nil
 }
 
@@ -216,8 +179,7 @@ func resolveSecurityHubMinSeverity(lookups []findingIntLookup) (string, bool, er
 // trimmed and deduplicated in first-seen order. Every name must exactly match
 // one of securityHubKnownProducts; an unknown name fails closed with an
 // error that names the value and lists the valid products. Empty lists, blank
-// or non-string entries, and non-list values are rejected. An explicit null is
-// treated as unset: the next lookup key is tried, then the defaults.
+// or non-string entries, and non-list values are rejected.
 func resolveSecurityHubProducts(lookups []findingIntLookup) ([]string, bool, error) {
 	for _, entry := range lookups {
 		if entry.m == nil {
