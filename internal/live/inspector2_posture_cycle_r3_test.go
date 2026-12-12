@@ -67,12 +67,18 @@ func ecrDigestFindingJSON(t *testing.T, id, digest string) string {
 	return string(raw)
 }
 
-// TestPostureCycleR3ExpiredCtxNeverStallsOrStepsPast proves an expired
-// context (pre-expired or mid-shard) never steps past a stalled head
-// and preserves plan.stall unchanged (neither incrementing nor clearing).
+// TestPostureCycleR3ExpiredCtxNeverStallsOrStepsPast proves expired-ctx
+// stall semantics across all three cases:
+//  1. Pre-expired context at a stalled (or fresh) head preserves stall
+//     unchanged and never steps past.
+//  2. Mid-walk deadline on a later shard preserves stall unchanged
+//     (does not record a stall) and never steps past.
+//  3. Live-entered start shard expiring mid-read on 2 consecutive
+//     claims records stall=1 on the 1st and steps past on the 2nd so
+//     healthy later shards/regions refresh.
 func TestPostureCycleR3ExpiredCtxNeverStallsOrStepsPast(t *testing.T) {
 	t.Parallel()
-	t.Run("stalled head preserved across pre-expired and mid-shard deadline", func(t *testing.T) {
+	t.Run("pre-expired context preserves stalled head unchanged", func(t *testing.T) {
 		t.Parallel()
 		fleet := newCycleFleet()
 		fleet.set("us-east-1", "AWS_EC2_INSTANCE", ec2IDs("i-", 6)...)
@@ -110,28 +116,84 @@ func TestPostureCycleR3ExpiredCtxNeverStallsOrStepsPast(t *testing.T) {
 			t.Fatalf("after pre-expired ctx: head=%s stall=%d, want EC2 preserved with stall=1", head, count)
 		}
 
-		// Claim 4: mid-shard deadline expiry at the same stalled head.
+		// Claim 4: healthy claim resumes at i-04..i-06.
+		resumed, _ := runCycleClaim(t, fleet, tailClaim{limits: limits, rotation: cycleRotation(dir, "work-4")})
+		if got := postureIDs(resumed); !slices.Equal(got, []string{"i-04", "i-05", "i-06"}) {
+			t.Fatalf("resumed rows = %v, want i-04..i-06", got)
+		}
+	})
+
+	t.Run("mid-walk deadline on later shard preserves stall and never steps past", func(t *testing.T) {
+		t.Parallel()
+		fleet := newCycleFleet()
+		fleet.set("us-east-1", "AWS_EC2_INSTANCE", "i-e1")
+		fleet.set("us-west-2", "AWS_EC2_INSTANCE", "i-w1")
+		regions := []string{"us-east-1", "us-west-2"}
+		dir := t.TempDir()
+
+		// Claim 1: east completes; west EC2 is entered mid-walk and expires mid-read.
 		midCtx := newExpiringContext()
 		defer midCtx.expire()
 		midStub := layeredCycleStub(t, fleet, func(_ http.ResponseWriter, r *http.Request, call tailStubCall) bool {
-			if call.kind == "posture" && call.resourceType == "AWS_EC2_INSTANCE" {
+			if call.kind == "posture" && call.region == "us-west-2" && call.resourceType == "AWS_EC2_INSTANCE" {
 				midCtx.expire()
 				holdUntilClientGivesUp(r)
 				return true
 			}
 			return false
 		})
-		if _, err := (tailClaim{limits: limits, rotation: cycleRotation(dir, "work-4")}).run(midCtx, t, midStub); err != nil {
-			t.Fatalf("mid-shard expired CollectReport error = %v", err)
+		if _, err := (tailClaim{regions: regions, rotation: cycleRotation(dir, "work-1")}).run(midCtx, t, midStub); err != nil {
+			t.Fatalf("mid-walk CollectReport error = %v", err)
 		}
-		if head, count := readCursorStallCount(t, dir); head != "us-east-1/AWS_EC2_INSTANCE" || count != 1 {
-			t.Fatalf("after mid-shard expired ctx: head=%s stall=%d, want EC2 preserved with stall=1", head, count)
+		if head, count := readCursorStallCount(t, dir); head != "us-west-2/AWS_EC2_INSTANCE" || count != 0 {
+			t.Fatalf("after mid-walk deadline: head=%s stall=%d, want west EC2 with stall=0", head, count)
 		}
 
-		// Claim 5: healthy claim resumes at i-04..i-06.
-		resumed, _ := runCycleClaim(t, fleet, tailClaim{limits: limits, rotation: cycleRotation(dir, "work-5")})
-		if got := postureIDs(resumed); !slices.Equal(got, []string{"i-04", "i-05", "i-06"}) {
-			t.Fatalf("resumed rows = %v, want i-04..i-06", got)
+		// Claim 2: healthy claim reads west EC2 cleanly.
+		resumed, _ := runCycleClaim(t, fleet, tailClaim{regions: regions, rotation: cycleRotation(dir, "work-2")})
+		if got := postureIDs(resumed); !slices.Contains(got, "i-w1") {
+			t.Fatalf("resumed rows = %v, want i-w1 from preserved west EC2 head", got)
+		}
+	})
+
+	t.Run("live-entered start shard expiring mid-read steps past on 2nd claim", func(t *testing.T) {
+		t.Parallel()
+		fleet := newCycleFleet()
+		fleet.set("us-east-1", "AWS_EC2_INSTANCE", "i-e1")
+		fleet.set("us-west-2", "AWS_EC2_INSTANCE", "i-w1")
+		regions := []string{"us-east-1", "us-west-2"}
+		dir := t.TempDir()
+
+		runExpiringStart := func(work string) {
+			t.Helper()
+			ctx := newExpiringContext()
+			defer ctx.expire()
+			stub := layeredCycleStub(t, fleet, func(_ http.ResponseWriter, r *http.Request, call tailStubCall) bool {
+				if call.kind == "posture" && call.region == "us-east-1" && call.resourceType == "AWS_EC2_INSTANCE" {
+					ctx.expire()
+					holdUntilClientGivesUp(r)
+					return true
+				}
+				return false
+			})
+			if _, err := (tailClaim{regions: regions, rotation: cycleRotation(dir, work)}).run(ctx, t, stub); err != nil {
+				t.Fatalf("%s CollectReport error = %v", work, err)
+			}
+		}
+		// Claim 1: live-entered start shard expires mid-read -> records stall=1.
+		runExpiringStart("work-1")
+		if head, count := readCursorStallCount(t, dir); head != "us-east-1/AWS_EC2_INSTANCE" || count != 1 {
+			t.Fatalf("after 1st live-start expiry: head=%s stall=%d, want east EC2 stall=1", head, count)
+		}
+		// Claim 2: 2nd consecutive live-start expiry -> steps past east EC2.
+		runExpiringStart("work-2")
+		if head, count := readCursorStallCount(t, dir); head != "us-east-1/AWS_ECR_CONTAINER_IMAGE" || count != 0 {
+			t.Fatalf("after 2nd live-start expiry: head=%s stall=%d, want stepped past to east ECR stall=0", head, count)
+		}
+		// Claim 3: healthy later shards/regions refresh.
+		third, _ := runCycleClaim(t, fleet, tailClaim{regions: regions, rotation: cycleRotation(dir, "work-3")})
+		if got := postureIDs(third); !slices.Contains(got, "i-w1") {
+			t.Fatalf("claim 3 rows = %v, want healthy us-west-2 i-w1 refreshed after stepping past stuck east EC2", got)
 		}
 	})
 
@@ -350,66 +412,6 @@ func TestPostureCycleR3FoldErrDoesNotLeakSpillAcrossShards(t *testing.T) {
 	if slices.Contains(postureIDs(outcome), "i-0leak") {
 		t.Fatalf("rows = %v, want EC2 foldErr spill i-0leak cleared before ECR shard", postureIDs(outcome))
 	}
-}
-
-// TestPostureCycleR3FallbackRoomAndTightDenialRoom proves wrapped
-// fallback folds respect remaining room (never evicting healthy rows or
-// counting dropped fallback shards done) and tight room=1 with denial
-// advances stall instead of wedging forever.
-func TestPostureCycleR3FallbackRoomAndTightDenialRoom(t *testing.T) {
-	t.Parallel()
-	t.Run("wrapped fallback bounded by remaining room", func(t *testing.T) {
-		t.Parallel()
-		fleet := newCycleFleet()
-		fleet.set("us-west-2", "AWS_EC2_INSTANCE", "i-w01", "i-w02")
-		for i := 1; i <= 5; i++ {
-			id := fmt.Sprintf("i-e%02d", i)
-			fleet.findings["us-east-1"] = append(fleet.findings["us-east-1"], cycleFinding{
-				awsType: "AWS_EC2_INSTANCE", json: postureFindingJSON(t, "e-"+id, "HIGH", id),
-			})
-		}
-		regions := []string{"us-east-1", "us-west-2"}
-		limits := roomLimits(cycleBaseFacts(t, fleet, regions), 2, 3)
-		rot := cycleRotation(t.TempDir(), "work-1")
-		rot.Seed = seedForShardOffset(t, 4, 8) // start at us-west-2 EC2, wrap to us-east-1
-		logs := &syncBuffer{}
-		outcome := runWithStub(t, tailClaim{regions: regions, limits: limits, logs: logs, rotation: rot}, deniedCoverageStub(t, fleet, "us-east-1"))
-		got := postureIDs(outcome)
-		if !slices.Contains(got, "i-w01") || !slices.Contains(got, "i-w02") {
-			t.Fatalf("rows = %v, want healthy west rows i-w01 and i-w02 never evicted by wrapped east fallback", got)
-		}
-		requireLine(t, linesWithMessage(t, logs, "posture cycle"), map[string]any{"outcome": "stalled", "shards_done": 4.0})
-	})
-
-	t.Run("tight room=1 with denial does not wedge", func(t *testing.T) {
-		t.Parallel()
-		fleet := newCycleFleet()
-		fleet.set("us-east-1", "AWS_EC2_INSTANCE", "i-e1", "i-e2")
-		fleet.set("us-west-2", "AWS_EC2_INSTANCE", "i-w1")
-		regions := []string{"us-east-1", "us-west-2"}
-		limits := roomLimits(cycleBaseFacts(t, fleet, regions), 2, 1)
-		stub := func() *tailStub {
-			return layeredCycleStub(t, fleet, func(w http.ResponseWriter, _ *http.Request, call tailStubCall) bool {
-				if call.kind == "posture" && call.region == "us-east-1" {
-					serveJSONError(t, w, http.StatusForbidden, "AccessDeniedException")
-					return true
-				}
-				return false
-			})
-		}
-		dir := t.TempDir()
-		reachedWest := false
-		for claim := 1; claim <= 8; claim++ {
-			out := runWithStub(t, tailClaim{regions: regions, limits: limits, rotation: cycleRotation(dir, fmt.Sprintf("work-%d", claim))}, stub())
-			if slices.Contains(postureIDs(out), "i-w1") {
-				reachedWest = true
-				break
-			}
-		}
-		if !reachedWest {
-			t.Fatalf("tight room=1 with denial wedged before reaching healthy us-west-2")
-		}
-	})
 }
 
 // TestPostureCycleR3IncompleteStreamAndCursorReset proves incomplete

@@ -181,10 +181,11 @@ type shardRun struct {
 	// complete: streamComplete and every key after the watermark taken.
 	complete bool
 	cut      bool
-	// ctxExpired: the shard cut because the claim context expired;
-	// never counts as a stall and never steps past.
-	ctxExpired bool
-	fallback   bool
+	// ctxExpired: the shard cut on an expired claim context;
+	// preserveStall keeps prior stall unchanged (pre-expired or mid-walk).
+	ctxExpired    bool
+	preserveStall bool
+	fallback      bool
 	// disabled: Inspector v2 is cleanly disabled in the shard region,
 	// so it counts done; skipped: the bounded read produced no tail
 	// for another reason, so it never counts done.
@@ -384,10 +385,10 @@ func (c Collector) finishPostureCycle(config Config, outcome *Outcome, payloadDr
 			break
 		}
 		if shardRun.cut {
-			// A cut never advances; expired context preserves any prior
-			// stall unchanged, otherwise record the stall for the next claim.
+			// A cut never advances; pre-expired or mid-walk deadline
+			// preserves stall unchanged, else record stall for next claim.
 			next, nextWatermark, nextSpillWatermark, complete = shard, prior, priorSpill, false
-			if shardRun.ctxExpired {
+			if shardRun.preserveStall {
 				nextStall = plan.stall.preserve(shard, prior, priorSpill)
 			} else {
 				nextStall = postureStall{shard: shard, watermark: prior, spillWatermark: priorSpill, count: 1}

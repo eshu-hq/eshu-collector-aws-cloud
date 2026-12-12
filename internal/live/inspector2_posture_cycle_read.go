@@ -218,6 +218,7 @@ func (c Collector) readPostureTailsCycle(ctx context.Context, outcome *Outcome, 
 	}
 
 	room := outcome.postureRowRoom(config.Limits.MaxRecordsPerClaim, len(regions))
+	initialRoom := room
 	pageBudget := cfg.effectiveMaxFindingPages()
 	driverComplete := room > 0 && len(plan.shards) > 0 && !plan.cycleSkippedBefore
 	halt := false
@@ -255,7 +256,7 @@ func (c Collector) readPostureTailsCycle(ctx context.Context, outcome *Outcome, 
 					continue
 				}
 				if ctx.Err() != nil {
-					run.runs[index] = shardRun{visited: true, cut: true, ctxExpired: true}
+					run.runs[index] = shardRun{visited: true, cut: true, ctxExpired: true, preserveStall: true}
 					driverComplete = false
 					break
 				}
@@ -300,7 +301,9 @@ func (c Collector) readPostureTailsCycle(ctx context.Context, outcome *Outcome, 
 			}
 			state := stateFor(shard.region)
 			freshBudget := pageBudget >= cfg.effectiveMaxFindingPages()
-			visited, shardComplete, err := c.readPostureShard(ctx, config, readers[shard.region], tail.tally, state, shard, index, plan, &room, &pageBudget, &run.runs[index])
+			freshRoom := room >= initialRoom
+			isStartShard := index == plan.startIndex
+			visited, shardComplete, err := c.readPostureShard(ctx, config, readers[shard.region], tail.tally, state, shard, index, plan, freshRoom, &room, &pageBudget, &run.runs[index])
 			if err != nil {
 				// Flush every region already visited, then the
 				// canceled one, before the claim fails.
@@ -316,6 +319,9 @@ func (c Collector) readPostureTailsCycle(ctx context.Context, outcome *Outcome, 
 				markVisited(shard.region)
 			}
 			shardRun := &run.runs[index]
+			if shardRun.ctxExpired && !isStartShard {
+				shardRun.preserveStall = true
+			}
 			progress := len(shardRun.candidates)+len(shardRun.spillCandidates) > 0
 			headWatermark, headSpill := "", ""
 			if index == plan.startIndex {
@@ -324,19 +330,19 @@ func (c Collector) readPostureTailsCycle(ctx context.Context, outcome *Outcome, 
 			if !shardRun.cut && !shardRun.fallback && !shardRun.denied && !shardRun.findingsComplete && !freshBudget {
 				shardRun.budgetStarved = true
 			}
-			if ctx.Err() == nil && shardRun.visited && !shardRun.complete && !shardRun.fallback {
+			if !shardRun.preserveStall && shardRun.visited && !shardRun.complete && (!shardRun.fallback || shardRun.ctxExpired) {
 				switch {
-				case shardRun.cut && shardRun.denied:
+				case ctx.Err() == nil && shardRun.cut && shardRun.denied:
 					// A permanent read error does no better on a
 					// later claim of this cycle.
 					shardRun.stuck = true
 				case shardRun.cut && plan.stall.matches(shard, headWatermark, headSpill):
 					// The second consecutive zero-progress cut at
-					// this exact head: step past for this cycle. A
-					// first cut, however long the cycle has run,
-					// never steps past.
+					// this exact head (including a live-entered start
+					// shard that outlasted the claim deadline): step
+					// past for this cycle. A first cut never steps past.
 					shardRun.stuck = true
-				case !shardRun.cut && !progress && !shardRun.streamComplete && !shardRun.budgetStarved:
+				case ctx.Err() == nil && !shardRun.cut && !progress && !shardRun.streamComplete && !shardRun.budgetStarved:
 					// Denied, coverage-capped, or fresh-budget
 					// findings-capped with zero forward progress:
 					// no later claim of this cycle can advance it.

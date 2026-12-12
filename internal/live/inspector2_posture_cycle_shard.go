@@ -31,6 +31,7 @@ func (c Collector) readPostureShard(
 	shard postureShard,
 	index int,
 	plan postureCyclePlan,
+	freshRoom bool,
 	room, pageBudget *int,
 	run *shardRun,
 ) (visited, complete bool, err error) {
@@ -54,7 +55,7 @@ func (c Collector) readPostureShard(
 		cut.pagesRead, cut.pageLimit = state.acc.coveragePages, cfg.effectiveMaxCoveragePages()
 		state.acc.markCoverageTruncated(cut.reason)
 		state.cut = &cut
-		*run = shardRun{visited: true, cut: true, ctxExpired: true}
+		*run = shardRun{visited: true, cut: true, ctxExpired: true, preserveStall: true}
 		return true, false, nil
 	}
 	watermark, spillWatermark := "", ""
@@ -62,6 +63,10 @@ func (c Collector) readPostureShard(
 		watermark = plan.startWatermark
 		spillWatermark = plan.startSpillWatermark
 	}
+	denialsBefore := len(state.denials)
+	chargedBefore := state.chargedDenials
+	roomBefore := *room
+	covDeniedBefore := state.acc.coverageDenied
 	seed, seedErr := state.acc.seedFromCoverageShard(ctx, client, cfg, shard.awsType, watermark, tally)
 	state.denials = append(state.denials, seed.denials...)
 	state.chargeDenials(room)
@@ -77,12 +82,12 @@ func (c Collector) readPostureShard(
 		return true, false, nil
 	}
 	if seed.denied {
-		state.fallback = true
-		*run = shardRun{visited: true, fallback: true}
 		before := make(map[string]struct{}, len(state.acc.entries))
 		for key := range state.acc.entries {
 			before[key] = struct{}{}
 		}
+		truncBefore := state.acc.findingsTruncated
+		truncReasonBefore := state.acc.findingsTruncReason
 		// The fallback fold keeps the legacy per-region allowance: it
 		// replaces the region's whole posture read, so it must not
 		// draw from (or be starved by) the claim-wide shard budget.
@@ -105,12 +110,27 @@ func (c Collector) readPostureShard(
 		sort.Strings(newKeys)
 		trimmed := false
 		if len(newKeys) > *room {
+			if !freshRoom && foldErr == nil {
+				for _, key := range newKeys {
+					delete(state.acc.entries, key)
+				}
+				state.denials = state.denials[:denialsBefore]
+				state.chargedDenials = chargedBefore
+				*room = roomBefore
+				state.acc.coverageDenied = covDeniedBefore
+				state.acc.findingsTruncated = truncBefore
+				state.acc.findingsTruncReason = truncReasonBefore
+				*run = shardRun{visited: true, budgetStarved: true}
+				return true, false, nil
+			}
 			for _, key := range newKeys[*room:] {
 				delete(state.acc.entries, key)
 			}
 			newKeys = newKeys[:*room]
 			trimmed = true
 		}
+		state.fallback = true
+		*run = shardRun{visited: true, fallback: true}
 		var ownKeys []string
 		for _, key := range newKeys {
 			if entry := state.acc.entries[key]; entry != nil && (entry.region == "" || entry.region == state.acc.region) {
