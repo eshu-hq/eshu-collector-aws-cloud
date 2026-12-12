@@ -87,8 +87,9 @@
 // aws_service_attempt (service_attempt.go): succeeded for a clean read
 // (a clean empty return included), degraded when optional reads were
 // denied or truncated beside surviving records (the Inspector v2
-// posture truncations below included), and failed for an ordinary
-// loader failure or a pair never read for a spent claim budget.
+// posture truncations below included) or when finding collection is
+// disabled via max_findings=0, and failed for an ordinary loader
+// failure or a pair never read for a spent claim budget.
 // Account-global services record one attempt in the first configured
 // region only. The facts append on complete and partial results alike,
 // with room above the record budget like the posture signals below, so

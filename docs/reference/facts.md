@@ -12,7 +12,7 @@ have to move together.
 | `aws_relationship` | One link between two AWS things |
 | `aws_image_reference` | One container image tag or digest seen in ECR |
 | `aws_warning` | Something couldn't be read, and what's missing |
-| `aws_service_attempt` | One service was attempted in one region, and whether it succeeded, degraded, or failed (a clean empty read still counts as succeeded) |
+| `aws_service_attempt` | One service was attempted in one region, and whether it succeeded, degraded, or failed (a clean empty read still counts as succeeded; finding collection disabled with `max_findings: 0` records `degraded`) |
 | `s3_bucket_posture` | One bucket's safety settings, summarised |
 | `aws_dns_record` | One Route 53 DNS record |
 | `aws_security_group_rule` | One firewall rule on a security group |

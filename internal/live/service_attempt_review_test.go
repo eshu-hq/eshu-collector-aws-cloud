@@ -128,14 +128,14 @@ func TestFindingsDisabledAttemptsDegraded(t *testing.T) {
 		}
 	}))
 	inCfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/status/batch/get":
+		switch r.URL.Path {
+		case "/status/batch/get":
 			serveJSON(t, `{"accounts":[{"accountId":"123456789012","state":{"status":"ENABLED"},"resourceState":{"ec2":{"status":"ENABLED"}}}]}`)(w, r)
-		case r.URL.Path == "/findings/aggregation/list":
+		case "/findings/aggregation/list":
 			serveJSON(t, `{"aggregationType":"ACCOUNT","responses":[]}`)(w, r)
-		case r.URL.Path == "/coverage/list":
+		case "/coverage/list":
 			serveJSON(t, `{"coveredResources":[]}`)(w, r)
-		case r.URL.Path == "/findings/list":
+		case "/findings/list":
 			serveJSON(t, `{"findings":[]}`)(w, r)
 		default:
 			w.WriteHeader(http.StatusBadRequest)
