@@ -259,6 +259,7 @@ func (o *Outcome) recordPostureRead(ctx context.Context, config Config, region s
 	if len(read.denials) > 0 {
 		// One warning per denial and one line for all of them, counted as the
 		// posture's own (inspector2_record_budget.go).
+		o.degradeServiceAttempt(catalog.ServiceInspector2, region)
 		o.recordDenials(accountID, catalog.ServiceInspector2, region, &optionalReadDenied{denials: read.denials})
 		o.postureWarnings += len(read.denials)
 		o.postureWarningLines++
@@ -283,6 +284,8 @@ func (o *Outcome) recordPostureRead(ctx context.Context, config Config, region s
 // recordPostureWarning adds the truncation warning of one region. The warning
 // line makes the claim partial, which is what lets the typed warning be emitted.
 func (o *Outcome) recordPostureWarning(accountID, region string, cut postureCut) {
+	// A truncated posture read is degraded coverage, never a clean read.
+	o.degradeServiceAttempt(catalog.ServiceInspector2, region)
 	o.Warnings = append(o.Warnings, fmt.Sprintf("%s/%s: vulnerability posture truncated (%s)",
 		catalog.ServiceInspector2, region, cut.stopReason))
 	warning := postureTruncatedWarning(accountID, region, cut)

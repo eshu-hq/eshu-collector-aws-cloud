@@ -66,6 +66,10 @@ type Outcome struct {
 	Report              collector.Report
 	Warnings            []string
 	WarningObservations []collector.WarningObservation
+	// ServiceAttempts carries one attempt outcome per attempted
+	// service-region pair (service_attempt.go), including clean empty
+	// reads that produced no other facts.
+	ServiceAttempts []collector.ServiceAttemptObservation
 	// Resources are typed observations retained from successful AWS reads.
 	Resources       []collector.ResourceObservation
 	Relationships   []collector.RelationshipObservation

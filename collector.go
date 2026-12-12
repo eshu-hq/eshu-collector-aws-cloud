@@ -61,6 +61,7 @@ const (
 	AWSKindIAMPermission                  = "aws_iam_permission"
 	AWSKindResourcePolicyPermission       = "aws_resource_policy_permission"
 	AWSKindWarning                        = "aws_warning"
+	AWSKindServiceAttempt                 = "aws_service_attempt"
 	AWSKindEC2InstancePosture             = "ec2_instance_posture"
 	AWSKindS3BucketPosture                = "s3_bucket_posture"
 	AWSKindRDSInstancePosture             = "rds_instance_posture"
@@ -83,6 +84,7 @@ var AWSKinds = []string{
 	AWSKindIAMPermission,
 	AWSKindResourcePolicyPermission,
 	AWSKindWarning,
+	AWSKindServiceAttempt,
 	AWSKindEC2InstancePosture,
 	AWSKindS3BucketPosture,
 	AWSKindRDSInstancePosture,
@@ -137,6 +139,11 @@ func Contract() sdk.Contract {
 			},
 			{
 				Kind:             AWSKindWarning,
+				SchemaVersions:   []string{"1.0.0"},
+				SourceConfidence: []sdk.SourceConfidence{sdk.SourceConfidenceReported},
+			},
+			{
+				Kind:             AWSKindServiceAttempt,
 				SchemaVersions:   []string{"1.0.0"},
 				SourceConfidence: []sdk.SourceConfidence{sdk.SourceConfidenceReported},
 			},

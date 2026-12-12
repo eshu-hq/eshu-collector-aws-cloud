@@ -83,6 +83,17 @@
 // spelling, or a null <service>, findings, or source block rejects the config.
 // Trusted Advisor keys keep first-spelling-wins and read null as unset.
 //
+// Every attempted service-region pair also records one
+// aws_service_attempt (service_attempt.go): succeeded for a clean read
+// (a clean empty return included), degraded when optional reads were
+// denied or truncated beside surviving records (the Inspector v2
+// posture truncations below included), and failed for an ordinary
+// loader failure or a pair never read for a spent claim budget.
+// Account-global services record one attempt in the first configured
+// region only. The facts append on complete and partial results alike,
+// with room above the record budget like the posture signals below, so
+// core can tell "collected and found nothing" from "did not collect".
+//
 // Every loader_failed aws_warning this package emits — an ordinary
 // service-read failure, a pair skipped for a spent claim budget, a
 // loader_failed optional denial, and the posture-truncated warnings

@@ -96,6 +96,7 @@ func (o *Outcome) recordServiceResult(ctx context.Context, accountID, service, r
 	var denied *optionalReadDenied
 	partial := errors.As(err, &denied) && len(denied.denials) > 0
 	if err != nil && !partial {
+		o.recordServiceAttempt(accountID, service, region, awsv1.AttemptOutcomeFailed)
 		o.recordForeignAccountSkips(ctx, accountID, service, region, tally)
 		o.Warnings = append(o.Warnings, fmt.Sprintf("%s/%s: %s", service, region, firstLine(err.Error())))
 		observation := loaderFailedObservation(service, region, err)
@@ -112,7 +113,10 @@ func (o *Outcome) recordServiceResult(ctx context.Context, accountID, service, r
 		o.recordForeignAccountSkips(ctx, accountID, service, region, tally)
 	}
 	if partial {
+		o.recordServiceAttempt(accountID, service, region, awsv1.AttemptOutcomeDegraded)
 		o.recordDenials(accountID, service, region, denied)
+	} else {
+		o.recordServiceAttempt(accountID, service, region, awsv1.AttemptOutcomeSucceeded)
 	}
 	skippedBefore := o.SkippedForeignAccount
 	for _, item := range listed {
@@ -145,6 +149,9 @@ func (o *Outcome) recordDenials(accountID, service, region string, denied *optio
 // because the claim budget was spent. The pair is an ordinary failure, so an
 // all-exhausted claim still fails instead of retiring evidence.
 func (o *Outcome) recordBudgetExhausted(accountID, service, region string) {
+	// Never read is never succeeded: the attempt records failed beside
+	// the loader_failed warning so the attempt stream stays fail-closed.
+	o.recordServiceAttempt(accountID, service, region, awsv1.AttemptOutcomeFailed)
 	o.Warnings = append(o.Warnings, fmt.Sprintf("%s/%s: claim budget exhausted before the service was read", service, region))
 	observation := collector.WarningObservation{
 		Boundary:    collector.Boundary{AccountID: accountID, Region: region, ServiceKind: service},

@@ -12,6 +12,7 @@ func newEmptyOutcome() Outcome {
 		Report:                    collector.Report{Records: []collector.Record{}},
 		Warnings:                  []string{},
 		WarningObservations:       []collector.WarningObservation{},
+		ServiceAttempts:           []collector.ServiceAttemptObservation{},
 		Resources:                 []collector.ResourceObservation{},
 		Relationships:             []collector.RelationshipObservation{},
 		ImageReferences:           []collector.ImageReferenceObservation{},

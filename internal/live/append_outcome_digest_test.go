@@ -149,6 +149,27 @@ func TestAppendOutcomeFactsReturnsTypedEvidenceDigest(t *testing.T) {
 		t.Fatal("digest unchanged after adding Trusted Advisor facts")
 	}
 
+	withAttempt := dnsOutcome
+	withAttempt.ServiceAttempts = []collector.ServiceAttemptObservation{{
+		Boundary: collector.Boundary{AccountID: "123456789012", Region: "us-east-1", ServiceKind: "guardduty"},
+		Outcome:  "succeeded",
+	}}
+	if attemptResult, attemptDigest, err := AppendOutcomeFacts(newResult(), withAttempt, "aws:guardduty:us-east-1:digest", collector.DefaultResourceUse()); err != nil {
+		t.Fatal(err)
+	} else if attemptDigest == firstDigest {
+		t.Fatal("digest unchanged after adding an aws_service_attempt fact")
+	} else {
+		var found bool
+		for _, fact := range attemptResult.Facts {
+			if fact.Kind == collector.AWSKindServiceAttempt {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("AppendOutcomeFacts did not append the aws_service_attempt fact")
+		}
+	}
+
 	emptyOutcome := Outcome{}
 	if _, emptyDigest, err := AppendOutcomeFacts(newResult(), emptyOutcome, "aws:route53:us-east-1:digest", collector.DefaultResourceUse()); err != nil {
 		t.Fatal(err)

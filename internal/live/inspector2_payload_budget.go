@@ -111,6 +111,8 @@ func (o *Outcome) boundPosturePayloadRows(maxPayloadBytes int, collectorInstance
 		}
 	}
 	for _, region := range order {
+		// Payload-dropped posture rows are degraded coverage.
+		o.degradeServiceAttempt(catalog.ServiceInspector2, region)
 		o.recordRegionPayloadWarning(agg[region], maxPayloadBytes, collectorInstanceID)
 	}
 	return total

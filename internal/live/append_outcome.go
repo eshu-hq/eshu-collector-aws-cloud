@@ -67,6 +67,11 @@ func AppendOutcomeFacts(result sdk.Result, outcome Outcome, sourceURI string, li
 	if turnedPartial {
 		signalFacts = outcome.postureWarnings
 	}
+	// Attempt facts are mandatory coverage proof, bounded by the
+	// service-region allowlist rather than by what AWS returned. Like
+	// the posture signals they get room above the record budget, so
+	// they never make a claim terminal whose other facts fit alone.
+	signalFacts += len(outcome.ServiceAttempts)
 	// The min keeps an effectively unlimited budget from overflowing.
 	limits.MaxRecordsPerClaim += min(signalFacts, math.MaxInt-limits.MaxRecordsPerClaim)
 	if result, err = collector.AppendLiveResources(result, outcome.Resources, sourceURI, limits); err != nil {
@@ -121,6 +126,12 @@ func AppendOutcomeFacts(result sdk.Result, outcome Outcome, sourceURI string, li
 		return result, "", err
 	}
 	if result, err = collector.AppendLiveWarnings(result, outcome.WarningObservations, sourceURI, limits); err != nil {
+		return result, "", err
+	}
+	// Attempts append last and on complete results too: they are the
+	// coverage proof for clean empty reads that emitted nothing else.
+	// They count in the typed digest below like every other typed fact.
+	if result, err = collector.AppendLiveServiceAttempts(result, outcome.ServiceAttempts, sourceURI, limits); err != nil {
 		return result, "", err
 	}
 	return result, typedEvidenceDigest(result), nil
