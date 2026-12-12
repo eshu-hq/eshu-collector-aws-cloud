@@ -27,6 +27,21 @@ import (
 // silently shifting what freshness compares.
 func AppendOutcomeFacts(result sdk.Result, outcome Outcome, sourceURI string, limits collector.ResourceUse) (sdk.Result, string, error) {
 	var err error
+	// Measure posture payloads once more with the claim instance the
+	// appender stamps: a row the collection pass sized without it can land
+	// a few bytes over the limit here. Dropping it now, before the record
+	// headroom below is counted, keeps its warning committable, and a claim
+	// that was otherwise complete turns partial so the warning emits.
+	var droppedPayload int
+	if result.State == sdk.ResultComplete || result.State == sdk.ResultPartial {
+		droppedPayload = outcome.boundPosturePayloadRows(limits.MaxPayloadBytes, result.Claim.InstanceID)
+	}
+	if droppedPayload > 0 && result.State == sdk.ResultComplete {
+		result.State = sdk.ResultPartial
+		result.Statuses = append(result.Statuses, sdk.Status{
+			Class: sdk.StatusWarning, Partial: true, FactCount: len(result.Facts),
+		})
+	}
 	// The posture read adds facts the claim would not otherwise carry: its denial
 	// and truncation warnings and, when nothing else is degraded, the partial
 	// warning. They get room above the record budget, so a claim is terminal only

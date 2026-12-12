@@ -53,7 +53,9 @@
 // to the room maxRecordsPerClaim leaves, and the warnings the posture read
 // raises go above that budget when the other facts fill it
 // (inspector2_record_budget.go), so the posture read never ends a claim whose
-// other facts fit with record-budget-exceeded.
+// other facts fit with record-budget-exceeded. A row whose own payload passes
+// maxPayloadBytes is dropped the same way, one warning naming its resource
+// (inspector2_payload_budget.go), never payload-budget-exceeded.
 //
 // The GuardDuty, Security Hub, and Inspector v2 finding loaders read the claim
 // account only. Each asks AWS for that account server side, drops any finding

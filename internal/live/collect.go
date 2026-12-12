@@ -258,6 +258,15 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 	if outcome.readNothing() && len(outcome.Warnings) > 0 && (ordinaryFailure || len(outcome.WarningObservations) == 0) {
 		return Outcome{}, fmt.Errorf("live collection read nothing: %s", strings.Join(outcome.Warnings, "; "))
 	}
+	droppedPayload := outcome.boundPosturePayloadRows(config.Limits.MaxPayloadBytes, "")
+	if droppedPayload > 0 {
+		maxPayloadBytes := config.Limits.MaxPayloadBytes
+		if maxPayloadBytes <= 0 {
+			maxPayloadBytes = collector.DefaultResourceUse().MaxPayloadBytes
+		}
+		c.logger().Warn("posture rows dropped for the payload budget", "account_id", config.AccountID,
+			"dropped_rows", droppedPayload, "max_payload_bytes", maxPayloadBytes)
+	}
 	if dropped := outcome.boundPostureRows(config.AccountID, config.Limits.MaxRecordsPerClaim); dropped > 0 {
 		c.logger().Warn("posture rows cut to the record budget", "account_id", config.AccountID,
 			"dropped_rows", dropped, "max_records_per_claim", config.Limits.MaxRecordsPerClaim)
