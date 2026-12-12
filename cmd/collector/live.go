@@ -18,6 +18,29 @@ import (
 	"github.com/eshu-hq/eshu-sdk/collector/marker"
 )
 
+// claimRotation derives the claim-budget start-order rotation from the SDK
+// claim: the scope and instance key it per activation, the generation,
+// source run, work item, and attempt seed it per claim, and the snapshot
+// directory (the one satellite-local directory that already survives
+// between invocations) holds its resume cursor. The seed is hashed in the
+// live package and never logged.
+func claimRotation(claim sdk.Claim, snapshot collector.SnapshotConfig) live.ClaimRotationConfig {
+	seedParts := make([]string, 0, 4)
+	for _, part := range []string{claim.GenerationID, claim.SourceRunID, claim.WorkItemID} {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			seedParts = append(seedParts, trimmed)
+		}
+	}
+	if claim.Attempt > 0 {
+		seedParts = append(seedParts, fmt.Sprintf("attempt-%d", claim.Attempt))
+	}
+	return live.ClaimRotationConfig{
+		Scope:    strings.TrimSpace(claim.Scope.ID) + "\x00" + strings.TrimSpace(claim.InstanceID),
+		Seed:     strings.Join(seedParts, "\x00"),
+		StateDir: snapshot.Dir,
+	}
+}
+
 // collectLivePlan runs a bounded AWS claim and appends typed resource evidence
 // from successful service reads. Failed services leave the claim partial.
 // It also reports the typed-evidence digest so freshness keys off typed

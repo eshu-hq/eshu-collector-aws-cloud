@@ -312,6 +312,7 @@ func parseSDKStdio(stdin io.Reader) (stdioPlan, error) {
 	if err != nil {
 		return stdioPlan{}, err
 	}
+	liveConfig.ClaimRotation = claimRotation(claim, snapshot)
 	plan.liveMode = true
 	plan.live = liveConfig
 	plan.sourceURI = liveConfig.SourceURI

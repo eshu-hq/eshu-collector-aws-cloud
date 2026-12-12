@@ -101,6 +101,44 @@ func TestParseSDKStdioRejectsLiveConfigWithoutAccount(t *testing.T) {
 	}
 }
 
+// TestParseSDKStdioWiresClaimRotationFromClaim proves a live claim carries
+// its claim-budget rotation inputs: scope and instance keying, a per-claim
+// seed from the generation identity, and the snapshot directory as the
+// resume-cursor state. Two different generations seed differently.
+func TestParseSDKStdioWiresClaimRotationFromClaim(t *testing.T) {
+	t.Parallel()
+
+	parse := func(generation string) live.ClaimRotationConfig {
+		config := hostActivationConfig()
+		config["snapshot"] = map[string]any{"dir": t.TempDir()}
+		var stdin bytes.Buffer
+		request := sdkRequest{ProtocolVersion: "collector-sdk/v1alpha1", Config: config}
+		request.Claim.Scope.ID = "component:aws-cloud-primary"
+		request.Claim.InstanceID = "aws-cloud-primary"
+		request.Claim.GenerationID = generation
+		request.Claim.SourceRunID = "run-1"
+		request.Claim.Attempt = 1
+		if err := json.NewEncoder(&stdin).Encode(request); err != nil {
+			t.Fatalf("encode request: %v", err)
+		}
+		plan, err := parseSDKStdio(&stdin)
+		if err != nil {
+			t.Fatalf("parseSDKStdio error = %v", err)
+		}
+		return plan.live.ClaimRotation
+	}
+	first := parse("generation-1")
+	if first.Scope == "" || first.Seed == "" || first.StateDir == "" {
+		t.Fatalf("rotation = %+v, want scope, seed, and state dir wired", first)
+	}
+	if second := parse("generation-2"); second.Seed == first.Seed {
+		t.Fatalf("rotation seeds %q and %q match, want per-generation seeds", first.Seed, second.Seed)
+	}
+	if again := parse("generation-1"); again.Seed != first.Seed || again.Scope != first.Scope {
+		t.Fatalf("same claim parsed twice = %+v, want the same rotation as %+v", again, first)
+	}
+}
+
 func TestResolveLiveRedactionKeySkipsServicesWithoutSecrets(t *testing.T) {
 	t.Parallel()
 

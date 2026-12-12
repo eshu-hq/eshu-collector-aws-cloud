@@ -276,6 +276,22 @@ facts. That carry-forward needs an Eshu core that includes
 older core, the partial generation retracts the previous facts for the
 services it could not read. If nothing was read, the claim still fails.
 
+So the same late services do not lose that budget on every claim, the
+service-region read order rotates. Each claim records the first pair it
+never read for budget in a resume cursor in the snapshot directory,
+keyed by claim scope, instance, account, and allowlists, and the next
+claim for that scope starts at that pair. When no cursor survives (the
+first claim, or ephemeral state), the start is hashed from the claim's
+generation, source run, work item, and attempt instead. There is no
+config field for this; an activation cannot pin or disable it. A claim
+that starts late logs one `claim service order rotated` line with
+`account_id`, `rotation_offset`, `rotation_pairs`, `rotation_source`
+(`resume_cursor` or `claim_seed`), `start_service`, and `start_region`.
+The cursor is fairness state, not evidence: if it cannot be read or
+written the claim still succeeds on the seed start, and the failure
+logs as `claim rotation cursor` unreadable, malformed, or not
+persisted.
+
 Inspector v2 vulnerability posture is read after everything above, so a
 slow posture read costs only itself. A deadline that lands in it leaves
 the rest of the claim complete and warns `posture-truncated`, not

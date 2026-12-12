@@ -172,10 +172,13 @@ func (c Collector) loaders() map[string]Loader {
 // services returned. When every pair fails the report would be an empty
 // success that retires good evidence, so CollectReport errors instead.
 //
-// ctx carries the collection deadline. Throttled pairs get one more read at
-// the end of their region's pass while the budget allows (collect_retry.go),
-// and once ctx expires the remaining pairs degrade to warnings instead of
-// failing the claim. Vulnerability posture is read after all of that, so it
+// ctx carries the collection deadline. Pairs are attempted in the claim's
+// rotated start order (collect_rotation.go) so a spent budget does not
+// skip the same late pairs on consecutive claims. Throttled pairs get one
+// more read at the end of their region's pass while the budget allows
+// (collect_retry.go), and once ctx expires the remaining pairs degrade to
+// warnings instead of failing the claim. Vulnerability posture is read
+// after all of that, so it
 // spends only the time nothing else needs (inspector2_posture_tail.go); a
 // canceled ctx during that read fails the claim.
 func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, error) {
@@ -203,55 +206,18 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 		registry = configureSSMHostInventoryLoader(registry, config, c.now)
 	}
 	outcome := newEmptyOutcome()
-	ordinaryFailure := false
-	// inFlight names the first service whose read the claim deadline cut
-	// off, so every later skip line says where the budget died.
-	inFlight := ""
-	readers := make(map[string]regionReader, len(config.Regions))
-	for i, region := range config.Regions {
-		var reader regionReader
-		if ctx.Err() == nil {
-			var err error
-			if reader, err = c.openRegion(ctx, config, region); err != nil && ctx.Err() == nil {
-				return Outcome{}, err
-			}
-		}
-		readers[region] = reader
-		var deferred []deferredService
-		for _, service := range config.Services {
-			if i > 0 && globalServices[service] {
-				continue
-			}
-			load, ok := registry[service]
-			if !ok {
-				return Outcome{}, fmt.Errorf("live service %q has no loader", service)
-			}
-			if ctx.Err() != nil {
-				c.logger().Warn("claim budget exhausted; service not read", "account_id", config.AccountID, "service", service, "region", region, "service_in_flight", inFlight)
-				outcome.recordBudgetExhausted(config.AccountID, service, region)
-				ordinaryFailure = true
-				continue
-			}
-			listed, tally, deadlineHit, err := c.readService(ctx, config.AccountID, reader, service, region, readRoundInitial, load)
-			if deadlineHit && inFlight == "" {
-				inFlight = service
-			}
-			if err != nil && isThrottledFailure(err) {
-				deferred = append(deferred, deferredService{service: service, load: load, err: err, tally: tally})
-				continue
-			}
-			if outcome.recordServiceResult(ctx, config.AccountID, service, region, listed, tally, err) {
-				ordinaryFailure = true
-			}
-		}
-		retryFailed, retryInFlight := c.retryThrottled(ctx, &outcome, config.AccountID, region, reader, deferred)
-		if retryFailed {
-			ordinaryFailure = true
-		}
-		if inFlight == "" {
-			inFlight = retryInFlight
-		}
+	// The read order rotates for claim-budget fairness (collect_rotation.go):
+	// the pairs one claim never read go first on the next claim for the
+	// scope, instead of losing to the same early services every time.
+	plan := c.planRotation(config)
+	c.logRotation(config, plan)
+	readers, ordinaryFailure, firstSkipped, skipped, err := c.collectRotatedPairs(ctx, &outcome, config, registry, plan)
+	if err != nil {
+		return Outcome{}, err
 	}
+	// The cursor is saved before the posture tail, so a posture failure
+	// cannot lose where the next claim should resume.
+	c.saveRotationCursor(config, plan, firstSkipped, skipped)
 	if err := c.readPostureTails(ctx, &outcome, config, readers); err != nil {
 		return Outcome{}, err
 	}
