@@ -13,6 +13,7 @@ import (
 
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/factschema"
 )
 
 // AppendOutcomeFacts appends every typed observation family in one
@@ -67,12 +68,10 @@ func AppendOutcomeFacts(result sdk.Result, outcome Outcome, sourceURI string, li
 	if turnedPartial {
 		signalFacts = outcome.postureWarnings
 	}
-	// Attempt facts are mandatory coverage proof, bounded by the
-	// service-region allowlist rather than by what AWS returned. Like
-	// the posture signals they get room above the record budget, so
-	// they never make a claim terminal whose other facts fit alone.
-	signalFacts += len(outcome.ServiceAttempts)
 	// The min keeps an effectively unlimited budget from overflowing.
+	// Attempt headroom is granted later, right before the attempts
+	// append, so non-attempt facts cannot borrow unused attempt slots
+	// past the configured record budget.
 	limits.MaxRecordsPerClaim += min(signalFacts, math.MaxInt-limits.MaxRecordsPerClaim)
 	if result, err = collector.AppendLiveResources(result, outcome.Resources, sourceURI, limits); err != nil {
 		return result, "", err
@@ -131,6 +130,11 @@ func AppendOutcomeFacts(result sdk.Result, outcome Outcome, sourceURI string, li
 	// Attempts append last and on complete results too: they are the
 	// coverage proof for clean empty reads that emitted nothing else.
 	// They count in the typed digest below like every other typed fact.
+	// Attempt facts are mandatory coverage proof, bounded by the
+	// service-region allowlist rather than by what AWS returned, so they
+	// get room above the record budget here and never make a claim
+	// terminal whose other facts fit alone.
+	limits.MaxRecordsPerClaim += min(len(outcome.ServiceAttempts), math.MaxInt-limits.MaxRecordsPerClaim)
 	if result, err = collector.AppendLiveServiceAttempts(result, outcome.ServiceAttempts, sourceURI, limits); err != nil {
 		return result, "", err
 	}
@@ -153,7 +157,18 @@ func typedEvidenceDigest(result sdk.Result) string {
 		if fact.StableKey == "" {
 			continue
 		}
-		ids = append(ids, fact.Kind+"\x00"+fact.StableKey)
+		id := fact.Kind + "\x00" + fact.StableKey
+		// An attempt's outcome is not its identity, so bind it here:
+		// succeeded <-> degraded <-> failed must always bust the digest
+		// even when no warning accompanies the transition.
+		if fact.Kind == collector.AWSKindServiceAttempt {
+			if decoded, err := factschema.DecodeAWSServiceAttempt(factschema.Envelope{
+				FactKind: fact.Kind, SchemaVersion: fact.SchemaVersion, Payload: fact.Payload,
+			}); err == nil {
+				id += "\x00" + decoded.Outcome
+			}
+		}
+		ids = append(ids, id)
 	}
 	if len(ids) == 0 {
 		return ""

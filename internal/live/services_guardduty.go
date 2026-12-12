@@ -27,6 +27,9 @@ func listGuardDutyWithBudget(ctx context.Context, cfg aws.Config, identity Verif
 	client := awsguardduty.NewFromConfig(cfg)
 	region := cfg.Region
 	tally := foreignAccountTallyFrom(ctx)
+	if findingsCfg.FindingsDisabled {
+		tally.findingsDisabled = true
+	}
 	var denials []optionalDenial
 	var detectorIDs []string
 	if budget == nil {

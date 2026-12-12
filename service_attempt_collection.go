@@ -34,8 +34,13 @@ func AppendLiveServiceAttempts(result sdk.Result, attempts []ServiceAttemptObser
 		return sdk.Result{}, err
 	}
 	seen := make(map[string]struct{}, len(result.Facts)+len(attempts))
-	for _, fact := range result.Facts {
-		seen[fact.Kind+"\x00"+fact.StableKey] = struct{}{}
+	attemptIndex := make(map[string]int, len(attempts))
+	for i, fact := range result.Facts {
+		identity := fact.Kind + "\x00" + fact.StableKey
+		seen[identity] = struct{}{}
+		if fact.Kind == AWSKindServiceAttempt {
+			attemptIndex[identity] = i
+		}
 	}
 	for _, attempt := range attempts {
 		attempt.Boundary.ScopeID = result.Claim.Scope.ID
@@ -50,6 +55,14 @@ func AppendLiveServiceAttempts(result sdk.Result, attempts []ServiceAttemptObser
 		}
 		identity := fact.Kind + "\x00" + fact.StableKey
 		if _, exists := seen[identity]; exists {
+			// Duplicate pair: fail closed. A worse outcome replaces the
+			// emitted fact; a better one never upgrades it.
+			if idx, ok := attemptIndex[identity]; ok &&
+				attemptOutcomeRank(attempt.Outcome) > attemptOutcomeRank(serviceAttemptFactOutcome(result.Facts[idx])) {
+				if encoded, err := json.Marshal(fact.Payload); err == nil && len(encoded) <= limits.MaxPayloadBytes {
+					result.Facts[idx] = fact
+				}
+			}
 			continue
 		}
 		seen[identity] = struct{}{}
@@ -63,6 +76,7 @@ func AppendLiveServiceAttempts(result sdk.Result, attempts []ServiceAttemptObser
 		if len(encoded) > limits.MaxPayloadBytes {
 			return terminalResult(result.Claim, result.Generation.ObservedAt, "payload-budget-exceeded"), nil
 		}
+		attemptIndex[identity] = len(result.Facts)
 		result.Facts = append(result.Facts, fact)
 		for i := range result.Statuses {
 			result.Statuses[i].FactCount = len(result.Facts)
@@ -73,8 +87,9 @@ func AppendLiveServiceAttempts(result sdk.Result, attempts []ServiceAttemptObser
 
 // NewServiceAttemptFact creates a bounded aws_service_attempt fact for one
 // attempted service-region. Identity is the attempt itself (kind, account,
-// region, service, generation), never its outcome, so one generation emits
-// at most one attempt fact per service-region.
+// region, service), never its outcome or generation, so steady-state
+// freshness hashes stay stable across generations while one generation
+// still emits at most one attempt fact per service-region.
 func NewServiceAttemptFact(attempt ServiceAttemptObservation) (sdk.Fact, error) {
 	if err := validateResourceBoundary(attempt.Boundary); err != nil {
 		return sdk.Fact{}, err
@@ -90,7 +105,6 @@ func NewServiceAttemptFact(attempt ServiceAttemptObservation) (sdk.Fact, error) 
 	identity := map[string]string{
 		"kind": AWSKindServiceAttempt, "account": attempt.Boundary.AccountID,
 		"region": attempt.Boundary.Region, "service": attempt.Boundary.ServiceKind,
-		"generation": attempt.Boundary.GenerationID,
 	}
 	encoded, err := json.Marshal(identity)
 	if err != nil {
@@ -123,4 +137,29 @@ func NewServiceAttemptFact(attempt ServiceAttemptObservation) (sdk.Fact, error) 
 			RecordID: recordID,
 		}, Payload: payload,
 	}, nil
+}
+
+// attemptOutcomeRank orders outcomes fail-closed: failed > degraded >
+// succeeded. Unknown outcomes rank below succeeded.
+func attemptOutcomeRank(outcome string) int {
+	switch outcome {
+	case awsv1.AttemptOutcomeFailed:
+		return 3
+	case awsv1.AttemptOutcomeDegraded:
+		return 2
+	case awsv1.AttemptOutcomeSucceeded:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func serviceAttemptFactOutcome(fact sdk.Fact) string {
+	decoded, err := factschema.DecodeAWSServiceAttempt(factschema.Envelope{
+		FactKind: fact.Kind, SchemaVersion: fact.SchemaVersion, Payload: fact.Payload,
+	})
+	if err != nil {
+		return ""
+	}
+	return decoded.Outcome
 }

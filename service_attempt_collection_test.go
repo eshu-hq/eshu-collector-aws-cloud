@@ -75,8 +75,8 @@ func TestNewServiceAttemptFactStableKeyDeterministic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if other.StableKey == first.StableKey {
-		t.Fatal("generation does not affect attempt identity")
+	if other.StableKey != first.StableKey {
+		t.Fatal("generation must not affect attempt identity (steady-state freshness)")
 	}
 	otherRegion := serviceAttemptObservation()
 	otherRegion.Boundary.Region = "us-west-2"
@@ -202,5 +202,44 @@ func TestAppendLiveServiceAttemptsBudgetBounds(t *testing.T) {
 	}
 	if result.State != sdk.ResultTerminal {
 		t.Fatalf("payload budget: state = %s, want terminal", result.State)
+	}
+}
+
+// Duplicate pairs fail closed: failed > degraded > succeeded.
+func TestAppendLiveServiceAttemptsPrecedenceFailClosed(t *testing.T) {
+	t.Parallel()
+
+	withOutcome := func(outcome string) ServiceAttemptObservation {
+		obs := serviceAttemptObservation()
+		obs.Outcome = outcome
+		return obs
+	}
+	for _, tc := range []struct {
+		first, second, want string
+	}{
+		{awsv1.AttemptOutcomeSucceeded, awsv1.AttemptOutcomeFailed, awsv1.AttemptOutcomeFailed},
+		{awsv1.AttemptOutcomeFailed, awsv1.AttemptOutcomeSucceeded, awsv1.AttemptOutcomeFailed},
+		{awsv1.AttemptOutcomeDegraded, awsv1.AttemptOutcomeSucceeded, awsv1.AttemptOutcomeDegraded},
+		{awsv1.AttemptOutcomeSucceeded, awsv1.AttemptOutcomeDegraded, awsv1.AttemptOutcomeDegraded},
+	} {
+		result, err := AppendLiveServiceAttempts(
+			serviceAttemptResult(sdk.ResultComplete),
+			[]ServiceAttemptObservation{withOutcome(tc.first), withOutcome(tc.second)},
+			"aws://123456789012/us-east-1", DefaultResourceUse())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Facts) != 1 {
+			t.Fatalf("%s then %s: facts = %d, want 1", tc.first, tc.second, len(result.Facts))
+		}
+		decoded, err := factschema.DecodeAWSServiceAttempt(factschema.Envelope{
+			FactKind: result.Facts[0].Kind, SchemaVersion: result.Facts[0].SchemaVersion, Payload: result.Facts[0].Payload,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if decoded.Outcome != tc.want {
+			t.Fatalf("%s then %s = %q, want %q", tc.first, tc.second, decoded.Outcome, tc.want)
+		}
 	}
 }

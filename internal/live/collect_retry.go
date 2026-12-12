@@ -115,6 +115,10 @@ func (o *Outcome) recordServiceResult(ctx context.Context, accountID, service, r
 	if partial {
 		o.recordServiceAttempt(accountID, service, region, awsv1.AttemptOutcomeDegraded)
 		o.recordDenials(accountID, service, region, denied)
+	} else if tally != nil && tally.findingsDisabled {
+		// Finding reads disabled by configuration: the service ran,
+		// but its finding coverage did not, so it is never succeeded.
+		o.recordServiceAttempt(accountID, service, region, awsv1.AttemptOutcomeDegraded)
 	} else {
 		o.recordServiceAttempt(accountID, service, region, awsv1.AttemptOutcomeSucceeded)
 	}

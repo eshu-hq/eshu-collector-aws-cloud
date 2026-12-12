@@ -32,6 +32,9 @@ func listSecurityHubWithBudget(ctx context.Context, cfg aws.Config, identity Ver
 	client := awssecurityhub.NewFromConfig(cfg)
 	region := cfg.Region
 	tally := foreignAccountTallyFrom(ctx)
+	if findingsCfg.FindingsDisabled {
+		tally.findingsDisabled = true
+	}
 
 	hubOut, err := client.DescribeHub(ctx, &awssecurityhub.DescribeHubInput{})
 	if err != nil {

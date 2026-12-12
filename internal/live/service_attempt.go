@@ -19,14 +19,31 @@ import (
 // posture tail runs after the bounded loader, so its denials and
 // truncations degrade an attempt that first read as succeeded.
 
-// recordServiceAttempt records the final outcome of one service-region
-// pair, replacing any earlier outcome for the same pair so a generation
-// carries at most one attempt per pair.
+// attemptOutcomeRank orders outcomes fail-closed: failed > degraded >
+// succeeded.
+func attemptOutcomeRank(outcome string) int {
+	switch outcome {
+	case awsv1.AttemptOutcomeFailed:
+		return 3
+	case awsv1.AttemptOutcomeDegraded:
+		return 2
+	case awsv1.AttemptOutcomeSucceeded:
+		return 1
+	default:
+		return 0
+	}
+}
+
+// recordServiceAttempt records one service-region pair, keeping the
+// worse outcome on duplicates (failed > degraded > succeeded) so a
+// generation carries at most one, fail-closed attempt per pair.
 func (o *Outcome) recordServiceAttempt(accountID, service, region, outcome string) {
 	for i := range o.ServiceAttempts {
 		boundary := o.ServiceAttempts[i].Boundary
 		if boundary.ServiceKind == service && boundary.Region == region {
-			o.ServiceAttempts[i].Outcome = outcome
+			if attemptOutcomeRank(outcome) > attemptOutcomeRank(o.ServiceAttempts[i].Outcome) {
+				o.ServiceAttempts[i].Outcome = outcome
+			}
 			return
 		}
 	}

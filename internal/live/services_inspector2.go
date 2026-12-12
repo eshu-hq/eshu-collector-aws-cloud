@@ -32,6 +32,9 @@ func listInspector2WithBudget(ctx context.Context, cfg aws.Config, identity Veri
 	region := cfg.Region
 	accountID := strings.TrimSpace(identity.AccountID)
 	tally := foreignAccountTallyFrom(ctx)
+	if findingsCfg.FindingsDisabled {
+		tally.findingsDisabled = true
+	}
 	accountResource := "account:" + firstNonBlankString(accountID, region)
 
 	statusIn := &awsinspector2.BatchGetAccountStatusInput{}

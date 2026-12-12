@@ -56,6 +56,7 @@ func (o *Outcome) boundPosturePayloadRows(maxPayloadBytes int, collectorInstance
 	if maxPayloadBytes <= 0 {
 		maxPayloadBytes = collector.DefaultResourceUse().MaxPayloadBytes
 	}
+	o.ServiceAttempts = slices.Clone(o.ServiceAttempts)
 	o.postureRegions = slices.Clone(o.postureRegions)
 	o.WarningObservations = slices.Clone(o.WarningObservations)
 	o.Warnings = slices.Clone(o.Warnings)

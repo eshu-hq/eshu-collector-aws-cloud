@@ -5,6 +5,7 @@ package live
 
 import (
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
+	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
 )
 
 func newEmptyOutcome() Outcome {
@@ -112,6 +113,14 @@ func (o Outcome) readNothingFailure(ordinaryFailure bool) bool {
 }
 
 func (o Outcome) readNothing() bool {
+	// A clean empty read is collected evidence: its succeeded attempt
+	// proves the service ran, so another service's failure must not
+	// discard the claim as read-nothing.
+	for _, attempt := range o.ServiceAttempts {
+		if attempt.Outcome == awsv1.AttemptOutcomeSucceeded {
+			return false
+		}
+	}
 	return len(o.Report.Records) == 0 &&
 		len(o.Resources) == 0 &&
 		len(o.SecurityFindings) == 0 &&

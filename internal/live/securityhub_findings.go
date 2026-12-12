@@ -225,7 +225,9 @@ func securityHubProductHasAdditionalFindings(
 			return true, nil, false, nil
 		}
 	}
-	return false, nil, false, nil
+	// An empty (or fully filtered) probe page with a NextToken still
+	// proves more findings exist beyond the spent claim budget.
+	return strings.TrimSpace(aws.ToString(out.NextToken)) != "", nil, false, nil
 }
 
 func securityHubCapTruncatedDenial(product, region string, limit, claimLimit int) optionalDenial {
