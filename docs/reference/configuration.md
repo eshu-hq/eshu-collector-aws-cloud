@@ -41,7 +41,7 @@ before it reads anything, which is what you'd hope for.
 | `inspector2.findings.fix_available` | No | Optional boolean filter (`true` -> `YES`, `false` -> `NO`) restricting raw `cloud_security_finding` emission by fix availability |
 | `inspector2.findings.resource_types` | No | Optional list restricting raw `cloud_security_finding` emission to findings with at least one resource of a listed type: `AWS_EC2_INSTANCE`, `AWS_ECR_CONTAINER_IMAGE`, `AWS_ECR_REPOSITORY`, `AWS_LAMBDA_FUNCTION` (exact names; duplicates collapse). Unknown names, an explicit `null`, empty lists, blank or non-string entries, and non-list values fail closed, and a finding with no resource type is excluded. Also accepted as `inspector2_resource_types` or `source.inspector2_resource_types`. When set, each emission stream also sends one `resourceType` criterion, one stream per listed type and severity label (see [Inspector v2 reads](#inspector-v2-reads)). It never narrows the vulnerability posture or the `aws_inspector2_account` totals: both are identical with and without this filter |
 | `inspector2.findings.exploit_available` | No | Optional boolean filter (`true` -> `YES`, `false` -> `NO`) on the finding `exploitAvailable` attribute for raw `cloud_security_finding` emission. A non-boolean value fails closed, and a finding without the attribute is excluded when the filter is set. Also accepted as `inspector2_exploit_available` or `source.inspector2_exploit_available`. Always applied locally, never sent in `ListFindings` `FilterCriteria`: it filters each emission stream's results, and `max_finding_pages` bounds each stream, so a matching finding on a page past that bound is never seen and the stream raises its truncation warning. Posture rollups and account totals are unaffected. An explicit `null` fails closed |
-| `inspector2.findings.max_finding_pages` | No | Safety cap on `ListFindings` pages streamed per region (`>= 1`). Default `1000` (100,000 findings at 100 per page). It bounds the vulnerability posture read and, separately, each emission stream. A posture read that hits it marks the region's posture facts `scan_status: "TRUNCATED"` and `truncated: true`; an emission stream that hits it raises a warning and never marks posture truncated |
+| `inspector2.findings.max_finding_pages` | No | Safety cap on `ListFindings` pages streamed per region (`>= 1`). Default `1000` (100,000 findings at 100 per page). It bounds the vulnerability posture read and, separately, each emission stream. In posture-cycle mode the cap is one claim-wide page budget shared by every shard, not a fresh allowance per region or shard; a denied `ListCoverage` region's fallback fold is the one exception and keeps its own per-region allowance. A posture read that hits it marks the region's posture facts `scan_status: "TRUNCATED"` and `truncated: true`; an emission stream that hits it raises a warning and never marks posture truncated |
 | `inspector2.findings.max_coverage_pages` | No | Safety cap on `ListCoverage` pages streamed per region (`>= 1`). Default `1000`; hitting the limit marks affected posture facts `scan_status: "TRUNCATED"` and `truncated: true` |
 | `trustedadvisor.max_checks` | No | Maximum Trusted Advisor recommendations collected per claim (`>= 1`). Default `500` |
 | `trustedadvisor.max_resources` | No | Maximum `cloud_trusted_advisor_resource` facts collected across all recommendations per claim (`>= 0`, `0` skips `ListRecommendationResources` while preserving `cloud_trusted_advisor_check`). Default `2000` |
@@ -404,8 +404,18 @@ retry of the same work item re-emits the same slice instead of advancing.
 Deterministic progress therefore requires `snapshot.dir` to persist across
 consecutive claims of a scope (shared when more than one replica serves
 it); without a surviving cursor the start shard is hashed from the claim
-seed. A denied `ListCoverage` keeps the one-pass findings fold for that
-region and advances none of its shards.
+seed. With no `snapshot.dir` state at all (`StateDir == ""`) the seed only
+rotates which shard a claim starts from: nothing persists, so the
+watermark inside a single oversized shard cannot advance claim to claim,
+and a persistent `StateDir` is required for that — seed rotation alone
+does not probabilistically cover the tail slices of one big shard. The
+row room a claim slices to holds back one warning fact per posture
+region plus the partial-result warning (`len(regions) + 1`) beside the
+rows themselves. A denied `ListCoverage` keeps the one-pass findings fold
+for that region (on its own per-region page allowance, its rows counting
+against the same row room) and the cycle then steps past that region's
+shards for this cycle, so healthy regions still advance; the denied
+region retries `ListCoverage` on the next cycle.
 
 When the claim deadline, or any other read error, ends the posture read
 early, the claim keeps what it folded and marks those rows `truncated: true`
@@ -452,8 +462,13 @@ Each region cut this way raises at most one `aws_warning` per region with `warni
 A row can carry more than one reason, comma separated. A page limit, a repeated
 token, or a denied posture `ListFindings` also marks rows truncated, with the
 existing `pagination-cap-truncated`, `pagination-token-cycle`, or
-`inspector2-findings-unavailable` warning; none of those raises
-`posture-truncated`.
+`inspector2-findings-unavailable` warning. On the one-pass tail none of those
+raises `posture-truncated`; in posture-cycle mode the same shard also makes
+the claim a partial cycle slice, so `posture-truncated` with
+`stop_reason: "posture_cycle"` rises beside it — even on an account that
+would otherwise fit in one claim — and the cycle steps past a permanently
+denied or capped shard so later regions still advance (the shard retries
+on the next cycle).
 
 Eshu core treats `posture-truncated` as "keep this region's earlier posture
 for the resources this claim did not reach"

@@ -112,15 +112,24 @@
 // other claim marks its slice rows TRUNCATED and warns every posture region
 // posture-truncated with stop_reason posture_cycle and error_code
 // POSTURE_CYCLE_PARTIAL (or the real cut reason), so core carries the rest.
-// A denied ListCoverage keeps the one-pass fold for that region without
-// advancing it. Without a surviving cursor the start shard is hashed from
-// the claim seed (zero seed: canonical), so deterministic completion needs
-// snapshot.dir to persist across consecutive claims of a scope. The posture
+// A denied ListCoverage keeps the one-pass fold for that region (its own
+// page allowance, its rows against the same row room, which holds back
+// one warning per posture region plus the partial warning) and the cycle
+// steps past its shards for this cycle, as it does for a shard stuck on a
+// permanent findings denial or a page cap hit with a fresh budget, so
+// healthy regions still advance. Without a surviving cursor the start
+// shard is hashed from the claim seed (zero seed: canonical); with no
+// state directory at all the seed only rotates the starting shard and
+// the watermark inside one oversized shard cannot advance, so
+// deterministic completion needs snapshot.dir to persist across
+// consecutive claims of a scope. The posture
 // read log line gains cycle_type, cycle_slice_rows, cycle_shard_rows,
 // cycle_claims, cycle_age_seconds, and cycle_complete, and one claim-level
 // "posture cycle" line reports claims_in_cycle, cycle and oldest-row ages,
 // shards done of total, the next shard, and the outcome (advanced, stalled,
-// complete, or reset). The zero rotation config keeps the one-pass tail. Rows whose own payload passes
+// complete, or reset). The zero rotation config keeps the one-pass tail.
+//
+// Rows whose own payload passes
 // maxPayloadBytes drop the same way under one bounded warning per region
 // (inspector2_payload_budget.go: effect posture-truncated, reason and
 // stop_reason payload_budget, dropped_count, a capped dropped_resources

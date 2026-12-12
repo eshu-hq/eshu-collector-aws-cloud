@@ -137,8 +137,11 @@ func TestPostureCycleWatermarkSurvivesDeleteAndInsert(t *testing.T) {
 	if got := run("work-3"); !slices.Equal(got, []string{"i-07", "i-08", "i-09"}) {
 		t.Fatalf("claim 3 = %v", got)
 	}
-	if got := run("work-4"); !slices.Equal(got, []string{"i-00", "i-01", "i-02"}) {
-		t.Fatalf("claim 4 = %v, want the inserted i-00 on the new cycle", got)
+	if got := run("work-4"); len(got) != 0 {
+		t.Fatalf("claim 4 = %v, want the empty-shard sweep that completes the cycle", got)
+	}
+	if got := run("work-5"); !slices.Equal(got, []string{"i-00", "i-01", "i-02"}) {
+		t.Fatalf("claim 5 = %v, want the inserted i-00 on the new cycle", got)
 	}
 }
 

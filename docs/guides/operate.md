@@ -137,10 +137,13 @@ That guarantee is only as strong as the cursor. Deterministic
 no-consecutive-skip requires `snapshot.dir` to persist across
 consecutive claims for a scope — and to be shared when more than
 one replica serves the scope. The Inspector v2 posture cycle
-cursor in the same directory has the same requirement: without a
-persisting `snapshot.dir`, a large account's posture slices start
-from the claim seed each time and completeness is only
-probabilistic. The `claim_seed` fallback gives
+cursor in the same directory has the same requirement, only
+stronger: without a persisting `snapshot.dir`, the claim seed
+only rotates which shard a claim starts from, and the watermark
+inside a single oversized shard cannot advance at all — its tail
+slices are not covered, probabilistically or otherwise — so a
+persistent state directory is required for a complete posture
+on the largest accounts. The `claim_seed` fallback gives
 only probabilistic anti-starvation: it varies the start, but it
 can still skip the same pair on back-to-back claims. The cursor
 is fairness state, not evidence: if it cannot be read or written

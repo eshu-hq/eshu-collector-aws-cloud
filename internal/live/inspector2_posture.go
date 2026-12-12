@@ -67,6 +67,23 @@ type inspector2PostureAccumulator struct {
 	// slice never grows past its candidates plus admitted spill.
 	admitKeys map[string]struct{}
 	spill     *inspector2PostureAccumulator
+	// coveredKeys holds every resource key ListCoverage named for this
+	// region during the cycle read (any slice position, ECR digest
+	// aliases included), so a covered resource outside the current
+	// slice never folds into spill as a degraded finding-only row.
+	coveredKeys map[string]struct{}
+}
+
+// inCovered reports whether ListCoverage named this finding resource.
+func (a *inspector2PostureAccumulator) inCovered(id inspector2PostureIdentity) bool {
+	if _, ok := a.coveredKeys[postureIdentityKey(id)]; ok {
+		return true
+	}
+	if id.resourceType == inspector2ResourceTypeECRImage && id.imageDigest != "" {
+		_, ok := a.coveredKeys[inspector2ResourceTypeECRImage+"\x00"+id.imageDigest]
+		return ok
+	}
+	return false
 }
 
 // postureIdentityKey is the sorted resource key of one posture identity:
@@ -246,6 +263,12 @@ func (a *inspector2PostureAccumulator) observeFinding(f inspectortypes.Finding) 
 		}
 		target := a
 		if a.admitKeys != nil && !a.admits(id) {
+			if a.inCovered(id) {
+				// Covered, but not in this slice: its row arrives (or
+				// arrived) with full coverage on its own slice. Only
+				// resources absent from ListCoverage spill.
+				continue
+			}
 			if a.spill == nil {
 				continue
 			}

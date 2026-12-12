@@ -4,15 +4,8 @@
 package live
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
-	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -36,7 +29,12 @@ import (
 // AWS page marker or an offset, so coverage churn between claims (a
 // deleted watermark resource, a new one sorting before it) skips
 // nothing. Without a surviving cursor the start shard is hashed from
-// the per-claim seed (zero seed: the canonical start). The cycle
+// the per-claim seed (zero seed: the canonical start); with no state
+// directory at all the seed only rotates the starting shard and the
+// watermark inside one oversized shard cannot advance. A shard stuck
+// on a permanent denial or a deterministic cap, and a denied-coverage
+// region's fallback shards, are stepped past for the rest of the cycle
+// so healthy shards still advance. The cycle
 // engages only when the claim carries rotation state (a state
 // directory, seed, or work key, as the command boundary always wires);
 // the zero rotation config keeps the legacy one-pass tail.
@@ -90,15 +88,25 @@ func postureCycleEnabled(config Config) bool {
 		strings.TrimSpace(rotation.WorkKey) != ""
 }
 
-// postureCycleCursor is the parsed on-disk cycle cursor.
+// postureCycleCursor is the parsed on-disk cycle cursor. It persists
+// the writing claim's start-of-claim state (start*, plus origin and the
+// shards done before it) separately from the next-work state (next*),
+// so a same-work retry restores the exact start even when that claim
+// completed the cycle, while a new work item takes next*.
 type postureCycleCursor struct {
-	workHash       string
-	start          postureShard
-	startWatermark string
-	next           postureShard
-	nextWatermark  string
-	cycleStartUnix int64
-	claims         int
+	workHash            string
+	start               postureShard
+	startWatermark      string
+	startCycleStartUnix int64
+	startClaims         int
+	startShardsDone     int
+	next                postureShard
+	nextWatermark       string
+	nextCycleStartUnix  int64
+	nextClaims          int
+	nextShardsDone      int
+	origin              postureShard
+	prevCycleStartUnix  int64
 }
 
 // postureCyclePlan is one claim's resolved cycle start.
@@ -106,11 +114,16 @@ type postureCyclePlan struct {
 	shards         []postureShard
 	startIndex     int
 	startWatermark string
-	workHash       string
-	sameWork       bool
-	claimsBefore   int
-	cycleStart     time.Time
-	cursorReset    bool
+	// originIndex is the first shard of the current cycle: order
+	// walks modulo from startIndex until it would return to it.
+	originIndex      int
+	workHash         string
+	sameWork         bool
+	claimsBefore     int
+	cycleStart       time.Time
+	prevCycleStart   time.Time
+	shardsDoneBefore int
+	cursorReset      bool
 }
 
 // shardRun is what one shard's visit this claim produced.
@@ -124,6 +137,14 @@ type shardRun struct {
 	complete bool
 	cut      bool
 	fallback bool
+	// denied: the findings fold met a permanent access denial (or the
+	// shard's read error carries a permanent code), so no later claim
+	// of this cycle would do better on it.
+	denied bool
+	// stuck: denied, or cut/stream-incomplete although the shard
+	// started this claim with a fresh page budget and deadline, so
+	// the cycle steps past it and retries it next cycle.
+	stuck bool
 }
 
 // postureCycleRun carries one claim's cycle state from the tail driver
@@ -136,11 +157,18 @@ type postureCycleRun struct {
 }
 
 // planPostureCycle resolves the claim's start shard and watermark: the
-// persisted cursor's next (its start for a same-work retry), else the
-// seed-hashed shard, else the canonical start.
+// persisted cursor's next state (its start state for a same-work
+// retry), else the seed-hashed shard, else the canonical start. The
+// shard list spans the configured regions, not the transient tails
+// subset, so a region with no tail this claim never moves the cursor
+// file or gets advanced past.
 func (c Collector) planPostureCycle(config Config, regions []string, now time.Time) postureCyclePlan {
+	shardRegions := config.Regions
+	if len(shardRegions) == 0 {
+		shardRegions = regions
+	}
 	plan := postureCyclePlan{
-		shards:     canonicalPostureShards(regions),
+		shards:     canonicalPostureShards(shardRegions),
 		workHash:   rotationWorkHash(config.ClaimRotation),
 		cycleStart: now,
 	}
@@ -149,15 +177,29 @@ func (c Collector) planPostureCycle(config Config, regions []string, now time.Ti
 	}
 	if cursor, ok, discarded := c.loadPostureCycleCursor(config, regions); ok {
 		want, watermark := cursor.next, cursor.nextWatermark
+		claims, cycleStart := cursor.nextClaims, cursor.nextCycleStartUnix
+		shardsDone := cursor.nextShardsDone
 		if plan.workHash != "" && cursor.workHash == plan.workHash {
 			want, watermark = cursor.start, cursor.startWatermark
+			claims, cycleStart = cursor.startClaims, cursor.startCycleStartUnix
+			shardsDone = cursor.startShardsDone
 			plan.sameWork = true
+		}
+		if cursor.prevCycleStartUnix > 0 {
+			plan.prevCycleStart = time.Unix(cursor.prevCycleStartUnix, 0).UTC()
 		}
 		if index := postureShardIndex(plan.shards, want); index >= 0 {
 			plan.startIndex, plan.startWatermark = index, watermark
-			plan.claimsBefore = cursor.claims
-			if cursor.claims > 0 && cursor.cycleStartUnix > 0 {
-				plan.cycleStart = time.Unix(cursor.cycleStartUnix, 0).UTC()
+			plan.claimsBefore = claims
+			plan.shardsDoneBefore = shardsDone
+			if claims > 0 && cycleStart > 0 {
+				plan.cycleStart = time.Unix(cycleStart, 0).UTC()
+			}
+			plan.originIndex = plan.startIndex
+			if claims > 0 {
+				if origin := postureShardIndex(plan.shards, cursor.origin); origin >= 0 {
+					plan.originIndex = origin
+				}
 			}
 			return plan
 		}
@@ -168,176 +210,36 @@ func (c Collector) planPostureCycle(config Config, regions []string, now time.Ti
 	if seed := strings.TrimSpace(config.ClaimRotation.Seed); seed != "" {
 		plan.startIndex = seedRotationOffset(rotationScopeKey(config)+"\x00posture-cycle", seed, len(plan.shards))
 	}
+	plan.originIndex = plan.startIndex
 	return plan
 }
 
-// order is the shard indexes this claim may visit, in order. A fresh
-// cycle (no claims before this one) wraps once from its start shard; a
-// cycle resumed from the cursor runs only to the end of the canonical
-// list, because the shards before its start were refreshed by earlier
-// claims of the same cycle and must not repeat.
+// order is the shard indexes this claim may visit, in order: modulo
+// the shard list from the start shard until the walk would return to
+// the cycle origin (the whole list when start and origin agree). The
+// shards already refreshed in this cycle — the ones reached by walking
+// from the origin to the start — are never repeated, and the shards
+// before a seed-chosen origin still arrive later in the same cycle.
 func (p postureCyclePlan) order() []int {
-	var out []int
-	if p.claimsBefore > 0 {
-		for i := p.startIndex; i < len(p.shards); i++ {
-			out = append(out, i)
-		}
-		return out
+	n := len(p.shards)
+	if n == 0 {
+		return nil
 	}
-	for step := range p.shards {
-		out = append(out, (p.startIndex+step)%len(p.shards))
+	count := (p.originIndex - p.startIndex + n) % n
+	if count == 0 {
+		count = n
+	}
+	out := make([]int, 0, count)
+	for step := range count {
+		out = append(out, (p.startIndex+step)%n)
 	}
 	return out
 }
 
-// claimsInCycle is this claim's number in its cycle: a same-work retry
-// keeps the number its first attempt took.
+// claimsInCycle is this claim's number in its cycle. A same-work retry
+// restores the writing claim's claimsBefore, so it retakes that number.
 func (p postureCyclePlan) claimsInCycle() int {
-	if p.sameWork && p.claimsBefore > 0 {
-		return p.claimsBefore
-	}
 	return p.claimsBefore + 1
-}
-
-// postureCycleCursorPath names the scope's posture cycle cursor file,
-// keyed like the rotation cursor so an allowlist change starts fresh.
-func postureCycleCursorPath(config Config, regions []string) (string, bool) {
-	dir := strings.TrimSpace(config.ClaimRotation.StateDir)
-	if dir == "" {
-		return "", false
-	}
-	sorted := slices.Clone(regions)
-	sort.Strings(sorted)
-	key := strings.Join([]string{
-		rotationScopeKey(config),
-		strings.Join(sorted, ","),
-		strings.Join(config.Services, ","),
-		"posture-cycle-v1",
-	}, "\x00")
-	sum := sha256.Sum256([]byte(key))
-	return filepath.Join(dir, "posture-cycle-"+hex.EncodeToString(sum[:])+".cursor"), true
-}
-
-func encodeWatermark(watermark string) string {
-	if watermark == "" {
-		return "-"
-	}
-	return base64.RawURLEncoding.EncodeToString([]byte(watermark))
-}
-
-func decodeWatermark(field string) (string, error) {
-	if field == "-" {
-		return "", nil
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(field)
-	if err != nil {
-		return "", err
-	}
-	return string(raw), nil
-}
-
-// loadPostureCycleCursor reads the scope's cycle cursor: one line,
-// "v1 <workHash> <startRegion> <startType> <startWatermark>
-// <nextRegion> <nextType> <nextWatermark> <cycleStartUnix>
-// <claimsInCycle> stream", watermarks base64url ("-" for none). A
-// missing cursor is silent; an unreadable or malformed one warns and
-// reports discarded so the claim restarts canonically.
-func (c Collector) loadPostureCycleCursor(config Config, regions []string) (postureCycleCursor, bool, bool) {
-	path, ok := postureCycleCursorPath(config, regions)
-	if !ok {
-		return postureCycleCursor{}, false, false
-	}
-	raw, err := os.ReadFile(path) // #nosec G304 -- path is the state dir joined with a hash of config the operator supplied
-	if err != nil {
-		if !os.IsNotExist(err) {
-			c.logger().Warn("posture cycle cursor unreadable; canonical start applies",
-				"account_id", config.AccountID)
-			return postureCycleCursor{}, false, true
-		}
-		return postureCycleCursor{}, false, false
-	}
-	fields := strings.Fields(string(raw))
-	if len(fields) != 11 || fields[0] != "v1" || fields[10] != "stream" {
-		c.logger().Warn("posture cycle cursor malformed; canonical start applies",
-			"account_id", config.AccountID)
-		return postureCycleCursor{}, false, true
-	}
-	startWatermark, err := decodeWatermark(fields[4])
-	var nextWatermark string
-	if err == nil {
-		nextWatermark, err = decodeWatermark(fields[7])
-	}
-	var cycleStart, claims int64
-	if err == nil {
-		cycleStart, err = strconv.ParseInt(fields[8], 10, 64)
-	}
-	if err == nil {
-		claims, err = strconv.ParseInt(fields[9], 10, 32)
-	}
-	if err != nil || claims < 0 {
-		c.logger().Warn("posture cycle cursor malformed; canonical start applies",
-			"account_id", config.AccountID)
-		return postureCycleCursor{}, false, true
-	}
-	cursor := postureCycleCursor{
-		start:          postureShard{region: fields[2], awsType: fields[3]},
-		startWatermark: startWatermark,
-		next:           postureShard{region: fields[5], awsType: fields[6]},
-		nextWatermark:  nextWatermark,
-		cycleStartUnix: cycleStart,
-		claims:         int(claims),
-	}
-	if fields[1] != "-" {
-		cursor.workHash = fields[1]
-	}
-	return cursor, true, false
-}
-
-// savePostureCycleCursor persists the cycle cursor atomically (temp
-// file plus rename), best-effort like the rotation cursor: a failed
-// write removes the stale cursor so it cannot pin the scope, and every
-// removal error is logged, never discarded silently.
-func (c Collector) savePostureCycleCursor(config Config, run *postureCycleRun, next postureShard, nextWatermark string, claims int, cycleStart time.Time) {
-	path, ok := postureCycleCursorPath(config, run.regions)
-	if !ok || len(run.plan.shards) == 0 {
-		return
-	}
-	plan := run.plan
-	start := plan.shards[plan.startIndex]
-	work := plan.workHash
-	if work == "" {
-		work = "-"
-	}
-	dir := filepath.Dir(path)
-	err := os.MkdirAll(dir, 0o700)
-	var temp *os.File
-	if err == nil {
-		temp, err = os.CreateTemp(dir, ".posture-cycle-*")
-	}
-	if err == nil {
-		_, err = fmt.Fprintf(temp, "v1 %s %s %s %s %s %s %s %d %d stream\n",
-			work, start.region, start.awsType, encodeWatermark(plan.startWatermark),
-			next.region, next.awsType, encodeWatermark(nextWatermark),
-			cycleStart.Unix(), claims)
-		if closeErr := temp.Close(); err == nil {
-			err = closeErr
-		}
-		if err == nil {
-			err = os.Rename(temp.Name(), path)
-		}
-		if err != nil {
-			if removeErr := os.Remove(temp.Name()); removeErr != nil && !os.IsNotExist(removeErr) {
-				c.logger().Warn("posture cycle cursor temp not removed", "account_id", config.AccountID)
-			}
-		}
-	}
-	if err != nil {
-		if removeErr := os.Remove(path); removeErr != nil && !os.IsNotExist(removeErr) {
-			c.logger().Warn("posture cycle stale cursor not removed", "account_id", config.AccountID)
-		}
-		c.logger().Warn("posture cycle cursor not persisted", "account_id", config.AccountID,
-			"next_region", next.region, "next_type", next.awsType)
-	}
 }
 
 // postureRowKeySet indexes posture rows by region and resource key,
@@ -371,7 +273,8 @@ func postureDroppedKeys(before map[string]struct{}, remaining []collector.Vulner
 // bounding, on the success path only, advancing the watermark over
 // surviving rows (and past payload-dropped oversized rows, which would
 // otherwise wedge the cycle), and logs the claim's cycle outcome. A
-// shard cut mid-stream does not advance.
+// shard cut mid-stream does not advance, except a stuck or
+// fallback shard, which the cycle steps past until the next cycle.
 func (c Collector) finishPostureCycle(config Config, outcome *Outcome, payloadDropped map[string]struct{}) {
 	run := outcome.postureCycle
 	if run == nil || len(run.plan.shards) == 0 {
@@ -391,6 +294,7 @@ func (c Collector) finishPostureCycle(config Config, outcome *Outcome, payloadDr
 	nextWatermark := plan.startWatermark
 	progress := false
 	shardsDone := 0
+	skippedStuck := false
 	complete := true
 	for _, index := range plan.order() {
 		shard := plan.shards[index]
@@ -399,7 +303,24 @@ func (c Collector) finishPostureCycle(config Config, outcome *Outcome, payloadDr
 		if index == plan.startIndex {
 			prior = plan.startWatermark
 		}
-		if !shardRun.visited || shardRun.cut || shardRun.fallback {
+		if shardRun.visited && shardRun.fallback && !shardRun.cut {
+			// The region's full fold stands in for its shards this
+			// cycle; step past so healthy regions still advance.
+			shardsDone++
+			progress = true
+			next = plan.shards[(index+1)%len(plan.shards)]
+			nextWatermark = ""
+			continue
+		}
+		if shardRun.visited && shardRun.stuck {
+			// Retried next cycle; later healthy shards still advance.
+			skippedStuck = true
+			progress = true
+			next = plan.shards[(index+1)%len(plan.shards)]
+			nextWatermark = ""
+			continue
+		}
+		if !shardRun.visited || shardRun.cut {
 			next, nextWatermark, complete = shard, prior, false
 			break
 		}
@@ -430,27 +351,63 @@ func (c Collector) finishPostureCycle(config Config, outcome *Outcome, payloadDr
 	}
 	now := c.now()
 	claims, cycleStart := run.claims, plan.cycleStart
+	prevCycleStart := plan.prevCycleStart
+	cumulativeShardsDone := plan.shardsDoneBefore + shardsDone
+	nextShardsDone := cumulativeShardsDone
 	outcomeKind := "advanced"
 	switch {
+	case complete && skippedStuck:
+		outcomeKind = "stalled"
+		next, nextWatermark = plan.shards[0], ""
+		claims, cycleStart, nextShardsDone = 0, now, 0
+		prevCycleStart = plan.cycleStart
 	case complete:
 		outcomeKind = "complete"
 		next, nextWatermark = plan.shards[0], ""
-		claims, cycleStart = 0, now
+		claims, cycleStart, nextShardsDone = 0, now, 0
+		prevCycleStart = plan.cycleStart
 	case plan.cursorReset:
 		outcomeKind = "reset"
-	case !progress:
+	case skippedStuck || !progress:
 		outcomeKind = "stalled"
 	}
-	c.savePostureCycleCursor(config, run, next, nextWatermark, claims, cycleStart)
+	c.savePostureCycleCursor(config, run, next, nextWatermark, claims, cycleStart, prevCycleStart, nextShardsDone)
 	age := max(int64(0), int64(now.Sub(plan.cycleStart).Seconds()))
+	oldestAge := age
+	if plan.claimsBefore == 0 && !plan.prevCycleStart.IsZero() {
+		// Claim 1 of a new cycle: carried rows date from the prior
+		// cycle's start, not from this claim.
+		oldestAge = max(oldestAge, int64(now.Sub(plan.prevCycleStart).Seconds()))
+	}
 	c.logger().Info("posture cycle",
 		"account_id", config.AccountID,
 		"claims_in_cycle", run.claims,
 		"cycle_age_seconds", age,
-		"oldest_row_age_seconds", age,
-		"shards_done", shardsDone,
+		"oldest_row_age_seconds", oldestAge,
+		"shards_done", cumulativeShardsDone,
 		"shards_total", len(plan.shards),
 		"next_region", next.region,
 		"next_type", next.awsType,
 		"outcome", outcomeKind)
+}
+
+// findingsDenied reports whether a fold's denials carry the permanent
+// ListFindings access denial.
+func findingsDenied(denials []optionalDenial) bool {
+	for _, denial := range denials {
+		if denial.effect == "inspector2-findings-unavailable" {
+			return true
+		}
+	}
+	return false
+}
+
+// shardCutIsPermanent reports whether a read-error cut names a
+// permanent failure (an access denial or a validation error), as
+// opposed to a deadline, throttle, or transient server error.
+func shardCutIsPermanent(cut postureCut) bool {
+	if isAccessDeniedCode(cut.awsCode) {
+		return true
+	}
+	return strings.Contains(cut.awsCode, "Validation")
 }

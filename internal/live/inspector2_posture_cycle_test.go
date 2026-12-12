@@ -188,7 +188,8 @@ func ec2IDs(prefix string, n int) []string {
 // TestPostureCycleCoversAllResourcesAcrossClaims proves the #108 contract:
 // nine EC2 resources with room for three rows per claim are all refreshed
 // in three claims, each within the record budget and each warning
-// posture_cycle, and the fourth claim starts a new cycle.
+// posture_cycle; a sweep claim then visits the shards no claim had room
+// to enter, completes the cycle, and the next claim starts a new cycle.
 func TestPostureCycleCoversAllResourcesAcrossClaims(t *testing.T) {
 	t.Parallel()
 
@@ -218,16 +219,28 @@ func TestPostureCycleCoversAllResourcesAcrossClaims(t *testing.T) {
 	if len(union) != 9 {
 		t.Fatalf("union = %v, want all nine resources", union)
 	}
-	requireLine(t, linesWithMessage(t, lastLogs, "posture cycle"), map[string]any{
-		"account_id": "123456789012", "claims_in_cycle": 3.0, "outcome": "complete",
-		"shards_total": 4.0,
+	// The third claim spent its whole room on the EC2 slice, so the
+	// driver never entered the later shards: a short sweep claim
+	// visits them (finding-only resources included) and completes the
+	// cycle before the next cycle starts.
+	sweepLogs := &syncBuffer{}
+	sweep, _ := runCycleClaim(t, fleet, tailClaim{
+		limits: limits, logs: sweepLogs, rotation: cycleRotation(dir, "work-4"),
+	})
+	if got := postureIDs(sweep); len(got) != 0 {
+		t.Fatalf("sweep claim rows = %v, want none from the empty later shards", got)
+	}
+	requireCycleWarnings(t, sweep, "us-east-1")
+	requireLine(t, linesWithMessage(t, sweepLogs, "posture cycle"), map[string]any{
+		"account_id": "123456789012", "claims_in_cycle": 4.0, "outcome": "complete",
+		"shards_total": 4.0, "shards_done": 4.0,
 	})
 
 	outcome, _ := runCycleClaim(t, fleet, tailClaim{
-		limits: limits, rotation: cycleRotation(dir, "work-4"),
+		limits: limits, rotation: cycleRotation(dir, "work-5"),
 	})
 	if got := postureIDs(outcome); !slices.Equal(got, want[0]) {
-		t.Errorf("fourth claim rows = %v, want a new cycle from %v", got, want[0])
+		t.Errorf("fifth claim rows = %v, want a new cycle from %v", got, want[0])
 	}
 }
 
@@ -325,7 +338,7 @@ func TestPostureCycleSmallAccountMatchesLegacyCleanly(t *testing.T) {
 		t.Fatal(err)
 	}
 	fields := strings.Fields(string(raw))
-	if len(fields) != 11 || fields[0] != "v1" || fields[9] != "0" || fields[10] != "stream" {
-		t.Errorf("reset cursor = %q, want v1 ... 0 stream", raw)
+	if len(fields) != 18 || fields[0] != "v2" || fields[11] != "0" || fields[17] != "stream" {
+		t.Errorf("reset cursor = %q, want v2 ... 0 stream", raw)
 	}
 }
