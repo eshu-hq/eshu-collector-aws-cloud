@@ -67,10 +67,15 @@ func rotationBudgetClaim(t *testing.T, rotation ClaimRotationConfig, budgetReads
 func TestCollectReportBudgetSkipsDoNotRepeatOnConsecutiveClaims(t *testing.T) {
 	t.Parallel()
 
-	rotation := ClaimRotationConfig{Scope: "scope-1", Seed: "generation-1", StateDir: t.TempDir()}
+	// No seed on the first claim, so it starts canonical; later claims
+	// carry per-claim seeds, which the cursor outranks.
+	rotation := ClaimRotationConfig{Scope: "scope-1", StateDir: t.TempDir()}
 	readFirst, skippedFirst := rotationBudgetClaim(t, rotation, 3, nil)
-	if got := strings.Join(readFirst, ","); got != "svc-a,svc-b,svc-c" && len(skippedFirst) != 2 {
-		t.Fatalf("first claim read = %s skipped = %v, want three reads and two skips", got, skippedFirst)
+	if len(readFirst) != 3 {
+		t.Fatalf("first claim read = %v, want exactly three reads before the budget died", readFirst)
+	}
+	if got := strings.Join(readFirst, ","); got != "svc-a,svc-b,svc-c" {
+		t.Fatalf("first claim read = %s, want the canonical first three", got)
 	}
 	if len(skippedFirst) != 2 {
 		t.Fatalf("first claim skipped = %v, want exactly the two pairs past the budget", skippedFirst)
@@ -86,6 +91,21 @@ func TestCollectReportBudgetSkipsDoNotRepeatOnConsecutiveClaims(t *testing.T) {
 		if !containsString(readSecond, service) {
 			t.Fatalf("%s skipped on the first claim was not read on the second: read %v", service, readSecond)
 		}
+	}
+	// The two claims' read sets overlap: rotation moves the window, it
+	// does not drop the pairs the first claim read from the second.
+	secondRead := map[string]bool{}
+	for _, service := range readSecond {
+		secondRead[service] = true
+	}
+	overlap := 0
+	for _, service := range readFirst {
+		if secondRead[service] {
+			overlap++
+		}
+	}
+	if overlap == 0 {
+		t.Fatalf("read sets %v and %v do not overlap, want a shared pair read on both claims", readFirst, readSecond)
 	}
 	// Every pair is read at least once across the two claims, and svc-a is
 	// read on both: the criterion is about the skipped set moving, not

@@ -216,7 +216,10 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 		return Outcome{}, err
 	}
 	// The cursor is saved before the posture tail, so a posture failure
-	// cannot lose where the next claim should resume.
+	// cannot lose where the next claim should resume. It is saved before
+	// the host commits this claim's result; the work identity it carries
+	// makes a retry of this same work item reuse this claim's start
+	// instead of advancing past pairs no committed claim read.
 	c.saveRotationCursor(config, plan, firstSkipped, skipped)
 	if err := c.readPostureTails(ctx, &outcome, config, readers); err != nil {
 		return Outcome{}, err

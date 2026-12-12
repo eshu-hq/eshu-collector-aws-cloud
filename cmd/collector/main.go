@@ -272,6 +272,10 @@ func parseSDKStdio(stdin io.Reader) (stdioPlan, error) {
 	if err != nil {
 		return stdioPlan{}, err
 	}
+	// Rotation seeds from the claim as sent, before the placeholder
+	// generation below: an omitted claim identity must seed nothing (the
+	// canonical start), not pin every such claim to one synthetic seed.
+	rotationClaim := request.Claim
 	claim := request.Claim
 	if strings.TrimSpace(claim.GenerationID) == "" {
 		claim.GenerationID = "generation-1"
@@ -312,7 +316,7 @@ func parseSDKStdio(stdin io.Reader) (stdioPlan, error) {
 	if err != nil {
 		return stdioPlan{}, err
 	}
-	liveConfig.ClaimRotation = claimRotation(claim, snapshot)
+	liveConfig.ClaimRotation = claimRotation(rotationClaim, snapshot)
 	plan.liveMode = true
 	plan.live = liveConfig
 	plan.sourceURI = liveConfig.SourceURI

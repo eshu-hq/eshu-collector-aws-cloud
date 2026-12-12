@@ -23,14 +23,22 @@ import (
 // scope starts there, so the pairs skipped on one claim are read first on
 // the next. One collector process serves one claim, so the cursor lives in
 // a satellite-local state directory (the snapshot directory the command
-// boundary already keeps), keyed by scope, account, and allowlists. Where
+// boundary already keeps), keyed by scope, account, and allowlists. The
+// cursor also records the work identity and the start pair of the claim
+// that wrote it: a host retry of the same work item reuses that start
+// instead of advancing past pairs whose result was never committed. Where
 // no cursor survives (first claim, ephemeral state), the start offset is
 // derived deterministically from the per-claim seed the command boundary
 // copies from the SDK claim (generation, source run, work item, attempt),
-// which still varies the start claim to claim for the same scope. Rotation
-// changes only the read order: the pair set, the per-region throttle retry,
-// and every warning identity are unchanged, and an empty rotation config
-// (direct library use, fixtures) keeps the canonical order.
+// which still varies the start claim to claim for the same scope. That
+// seed fallback is only probabilistic anti-starvation: unlike a surviving
+// cursor it can pick starts that skip the same pair on back-to-back
+// claims. Deterministic no-consecutive-skip therefore needs the state
+// directory to persist across consecutive claims of a scope (shared when
+// more than one replica serves it). Rotation changes only the read order:
+// the pair set, the per-region throttle retry, and every warning identity
+// are unchanged, and an empty rotation config (direct library use,
+// fixtures) keeps the canonical order.
 
 // ClaimRotationConfig carries the claim-budget start-order rotation inputs
 // the command boundary derives from one SDK claim. The zero value disables
@@ -44,6 +52,11 @@ type ClaimRotationConfig struct {
 	// item, attempt). It is hashed, never logged, and only used when no
 	// resume cursor is available for the scope.
 	Seed string
+	// WorkKey is the opaque identity of the work item itself (generation
+	// and work item, without the attempt). It is hashed into the cursor
+	// so a retry of the same work item is told apart from the next work
+	// item. Empty falls back to the Seed.
+	WorkKey string
 	// StateDir is the satellite-local directory holding one resume cursor
 	// file per scope. Empty disables the persisted cursor; seed rotation
 	// still applies.
@@ -73,6 +86,34 @@ type rotationPlan struct {
 	pairs  []serviceRegionPair
 	offset int
 	source string
+	// workHash identifies this claim's work item in the cursor it writes,
+	// empty when the claim carries no work identity or seed.
+	workHash string
+}
+
+// rotationCursor is the parsed resume cursor: the work item that wrote it,
+// the pair that claim started at, and the pair the next work item starts
+// at. A legacy two-field cursor fills only next.
+type rotationCursor struct {
+	workHash string
+	start    serviceRegionPair
+	next     serviceRegionPair
+	hasStart bool
+}
+
+// rotationWorkHash hashes the claim's work identity for the cursor file.
+// The WorkKey wins; the Seed stands in when no WorkKey was wired, so older
+// callers keep same-attempt idempotence. No identity hashes to empty.
+func rotationWorkHash(rotation ClaimRotationConfig) string {
+	key := strings.TrimSpace(rotation.WorkKey)
+	if key == "" {
+		key = strings.TrimSpace(rotation.Seed)
+	}
+	if key == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:])
 }
 
 // canonicalPairs builds the fixed pair list a claim must cover.
@@ -91,7 +132,11 @@ func canonicalPairs(config Config) []serviceRegionPair {
 
 // planRotation resolves the claim's start offset: the persisted resume
 // cursor for the scope when one names a pair in this claim, else the
-// claim-seed hash, else the canonical start.
+// claim-seed hash, else the canonical start. A cursor written by this same
+// work item means the previous attempt's result was never committed (the
+// cursor is saved during collection, before the host commits), so the
+// retry reuses that attempt's start pair instead of advancing to its next
+// pair and skipping pairs no committed claim ever read.
 func (c Collector) planRotation(config Config) rotationPlan {
 	pairs := canonicalPairs(config)
 	plan := rotationPlan{pairs: pairs, order: pairs, source: rotationSourceCanonical}
@@ -99,8 +144,13 @@ func (c Collector) planRotation(config Config) rotationPlan {
 		return plan
 	}
 	rotation := config.ClaimRotation
+	plan.workHash = rotationWorkHash(rotation)
 	if cursor, ok := c.loadRotationCursor(config); ok {
-		if index := pairIndex(pairs, cursor); index >= 0 {
+		want := cursor.next
+		if cursor.hasStart && plan.workHash != "" && cursor.workHash == plan.workHash {
+			want = cursor.start
+		}
+		if index := pairIndex(pairs, want); index >= 0 {
 			plan.offset, plan.source = index, rotationSourceCursor
 		}
 	}
@@ -164,14 +214,16 @@ func rotationCursorPath(config Config) (string, bool) {
 	return filepath.Join(dir, "claim-rotation-"+hex.EncodeToString(sum[:])+".cursor"), true
 }
 
-// loadRotationCursor reads the scope's resume cursor: the first pair the
-// previous claim never read for budget. A missing or malformed cursor is
-// not an error; the caller falls back to the seed start, and a malformed
-// file is logged so an operator can see the fairness signal degrade.
-func (c Collector) loadRotationCursor(config Config) (serviceRegionPair, bool) {
+// loadRotationCursor reads the scope's resume cursor. The current format
+// is one line of five fields: the writing work item's hash ("-" for none),
+// its start pair, and the next pair. A legacy two-field cursor (next pair
+// only) still loads. A missing or malformed cursor is not an error; the
+// caller falls back to the seed start, and a malformed file is logged so
+// an operator can see the fairness signal degrade.
+func (c Collector) loadRotationCursor(config Config) (rotationCursor, bool) {
 	path, ok := rotationCursorPath(config)
 	if !ok {
-		return serviceRegionPair{}, false
+		return rotationCursor{}, false
 	}
 	raw, err := os.ReadFile(path) // #nosec G304 -- path is the state dir joined with a hash of config the operator supplied
 	if err != nil {
@@ -179,41 +231,63 @@ func (c Collector) loadRotationCursor(config Config) (serviceRegionPair, bool) {
 			c.logger().Warn("claim rotation cursor unreadable; seed start applies",
 				"account_id", config.AccountID)
 		}
-		return serviceRegionPair{}, false
+		return rotationCursor{}, false
 	}
 	fields := strings.Fields(string(raw))
-	if len(fields) != 2 {
+	switch len(fields) {
+	case 2:
+		return rotationCursor{next: serviceRegionPair{service: fields[0], region: fields[1]}}, true
+	case 5:
+		cursor := rotationCursor{
+			start:    serviceRegionPair{service: fields[1], region: fields[2]},
+			next:     serviceRegionPair{service: fields[3], region: fields[4]},
+			hasStart: true,
+		}
+		if fields[0] != "-" {
+			cursor.workHash = fields[0]
+		}
+		return cursor, true
+	default:
 		c.logger().Warn("claim rotation cursor malformed; seed start applies",
 			"account_id", config.AccountID)
-		return serviceRegionPair{}, false
+		return rotationCursor{}, false
 	}
-	return serviceRegionPair{service: fields[0], region: fields[1]}, true
 }
 
 // saveRotationCursor records where the next claim for this scope starts:
-// the first pair this claim never read for budget, or the canonical first
-// pair when everything was read. The write is atomic (temp file plus
-// rename) so a crashed claim never leaves a torn cursor. Persistence is
-// best-effort fairness state, never evidence: a failure is logged and the
-// claim still succeeds, with seed rotation covering the next claim.
+// this claim's work identity and start pair (so a same-work retry reuses
+// the start), plus the first pair this claim never read for budget, or the
+// canonical first pair when everything was read. The write is atomic
+// (temp file plus rename) so a crashed claim never leaves a torn cursor.
+// Persistence is best-effort fairness state, never evidence: a failure is
+// logged and the claim still succeeds, with seed rotation covering the
+// next claim. A failed write also removes the previous cursor, so a stale
+// cursor cannot pin every later claim to the same start (a full disk
+// heals this way once it frees space; a read-only directory defeats the
+// removal too and keeps the stale cursor). Single-pair scopes never write
+// one: there is no order to rotate.
 func (c Collector) saveRotationCursor(config Config, plan rotationPlan, firstSkipped serviceRegionPair, skipped bool) {
 	path, ok := rotationCursorPath(config)
-	if !ok || len(plan.pairs) == 0 {
+	if !ok || len(plan.pairs) <= 1 || len(plan.order) == 0 {
 		return
 	}
 	next := plan.pairs[0]
 	if skipped {
 		next = firstSkipped
 	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		c.logger().Warn("claim rotation cursor not persisted", "account_id", config.AccountID,
-			"next_service", next.service, "next_region", next.region)
-		return
+	start := plan.order[0]
+	work := plan.workHash
+	if work == "" {
+		work = "-"
 	}
-	temp, err := os.CreateTemp(dir, ".claim-rotation-*")
+	dir := filepath.Dir(path)
+	err := os.MkdirAll(dir, 0o700)
+	var temp *os.File
 	if err == nil {
-		_, err = fmt.Fprintf(temp, "%s %s\n", next.service, next.region)
+		temp, err = os.CreateTemp(dir, ".claim-rotation-*")
+	}
+	if err == nil {
+		_, err = fmt.Fprintf(temp, "%s %s %s %s %s\n", work, start.service, start.region, next.service, next.region)
 		if closeErr := temp.Close(); err == nil {
 			err = closeErr
 		}
@@ -227,6 +301,9 @@ func (c Collector) saveRotationCursor(config Config, plan rotationPlan, firstSki
 		}
 	}
 	if err != nil {
+		// Drop the stale cursor so it cannot pin the scope; best-effort,
+		// like the write itself.
+		_ = os.Remove(path)
 		c.logger().Warn("claim rotation cursor not persisted", "account_id", config.AccountID,
 			"next_service", next.service, "next_region", next.region)
 	}
@@ -249,12 +326,14 @@ func (c Collector) logRotation(config Config, plan rotationPlan) {
 }
 
 // collectRotatedPairs reads every pair in the plan's order. Contiguous
-// same-region runs keep the historical shape: the region opens once, its
-// pairs read, and its throttled pairs retry at the end of the run before
-// the next region starts. With no rotation the runs are exactly the
-// canonical regions. It reports the region readers (the posture tail
-// reuses them), whether any pair failed ordinarily, and the first pair
-// never read because the claim budget was spent.
+// same-region runs keep the historical shape: the region opens once and
+// its pairs read; its throttled pairs retry at the end of the region's
+// LAST run, so a wrapped multi-region order (one region in two runs) does
+// not retry an early partial run with no cool-down in between. With no
+// rotation the runs are exactly the canonical regions. It reports the
+// region readers (the posture tail reuses them), whether any pair failed
+// ordinarily, and the first pair never read because the claim budget was
+// spent — including a pair whose own read the deadline cut off mid-flight.
 func (c Collector) collectRotatedPairs(
 	ctx context.Context,
 	outcome *Outcome,
@@ -267,6 +346,8 @@ func (c Collector) collectRotatedPairs(
 	// off, so every later skip line says where the budget died.
 	inFlight := ""
 	order := plan.order
+	// deferredByRegion holds throttled pairs until their region's last run.
+	deferredByRegion := make(map[string][]deferredService)
 	for start := 0; start < len(order); {
 		region := order[start].region
 		end := start
@@ -283,7 +364,6 @@ func (c Collector) collectRotatedPairs(
 			}
 			readers[region] = reader
 		}
-		var deferred []deferredService
 		for _, pair := range order[start:end] {
 			load, ok := registry[pair.service]
 			if !ok {
@@ -303,21 +383,44 @@ func (c Collector) collectRotatedPairs(
 				inFlight = pair.service
 			}
 			if readErr != nil && isThrottledFailure(readErr) {
-				deferred = append(deferred, deferredService{service: pair.service, load: load, err: readErr, tally: tally})
+				deferredByRegion[region] = append(deferredByRegion[region], deferredService{service: pair.service, load: load, err: readErr, tally: tally})
 				continue
 			}
 			if outcome.recordServiceResult(ctx, config.AccountID, pair.service, region, listed, tally, readErr) {
 				ordinaryFailure = true
+				// A read the deadline cut off mid-flight never produced
+				// facts, so it is a resume candidate like a never-started
+				// pair. Except at order[0]: recording an oversized first
+				// pair would restart every claim on it, while skipping it
+				// lets the never-started order[1] become the cursor.
+				if deadlineHit && !skipped && pair != order[0] {
+					firstSkipped, skipped = pair, true
+				}
 			}
 		}
-		retryFailed, retryInFlight := c.retryThrottled(ctx, outcome, config.AccountID, region, reader, deferred)
-		if retryFailed {
-			ordinaryFailure = true
-		}
-		if inFlight == "" {
-			inFlight = retryInFlight
+		if !regionAppearsAfter(order, end, region) {
+			retryFailed, retryInFlight := c.retryThrottled(ctx, outcome, config.AccountID, region, reader, deferredByRegion[region])
+			delete(deferredByRegion, region)
+			if retryFailed {
+				ordinaryFailure = true
+			}
+			if inFlight == "" {
+				inFlight = retryInFlight
+			}
 		}
 		start = end
 	}
 	return readers, ordinaryFailure, firstSkipped, skipped, nil
+}
+
+// regionAppearsAfter reports whether the region has another run later in
+// the rotated order (the wrap-around split), so its throttle retries wait
+// for that last run.
+func regionAppearsAfter(order []serviceRegionPair, from int, region string) bool {
+	for _, pair := range order[from:] {
+		if pair.region == region {
+			return true
+		}
+	}
+	return false
 }

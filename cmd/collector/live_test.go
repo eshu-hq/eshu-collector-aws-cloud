@@ -139,6 +139,34 @@ func TestParseSDKStdioWiresClaimRotationFromClaim(t *testing.T) {
 	}
 }
 
+// TestParseSDKStdioOmittedClaimSeedsNoRotation proves a request that omits
+// the claim identity wires no rotation scope (so the source URI fallback
+// applies in the live package) and no seed: the placeholder generation the
+// file path defaults to must not pin the start offset.
+func TestParseSDKStdioOmittedClaimSeedsNoRotation(t *testing.T) {
+	t.Parallel()
+
+	config := hostActivationConfig()
+	config["snapshot"] = map[string]any{"dir": t.TempDir()}
+	stdin := hostActivationRequest(config)
+	plan, err := parseSDKStdio(&stdin)
+	if err != nil {
+		t.Fatalf("parseSDKStdio error = %v", err)
+	}
+	rotation := plan.live.ClaimRotation
+	if rotation.Scope != "" || rotation.Seed != "" || rotation.WorkKey != "" {
+		t.Fatalf("rotation = %+v, want empty scope, seed, and work key for an omitted claim", rotation)
+	}
+	if rotation.StateDir == "" {
+		t.Fatalf("rotation = %+v, want the snapshot state dir still wired", rotation)
+	}
+	// The plan claim itself still carries the placeholder generation the
+	// rest of the boundary relies on.
+	if plan.claim.GenerationID != "generation-1" {
+		t.Fatalf("claim generation = %q, want the placeholder on the plan only", plan.claim.GenerationID)
+	}
+}
+
 func TestResolveLiveRedactionKeySkipsServicesWithoutSecrets(t *testing.T) {
 	t.Parallel()
 

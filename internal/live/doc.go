@@ -32,9 +32,16 @@
 // budget in a resume cursor in the satellite-local state directory the
 // command boundary passes (the snapshot directory), keyed by claim scope,
 // instance, account, and allowlists, and the next claim for that scope
-// starts at that pair. Without a surviving cursor the start is hashed
-// from the per-claim seed the command boundary copies out of the SDK
-// claim. Rotation changes only the order pairs are attempted; the pair
+// starts at that pair. The cursor also carries the writing work item's
+// identity and start pair, so a retry of the same work item reuses that
+// start instead of advancing past pairs whose result never committed.
+// Without a surviving cursor the start is hashed from the per-claim seed
+// the command boundary copies out of the SDK claim; that claim_seed start
+// is only probabilistic anti-starvation and can repeat a skip back to
+// back, so deterministic no-consecutive-skip needs the snapshot directory
+// to persist across consecutive claims of a scope (and to be shared when
+// more than one replica serves it). Rotation changes only the order pairs
+// are attempted; the pair
 // set, warning identities, and the end-of-run throttle retry are the
 // same, posture reads stay in region-name order, and the zero rotation
 // config keeps the canonical order.

@@ -276,26 +276,11 @@ facts. That carry-forward needs an Eshu core that includes
 older core, the partial generation retracts the previous facts for the
 services it could not read. If nothing was read, the claim still fails.
 
-So the same late services do not lose that budget on every claim, the
-service-region read order rotates. Each claim records the first pair it
-never read for budget in a resume cursor in the snapshot directory,
-keyed by claim scope, instance, account, and allowlists, and the next
-claim for that scope starts at that pair. When no cursor survives (the
-first claim, or ephemeral state), the start is hashed from the claim's
-generation, source run, work item, and attempt instead. There is no
-config field for this; an activation cannot pin or disable it. A claim
-that starts late logs one `claim service order rotated` line with
-`account_id`, `rotation_offset`, `rotation_pairs`, `rotation_source`
-(`resume_cursor` or `claim_seed`), `start_service`, and `start_region`.
-The cursor is fairness state, not evidence: if it cannot be read or
-written the claim still succeeds on the seed start, and the failure
-logs as `claim rotation cursor` unreadable, malformed, or not
-persisted.
+So the same late services do not lose that budget on every claim, the service-region read order rotates. Each claim records the first pair it never read for budget (a pair cut off mid-read counts) in a resume cursor in the snapshot directory, keyed by claim scope, instance, account, and allowlists, and the next claim for that scope starts there. The cursor also carries the writing work item's identity and start pair, so a retry of the same work item reuses that start instead of advancing past pairs whose result never committed. When no cursor survives (the first claim, or ephemeral state), the start is hashed from the claim's generation, source run, work item, and attempt instead (`claim_seed`). There is no config field for this; an activation cannot pin or disable it. A claim that starts late logs one `claim service order rotated` line with `account_id`, `rotation_offset`, `rotation_pairs`, `rotation_source` (`resume_cursor` or `claim_seed`), `start_service`, and `start_region`.
 
-Inspector v2 vulnerability posture is read after everything above, so a
-slow posture read costs only itself. A deadline that lands in it leaves
-the rest of the claim complete and warns `posture-truncated`, not
-`loader-failed`. See [Inspector v2 reads](#inspector-v2-reads).
+That guarantee is only as strong as the cursor. Deterministic no-consecutive-skip requires `snapshot.dir` to persist across consecutive claims for a scope — and to be shared when more than one replica serves the scope. The `claim_seed` fallback gives only probabilistic anti-starvation: it varies the start, but it can still skip the same pair on back-to-back claims. The cursor is fairness state, not evidence: if it cannot be read or written the claim still succeeds on the seed start, and the failure logs as `claim rotation cursor` unreadable, malformed, or not persisted. A failed write also removes the previous cursor so a stale start cannot pin the scope; a read-only directory defeats that removal too and keeps the stale cursor until the directory is fixed.
+
+Inspector v2 vulnerability posture is read after everything above, so a slow posture read costs only itself. A deadline that lands in it leaves the rest of the claim complete and warns `posture-truncated`, not `loader-failed`. See [Inspector v2 reads](#inspector-v2-reads).
 
 Keep `limits.claimTimeoutSeconds` well above the reserve. A timeout of
 10 seconds or less leaves no collection budget at all, so the claim
@@ -445,8 +430,7 @@ for the resources this claim did not reach"
 core that does not, a truncated read retracts the posture of the resources
 it did not reach. Core expires carried rows after
 `ESHU_AWS_CARRY_FORWARD_MAX_AGE`. The record-budget cut is deterministic:
-rows drop from the end, by region name in alphabetical order (the order the
-regions are read) and then by resource type and ID within a region, so the
+rows drop from the end, by region name in alphabetical order (the order the posture tail reads regions) and then by resource type and ID within a region, so the
 same tail rows drop each claim. Reading the complete posture of the largest
 accounts is not done yet
 ([#108](https://github.com/eshu-hq/eshu-collector-aws-cloud/issues/108)).

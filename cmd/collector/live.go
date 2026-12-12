@@ -26,17 +26,32 @@ import (
 // live package and never logged.
 func claimRotation(claim sdk.Claim, snapshot collector.SnapshotConfig) live.ClaimRotationConfig {
 	seedParts := make([]string, 0, 4)
+	workParts := make([]string, 0, 2)
 	for _, part := range []string{claim.GenerationID, claim.SourceRunID, claim.WorkItemID} {
 		if trimmed := strings.TrimSpace(part); trimmed != "" {
 			seedParts = append(seedParts, trimmed)
 		}
 	}
+	// The work key names the work item across its attempts, so a retry is
+	// not mistaken for the next claim: generation and work item only.
+	for _, part := range []string{claim.GenerationID, claim.WorkItemID} {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			workParts = append(workParts, trimmed)
+		}
+	}
 	if claim.Attempt > 0 {
 		seedParts = append(seedParts, fmt.Sprintf("attempt-%d", claim.Attempt))
 	}
+	// No scope identity at all stays empty, so the live package falls back
+	// to the source URI instead of keying every such claim to "\x00".
+	scope := ""
+	if id, inst := strings.TrimSpace(claim.Scope.ID), strings.TrimSpace(claim.InstanceID); id != "" || inst != "" {
+		scope = id + "\x00" + inst
+	}
 	return live.ClaimRotationConfig{
-		Scope:    strings.TrimSpace(claim.Scope.ID) + "\x00" + strings.TrimSpace(claim.InstanceID),
+		Scope:    scope,
 		Seed:     strings.Join(seedParts, "\x00"),
+		WorkKey:  strings.Join(workParts, "\x00"),
 		StateDir: snapshot.Dir,
 	}
 }
