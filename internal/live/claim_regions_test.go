@@ -81,7 +81,10 @@ func TestLoaderFailedSingleRegionClaimRegions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewWarningFact error = %v", err)
 	}
-	attrs, _ := fact.Payload["attributes"].(map[string]any)
+	attrs, ok := fact.Payload["attributes"].(map[string]any)
+	if !ok {
+		t.Fatalf("payload attributes = %T, want map[string]any", fact.Payload["attributes"])
+	}
 	encoded, err := json.Marshal(attrs["claim_regions"])
 	if err != nil || string(encoded) != `["us-east-1"]` {
 		t.Fatalf("payload claim_regions = %s (err %v), want JSON array [\"us-east-1\"]", encoded, err)
