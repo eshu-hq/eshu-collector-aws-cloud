@@ -30,6 +30,7 @@ var wave1CoreKinds = []string{
 	collector.AWSKindIAMPermission,
 	collector.AWSKindResourcePolicyPermission,
 	collector.AWSKindWarning,
+	collector.AWSKindServiceAttempt,
 	collector.AWSKindEC2InstancePosture,
 	collector.AWSKindS3BucketPosture,
 	collector.AWSKindRDSInstancePosture,

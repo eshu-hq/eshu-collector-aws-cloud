@@ -45,6 +45,12 @@ spec:
         - 1.0.0
       sourceConfidence:
         - reported
+    - kind: aws_service_attempt
+      payloadSchemaRef: aws_service_attempt
+      schemaVersions:
+        - 1.0.0
+      sourceConfidence:
+        - reported
     - kind: s3_bucket_posture
       payloadSchemaRef: s3_bucket_posture
       schemaVersions:

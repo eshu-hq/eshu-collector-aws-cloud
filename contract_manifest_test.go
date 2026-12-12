@@ -28,6 +28,7 @@ var wave0CoreKinds = []string{
 	AWSKindIAMPermission,
 	AWSKindResourcePolicyPermission,
 	AWSKindWarning,
+	AWSKindServiceAttempt,
 	AWSKindEC2InstancePosture,
 	AWSKindS3BucketPosture,
 	AWSKindRDSInstancePosture,

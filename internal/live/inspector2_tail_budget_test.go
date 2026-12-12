@@ -96,9 +96,11 @@ func TestInspector2PostureNeverExceedsTheRecordBudget(t *testing.T) {
 	if result.State != sdk.ResultPartial {
 		t.Fatalf("result state = %s (%+v), want partial, never a terminal budget failure", result.State, result.Statuses)
 	}
-	if len(result.Facts) != limits.MaxRecordsPerClaim || factsOfKind(result, collector.CloudKindResourceVulnerabilityPosture) != 1 {
+	// The three service attempts (iam, inspector2, lambda) get room
+	// above the record budget like the posture signals.
+	if len(result.Facts) != limits.MaxRecordsPerClaim+3 || factsOfKind(result, collector.CloudKindResourceVulnerabilityPosture) != 1 {
 		t.Errorf("facts = %d (postures %d), want %d with 1 posture",
-			len(result.Facts), factsOfKind(result, collector.CloudKindResourceVulnerabilityPosture), limits.MaxRecordsPerClaim)
+			len(result.Facts), factsOfKind(result, collector.CloudKindResourceVulnerabilityPosture), limits.MaxRecordsPerClaim+3)
 	}
 }
 
@@ -118,9 +120,11 @@ func TestInspector2PostureRowsThatFitAreNotCut(t *testing.T) {
 	if result.State != sdk.ResultComplete || len(outcome.WarningObservations) != 0 {
 		t.Fatalf("result state = %s warnings = %+v, want complete with none", result.State, outcome.WarningObservations)
 	}
-	if len(result.Facts) != 9 || factsOfKind(result, collector.CloudKindResourceVulnerabilityPosture) != 4 {
-		t.Errorf("facts = %d (postures %d), want 9 with 4 postures",
-			len(result.Facts), factsOfKind(result, collector.CloudKindResourceVulnerabilityPosture))
+	if len(result.Facts) != 12 || factsOfKind(result, collector.CloudKindResourceVulnerabilityPosture) != 4 ||
+		factsOfKind(result, collector.AWSKindServiceAttempt) != 3 {
+		t.Errorf("facts = %d (postures %d, attempts %d), want 12 (9 budgeted + 3 attempts) with 4 postures",
+			len(result.Facts), factsOfKind(result, collector.CloudKindResourceVulnerabilityPosture),
+			factsOfKind(result, collector.AWSKindServiceAttempt))
 	}
 }
 
@@ -144,10 +148,10 @@ func TestInspector2PostureWarningNeverMakesAFullClaimTerminal(t *testing.T) {
 	if result.State != sdk.ResultPartial {
 		t.Fatalf("result state = %s (%+v), want partial, never a terminal budget failure", result.State, result.Statuses)
 	}
-	// The transitional partial warning and the posture warning are the two
-	// facts above the budget.
-	if len(result.Facts) != 7 || factsOfKind(result, collector.AWSKindWarning) != 1 {
-		t.Errorf("facts = %d typed warnings = %d, want 7 facts with one posture warning",
+	// The transitional partial warning, the posture warning, and the
+	// three service attempts are the facts above the budget.
+	if len(result.Facts) != 10 || factsOfKind(result, collector.AWSKindWarning) != 1 {
+		t.Errorf("facts = %d typed warnings = %d, want 10 facts with one posture warning",
 			len(result.Facts), factsOfKind(result, collector.AWSKindWarning))
 	}
 }
@@ -201,17 +205,18 @@ func TestPostureReadDenialNeverMakesAFittingClaimTerminal(t *testing.T) {
 		// another page, or with AccessDenied.
 		more, denied []string
 		// others counts the facts the claim emits without the posture read;
-		// facts counts what it emits when others fill the budget exactly.
+		// facts counts what it emits when others fill the budget exactly,
+		// including the three service attempts above the budget.
 		others, facts int
 	}{
 		// The others: two records, the snapshot, the account row, and the
 		// emitted finding.
-		{name: "findings page limit", findings: onePage, more: []string{"posture"}, others: 5, facts: 8},
-		{name: "findings token cycle", more: []string{"posture"}, others: 5, facts: 8},
-		{name: "findings denied", denied: []string{"posture"}, others: 5, facts: 8},
-		{name: "coverage and findings denied", denied: []string{"coverage", "posture"}, others: 5, facts: 8},
+		{name: "findings page limit", findings: onePage, more: []string{"posture"}, others: 5, facts: 11},
+		{name: "findings token cycle", more: []string{"posture"}, others: 5, facts: 11},
+		{name: "findings denied", denied: []string{"posture"}, others: 5, facts: 11},
+		{name: "coverage and findings denied", denied: []string{"coverage", "posture"}, others: 5, facts: 11},
 		// A truncated emission stream adds its warning and the partial one.
-		{name: "beside an emission warning", findings: onePage, more: []string{"posture", "emission:HIGH"}, others: 7, facts: 9},
+		{name: "beside an emission warning", findings: onePage, more: []string{"posture", "emission:HIGH"}, others: 7, facts: 12},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -300,9 +305,9 @@ func TestInspector2PostureDeadlineAndRecordBudgetInOneRegion(t *testing.T) {
 	if result.State != sdk.ResultPartial {
 		t.Fatalf("result state = %s (%+v), want partial", result.State, result.Statuses)
 	}
-	if len(result.Facts) != limits.MaxRecordsPerClaim || factsOfKind(result, collector.CloudKindResourceVulnerabilityPosture) != 2 {
+	if len(result.Facts) != limits.MaxRecordsPerClaim+3 || factsOfKind(result, collector.CloudKindResourceVulnerabilityPosture) != 2 {
 		t.Errorf("facts = %d (postures %d), want %d with 2 postures",
-			len(result.Facts), factsOfKind(result, collector.CloudKindResourceVulnerabilityPosture), limits.MaxRecordsPerClaim)
+			len(result.Facts), factsOfKind(result, collector.CloudKindResourceVulnerabilityPosture), limits.MaxRecordsPerClaim+3)
 	}
 }
 
@@ -317,8 +322,12 @@ func TestPostureBudgetCountsEveryObservationFamily(t *testing.T) {
 	for i := range outcomeType.NumField() {
 		field := outcomeType.Field(i)
 		// Warnings are log lines, and the posture rows are what gets bounded.
+		// ServiceAttempts get room above the record budget in
+		// AppendOutcomeFacts like the posture signals, so they must not
+		// reserve posture room here.
 		if !field.IsExported() || field.Type.Kind() != reflect.Slice ||
-			field.Name == "Warnings" || field.Name == "VulnerabilityPostures" {
+			field.Name == "Warnings" || field.Name == "VulnerabilityPostures" ||
+			field.Name == "ServiceAttempts" {
 			continue
 		}
 		var outcome Outcome

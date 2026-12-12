@@ -67,6 +67,10 @@ type foreignAccountTally struct {
 	// is cleanly disabled or not subscribed in the region, so the
 	// posture cycle steps past it instead of wedging on its missing tail.
 	postureDisabled bool
+	// findingsDisabled is set when max_findings: 0 disabled the finding
+	// reads of this attempt, so its coverage is degraded, never a clean
+	// succeeded read.
+	findingsDisabled bool
 }
 
 type foreignTallyContextKey struct{}

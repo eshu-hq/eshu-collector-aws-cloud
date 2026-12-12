@@ -232,6 +232,7 @@ func guardDutyDetectorFindings(
 	}
 
 	findings := make([]collector.SecurityFindingObservation, 0, len(findingIDs))
+	var accessDenied bool
 	seenDedup := make(map[string]struct{}, len(findingIDs))
 	for start := 0; start < len(findingIDs); start += guardDutyGetFindingsBatchSize {
 		end := min(start+guardDutyGetFindingsBatchSize, len(findingIDs))
@@ -243,6 +244,7 @@ func guardDutyDetectorFindings(
 		if err != nil {
 			if code, denied := apiAccessDeniedCode(err); denied {
 				denials = append(denials, newPermissionDenial("GetFindings", detectorID, "guardduty-findings-unavailable", code))
+				accessDenied = true
 				break
 			}
 			return nil, nil, fmt.Errorf("guardduty get findings: %w", err)
@@ -267,7 +269,10 @@ func guardDutyDetectorFindings(
 		}
 	}
 	budget.consume(len(findings))
-	if capped && len(findings) > 0 {
+	if capped && !accessDenied {
+		// Even when min_severity filtering kept nothing, the cap cut
+		// the read: remaining findings were never evaluated. An
+		// access-denied batch already explains the loss on its own.
 		denials = append(denials, guardDutyCapTruncatedDenial(detectorID, claimLimit))
 	}
 	return findings, denials, nil

@@ -345,6 +345,18 @@ type ResourcePolicyPermissionObservation struct {
 	SourceRecordID string
 }
 
+// ServiceAttemptObservation describes one attempted service-region
+// collection in one generation. Boundary carries the account, region,
+// service kind, and collector instance; Outcome is one closed
+// awsv1 attempt outcome (succeeded, degraded, or failed). A clean empty
+// collection is a succeeded attempt with no other facts.
+type ServiceAttemptObservation struct {
+	Boundary       Boundary
+	Outcome        string
+	SourceURI      string
+	SourceRecordID string
+}
+
 // WarningObservation describes one non-fatal AWS scan warning.
 type WarningObservation struct {
 	Boundary       Boundary

@@ -30,7 +30,9 @@ type postureRegion struct {
 // factsWithoutPosture is an upper bound of the facts the claim emits besides
 // its posture: every record, the snapshot, every other typed observation, every
 // warning the posture read did not raise, and the transitional partial warning
-// when something besides the posture is degraded.
+// when something besides the posture is degraded. Service attempts are
+// excluded: AppendOutcomeFacts gives them room above the record budget
+// like the posture signals, so they never reserve posture room.
 func (o Outcome) factsWithoutPosture() int {
 	n := len(o.Report.Records) + 1 +
 		len(o.Resources) + len(o.Relationships) + len(o.ImageReferences) +
