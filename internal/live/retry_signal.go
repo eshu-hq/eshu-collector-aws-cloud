@@ -35,7 +35,10 @@ const (
 	retryErrorClassOther            = "other"
 )
 
-const sdkRetryObserverMiddlewareID = "eshuSDKRetryObserver"
+const (
+	sdkRetryObserverMiddlewareID   = "eshuSDKRetryObserver"
+	retryServiceCredentialEndpoint = "credential_endpoint"
+)
 
 // SDKRetryCount records the retried AWS SDK attempts for one (service, region,
 // error_class) triple during a claim. Only attempts that the SDK retryer
@@ -150,8 +153,9 @@ func readRetryCounterFrom(ctx context.Context) *atomic.Int64 {
 // after every operation completes (recovered or failed) without replacing the
 // SDK HTTP client (*awshttp.BuildableClient) or wrapping the SDK retryer.
 type sdkRetryObserver struct {
-	tally          *sdkRetryTally
-	fallbackRegion string
+	tally              *sdkRetryTally
+	fallbackRegion     string
+	credentialEndpoint bool
 }
 
 func (*sdkRetryObserver) ID() string { return sdkRetryObserverMiddlewareID }
@@ -166,7 +170,10 @@ func (o *sdkRetryObserver) HandleFinalize(
 	if !ok {
 		return out, metadata, err
 	}
-	service := normalizeSDKService(awsmiddle.GetServiceID(ctx))
+	service := retryServiceCredentialEndpoint
+	if !o.credentialEndpoint {
+		service = normalizeSDKService(awsmiddle.GetServiceID(ctx))
+	}
 	region := resolveSDKRegion(ctx, o.fallbackRegion)
 	for _, attempt := range results.Results {
 		if !attempt.Retried {
@@ -185,9 +192,27 @@ func (o *sdkRetryObserver) record(ctx context.Context, service, region, errorCla
 	if tally != nil {
 		tally.record(service, region, errorClass)
 	}
-	if counter := readRetryCounterFrom(ctx); counter != nil {
-		counter.Add(1)
+	// Credential-endpoint retries (container credentials, IMDS) may run lazily
+	// inside a service call's GetIdentity step while the caller's read counter
+	// is on ctx. Keep them in the claim-wide retry tally under
+	// service="credential_endpoint" without attributing them to the calling
+	// service's service read sdk_retries count.
+	if !o.credentialEndpoint {
+		if counter := readRetryCounterFrom(ctx); counter != nil {
+			counter.Add(1)
+		}
 	}
+}
+
+// isAWSServiceStack reports whether stack belongs to a generated AWS service
+// client rather than a non-service credential endpoint (container credentials
+// or EC2 IMDS). Generated AWS service clients always register
+// InterceptBeforeRetryLoop in Finalize and overwrite awsmiddle.GetServiceID;
+// container-credential and IMDS clients copy cfg.APIOptions without clearing
+// the caller's service metadata on ctx.
+func isAWSServiceStack(stack *smithymiddle.Stack) bool {
+	_, ok := stack.Finalize.Get((*smithyhttp.InterceptBeforeRetryLoop)(nil).ID())
+	return ok
 }
 
 // retryObserverOption returns an aws.Config.APIOptions mutator that installs
@@ -195,8 +220,13 @@ func (o *sdkRetryObserver) record(ctx context.Context, service, region, errorCla
 // Swap when already present keeps repeated stamping idempotent so retries are
 // never double-counted.
 func retryObserverOption(tally *sdkRetryTally, fallbackRegion string) func(*smithymiddle.Stack) error {
-	observer := &sdkRetryObserver{tally: tally, fallbackRegion: strings.TrimSpace(fallbackRegion)}
+	region := strings.TrimSpace(fallbackRegion)
 	return func(stack *smithymiddle.Stack) error {
+		observer := &sdkRetryObserver{
+			tally:              tally,
+			fallbackRegion:     region,
+			credentialEndpoint: !isAWSServiceStack(stack),
+		}
 		if _, exists := stack.Finalize.Get(observer.ID()); exists {
 			_, err := stack.Finalize.Swap(observer.ID(), observer)
 			return err

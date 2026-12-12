@@ -154,18 +154,13 @@ func (s retrySettings) newRetryer(backoff retry.BackoffDelayer) aws.Retryer {
 	})
 }
 
-// applyRetry installs the resolved retry policy on cfg. It also writes
-// cfg.RetryMaxAttempts and cfg.RetryMode: SDK clients re-apply
+// applyRetryWithContext installs the resolved retry policy and per-attempt
+// retry observer middleware on cfg without altering cfg.HTTPClient. It also
+// writes cfg.RetryMaxAttempts and cfg.RetryMode: SDK clients re-apply
 // cfg.RetryMaxAttempts on top of the retryer, so leaving an environment value
 // there would let AWS_MAX_ATTEMPTS override a configured ceiling. Every
 // config derived from the result (AssumeScopeRole copies it) keeps the
 // policy, and the STS clients built from it retry the same way.
-func applyRetry(cfg aws.Config, rc RetryConfig, backoff retry.BackoffDelayer) (aws.Config, retrySettings, error) {
-	return applyRetryWithContext(context.Background(), cfg, cfg.Region, rc, backoff)
-}
-
-// applyRetryWithContext installs the resolved retry policy and per-attempt
-// retry observer middleware on cfg without altering cfg.HTTPClient.
 func applyRetryWithContext(ctx context.Context, cfg aws.Config, fallbackRegion string, rc RetryConfig, backoff retry.BackoffDelayer) (aws.Config, retrySettings, error) {
 	settings, err := resolveRetrySettings(cfg, rc)
 	if err != nil {

@@ -53,19 +53,30 @@ observations` warning is different: every loader filters first, so that
 warning means a loader let an observation through and the fan-out guard
 caught it. Treat it as a bug to report.
 
-Each region's Inspector v2 vulnerability posture read also writes a `posture
-read` line with its duration, pages read, rows, `sdk_retries`, and outcome. A
+Every service read writes one `service read` line with `account_id`, `service`,
+`region`, `pass` (`initial` or `end_of_pass_retry`), `duration_ms`, `outcome`
+(`ok`, `optional_denial`, or the error class), `error_code`, and `sdk_retries`
+(the count of AWS SDK retry attempts during that read, `0` when every call
+succeeded or failed on its first attempt). Each region's Inspector v2
+vulnerability posture read adds one `posture read` line with `duration_ms`,
+`coverage_pages`, `finding_pages`, `rows`, `outcome` (`ok`, `optional_denial`,
+`truncated`, or `canceled`), `stop_reason`, `error_code`, and `sdk_retries`. A
 `truncated` outcome names why it stopped; see
 [Inspector v2 reads](../reference/configuration.md#inspector-v2-reads).
 
-Every `service read` and `posture read` line carries `sdk_retries`, the count
-of AWS SDK retry attempts during that read (`0` when every call succeeded or
-failed on its first attempt). When any SDK call in a claim retried (including
-STS credential exchanges and calls that recovered on a later attempt), the
-claim also logs one `aws sdk retries` line per non-zero `(service, region,
-error_class)` bucket with `account_id` and `retried_attempts`. See
+Whenever any AWS SDK call in a claim retries — whether it recovers on a later
+attempt or exhausts its attempts, and including STS credential exchanges and
+non-service credential endpoints — the claim logs one `aws sdk retries` line
+per non-zero `(service, region, error_class)` bucket with `account_id` and
+`retried_attempts`. Zero-retry claims emit no `aws sdk retries` lines.
+`error_class` is a closed vocabulary: `closed_connection` (`net.ErrClosed` /
+`use of closed network connection`), `throttled`, `timeout`, `transient_5xx`,
+`clock_skew`, `network_error`, or `other`. Retries against non-service
+credential endpoints (ECS/EKS container credentials and EC2 IMDS) are labeled
+`service: "credential_endpoint"` in `aws sdk retries` and are not attributed
+to the calling service's `service read` `sdk_retries` count. See
 [Retry and throttling](../reference/configuration.md#retry-and-throttling) for
-the bounded `error_class` values.
+retry policy tuning.
 
 An `ssm_host_inventory` read of a region with configured targets writes
 one `ssm host inventory poll` line: `account_id`, `service`, `region`,

@@ -26,12 +26,13 @@
 // same policy and carry the per-attempt retry observer middleware
 // (retry_signal.go) installed through aws.Config.APIOptions without replacing
 // the SDK's *awshttp.BuildableClient. Every retried SDK attempt (recovered or
-// exhausted) is counted by normalized service, region, and bounded error_class
-// (closed_connection, throttled, timeout, transient_5xx, clock_skew,
-// network_error, other), surfaced via Outcome.SDKRetries(), logged as one
-// "aws sdk retries" record per non-zero bucket at claim exit, and tallied as
-// sdk_retries on every "service read" and "posture read" line (0 when no
-// retries occurred). A service that still throttles is re-read once at the
+// exhausted) is counted by normalized service (with non-service container
+// credential and IMDS endpoint stacks labeled credential_endpoint), region, and
+// bounded error_class (closed_connection, throttled, timeout, transient_5xx,
+// clock_skew, network_error, other), surfaced via Outcome.SDKRetries(), logged
+// as one "aws sdk retries" record per non-zero bucket at claim exit, and
+// tallied as sdk_retries on every "service read" and "posture read" line (0
+// when no service retries occurred). A service that still throttles is re-read once at the
 // end of its region's pass when the claim budget allows, and a spent budget
 // degrades the claim to a partial result instead of failing it.
 //
