@@ -43,6 +43,9 @@ type regionDrop struct {
 	firstARN    string
 	pagesRead   int
 	pageLimit   int
+	// claimRegions rides into the built warning before its payload is
+	// sized, so the bounded forms account for the attribute.
+	claimRegions []string
 }
 
 // boundPosturePayloadRows drops rows over maxPayloadBytes, marks kept rows
@@ -86,7 +89,7 @@ func (o *Outcome) boundPosturePayloadRows(maxPayloadBytes int, collectorInstance
 			region := strings.TrimSpace(cut.row.Boundary.Region)
 			entry, ok := agg[region]
 			if !ok {
-				entry = &regionDrop{region: region, accountID: cut.row.Boundary.AccountID}
+				entry = &regionDrop{region: region, accountID: cut.row.Boundary.AccountID, claimRegions: o.claimRegions}
 				if cut.regionIndex >= 0 && cut.regionIndex < len(o.postureRegions) {
 					r := o.postureRegions[cut.regionIndex]
 					entry.pagesRead, entry.pageLimit = r.findingPages, r.findingPageLimit
@@ -241,6 +244,10 @@ func mergeRegionDrop(existing collector.WarningObservation, d *regionDrop) *regi
 		region: d.region, accountID: existing.Boundary.AccountID,
 		firstType: d.firstType, firstID: d.firstID, firstARN: d.firstARN,
 		pagesRead: d.pagesRead, pageLimit: d.pageLimit, maxObserved: d.maxObserved,
+		claimRegions: d.claimRegions,
+	}
+	if len(out.claimRegions) == 0 {
+		out.claimRegions = claimRegionsFromAttributes(existing.Attributes)
 	}
 	if out.region == "" {
 		out.region = strings.TrimSpace(existing.Boundary.Region)
@@ -334,6 +341,7 @@ func buildRegionWarning(d *regionDrop, maxPayloadBytes, level int) collector.War
 		"dropped_count": d.count, "max_payload_bytes": maxPayloadBytes,
 		"max_observed_payload_bytes": d.maxObserved,
 	}
+	stampClaimRegions(attrs, d.claimRegions)
 	msg := fmt.Sprintf("inspector2/%s dropped %d posture row(s) exceeding payload budget %d bytes", d.region, d.count, maxPayloadBytes)
 	if level == 0 {
 		attrs["pages_read"], attrs["page_limit"] = d.pagesRead, d.pageLimit
