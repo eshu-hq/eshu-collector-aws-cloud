@@ -5,6 +5,7 @@ package live
 
 import (
 	"slices"
+	"strings"
 
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
@@ -50,7 +51,7 @@ func (o Outcome) factsWithoutPosture() int {
 // the transitional partial warning.
 func (o Outcome) postureSignalFacts() int {
 	n := o.postureWarnings
-	if n > 0 && len(o.Warnings) == o.postureWarningLines {
+	if o.postureWarningLines > 0 && len(o.Warnings) == o.postureWarningLines {
 		n++
 	}
 	return n
@@ -101,8 +102,19 @@ func (o *Outcome) boundPostureRows(accountID string, limit int) int {
 
 // markPostureRecordBudget marks one kept row of a region that lost rows.
 func markPostureRecordBudget(row *collector.VulnerabilityPostureObservation) {
-	reason := reasonRecordBudget
+	markPostureTruncated(row, reasonRecordBudget)
+}
+
+// markPostureTruncated marks one kept row of a region that lost rows to a
+// claim budget. Marking with a reason the row already carries is a no-op,
+// so re-measuring marked rows never grows the reason.
+func markPostureTruncated(row *collector.VulnerabilityPostureObservation, reason string) {
 	if row.Truncated != nil && *row.Truncated && row.ScanStatusReason != "" {
+		for _, carried := range strings.Split(row.ScanStatusReason, ",") {
+			if carried == reason {
+				return
+			}
+		}
 		reason = row.ScanStatusReason + "," + reason
 	}
 	truncated := true

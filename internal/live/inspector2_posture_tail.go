@@ -37,12 +37,14 @@ const (
 	reasonCoverageReadError   = "COVERAGE_READ_ERROR_TRUNCATED"
 	reasonFindingsReadError   = "FINDINGS_READ_ERROR_TRUNCATED"
 	reasonRecordBudget        = "RECORD_BUDGET_TRUNCATED"
+	reasonPayloadBudget       = "PAYLOAD_BUDGET_TRUNCATED"
 )
 
 // stop_reason values of the warning.
 const (
 	stopClaimDeadline = "claim_deadline"
 	stopRecordBudget  = "record_budget"
+	stopPayloadBudget = "payload_budget"
 	stopReadError     = "read_error"
 )
 

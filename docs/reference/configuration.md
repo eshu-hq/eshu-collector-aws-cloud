@@ -207,7 +207,8 @@ A claim whose facts pass `maxRecordsPerClaim` fails and commits nothing.
 The Inspector v2 vulnerability posture read does not cause that: its rows are
 cut to the room the other facts and the posture read's own warnings leave, and
 those warnings go above the budget when the other facts already fill it (see
-[Inspector v2 reads](#inspector-v2-reads)).
+[Inspector v2 reads](#inspector-v2-reads)). A single posture row over
+`maxPayloadBytes` is likewise dropped with a warning, never terminal.
 
 `maxPageBytes` needs a word of care. Its default, `4128768`, is the
 host's 4 MiB stdout cap minus 64 KiB of framing. Raise it only
@@ -323,7 +324,8 @@ Each region's Inspector v2 posture read adds one `posture read` line with
 `duration_ms`, `coverage_pages`, `finding_pages`, `rows`, `outcome` (`ok`,
 `optional_denial`, `truncated`, or `canceled`), `stop_reason`, and
 `error_code`. When rows are cut for the record budget, `posture rows cut to
-the record budget` reports `dropped_rows`.
+the record budget` reports `dropped_rows`; rows dropped over the payload
+limit log `posture rows dropped for the payload budget` the same way.
 
 ## Inspector v2 reads
 
@@ -379,10 +381,12 @@ and `scan_status: "TRUNCATED"`. A cut in `ListCoverage` means the findings
 were never read, so those rows carry zero finding counts. A canceled claim
 is not truncation: it fails.
 
-The posture read also does not fail a claim on `limits.maxRecordsPerClaim`.
-Its rows are cut to the room the other facts leave after the posture read's
-own warnings are reserved, and the rows that stay in a region that lost some
-are marked truncated too. The warnings the posture read raises
+The posture read also does not fail a claim on `limits.maxRecordsPerClaim`
+or, while a compact regional warning fits, on `limits.maxPayloadBytes`. Its
+rows are cut to the room the other facts leave after the posture read's own
+warnings are reserved; rows over `maxPayloadBytes` drop under one bounded
+warning per region naming a sample of them; kept rows in such a region are
+marked truncated too. The warnings the posture read raises
 (`posture-truncated`; the page-limit, token-cycle, and denied `ListFindings`
 warnings below; and `inspector2-coverage-unavailable` for a denied
 `ListCoverage`), plus the partial-result warning when nothing else
@@ -390,17 +394,17 @@ caused one, may go above the budget when the other facts already fill it,
 rather than failing the claim. A claim whose other facts alone pass the budget
 still fails.
 
-Each region cut this way raises one `aws_warning` with `warning_kind:
-"loader_failed"`, `service_kind: "inspector2"`, and these attributes:
+Each region cut this way raises at most one `aws_warning` per region with `warning_kind: "loader_failed"` and `service_kind: "inspector2"`, and these attributes:
 
 | Attribute | Value |
 |---|---|
 | `effect` | `posture-truncated` |
 | `error_code` | the reason below, also in the rows' `scan_status_reason` |
-| `stream` | `coverage` or `findings` (`findings` for the record budget) |
-| `stop_reason` | `claim_deadline`, `read_error`, or `record_budget` |
+| `stream` | `coverage` or `findings` (`findings` for the record and payload budgets) |
+| `stop_reason` | `claim_deadline`, `read_error`, `record_budget`, or `payload_budget` |
 | `pages_read`, `page_limit` | pages read from that stream, and its configured page limit |
-| `operation`, `resource` | `ListCoverage` or `ListFindings`, and `region:<region>` |
+| `operation`, `resource` | `ListCoverage` or `ListFindings`, and `region:<region>` (the capped row when one row dropped for the payload limit) |
+| `reason`, `dropped_count`, `dropped_resources`, `max_payload_bytes`, `max_observed_payload_bytes` | for `payload_budget` only: `payload_budget`, the count, first 5 `<type>:<id>` capped at 128 chars, and sizes; a single drop also sets `resource_type`, `resource_id`, `payload_bytes`, and `resource_arn` (when known, capped at 128 chars) |
 | `aws_error_code` | for `read_error` only, the error code of the failed call |
 
 | Reason | `error_class` | When |
@@ -410,8 +414,9 @@ Each region cut this way raises one `aws_warning` with `warning_kind:
 | `COVERAGE_READ_ERROR_TRUNCATED` | the error's own class | `ListCoverage` failed |
 | `FINDINGS_READ_ERROR_TRUNCATED` | the error's own class | the findings fold failed |
 | `RECORD_BUDGET_TRUNCATED` | `loader_error` | the rows did not fit in `maxRecordsPerClaim` |
+| `PAYLOAD_BUDGET_TRUNCATED` | `loader_error` | a row's payload passed `maxPayloadBytes`; that row was dropped |
 
-A row can carry two reasons, comma separated. A page limit, a repeated
+A row can carry more than one reason, comma separated. A page limit, a repeated
 token, or a denied posture `ListFindings` also marks rows truncated, with the
 existing `pagination-cap-truncated`, `pagination-token-cycle`, or
 `inspector2-findings-unavailable` warning; none of those raises

@@ -6,6 +6,7 @@ package live
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"log/slog"
 	"math"
 	"sort"
 	"strings"
@@ -27,6 +28,33 @@ import (
 // silently shifting what freshness compares.
 func AppendOutcomeFacts(result sdk.Result, outcome Outcome, sourceURI string, limits collector.ResourceUse) (sdk.Result, string, error) {
 	var err error
+	// Measure posture payloads once more with the claim instance the
+	// appender stamps: a row the collection pass sized without it can land
+	// a few bytes over the limit here. Dropping it now, before the record
+	// headroom below is counted, keeps its warning committable, and a claim
+	// that was otherwise complete turns partial so the warning emits.
+	var droppedPayload int
+	if result.State == sdk.ResultComplete || result.State == sdk.ResultPartial {
+		droppedPayload = outcome.boundPosturePayloadRows(limits.MaxPayloadBytes, result.Claim.InstanceID)
+	}
+	// Captured before the flip: a claim that turns partial here has no
+	// transitional partial warning in result.Facts, so it earns no room
+	// for one (postureSignalFacts would grant a phantom fact).
+	turnedPartial := droppedPayload > 0 && result.State == sdk.ResultComplete
+	if droppedPayload > 0 {
+		maxPayloadBytes := limits.MaxPayloadBytes
+		if maxPayloadBytes <= 0 {
+			maxPayloadBytes = collector.DefaultResourceUse().MaxPayloadBytes
+		}
+		slog.Default().Warn("posture rows dropped for the payload budget",
+			"dropped_rows", droppedPayload, "max_payload_bytes", maxPayloadBytes)
+	}
+	if turnedPartial {
+		result.State = sdk.ResultPartial
+		result.Statuses = append(result.Statuses, sdk.Status{
+			Class: sdk.StatusWarning, Partial: true, FactCount: len(result.Facts),
+		})
+	}
 	// The posture read adds facts the claim would not otherwise carry: its denial
 	// and truncation warnings and, when nothing else is degraded, the partial
 	// warning. They get room above the record budget, so a claim is terminal only
@@ -35,8 +63,12 @@ func AppendOutcomeFacts(result sdk.Result, outcome Outcome, sourceURI string, li
 	if limits.MaxRecordsPerClaim <= 0 {
 		limits.MaxRecordsPerClaim = collector.DefaultResourceUse().MaxRecordsPerClaim
 	}
+	signalFacts := outcome.postureSignalFacts()
+	if turnedPartial {
+		signalFacts = outcome.postureWarnings
+	}
 	// The min keeps an effectively unlimited budget from overflowing.
-	limits.MaxRecordsPerClaim += min(outcome.postureSignalFacts(), math.MaxInt-limits.MaxRecordsPerClaim)
+	limits.MaxRecordsPerClaim += min(signalFacts, math.MaxInt-limits.MaxRecordsPerClaim)
 	if result, err = collector.AppendLiveResources(result, outcome.Resources, sourceURI, limits); err != nil {
 		return result, "", err
 	}
