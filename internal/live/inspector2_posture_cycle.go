@@ -91,6 +91,24 @@ func (s postureStall) matches(shard postureShard, watermark, spillWatermark stri
 	return s.count > 0 && s.shard == shard && s.watermark == watermark && s.spillWatermark == spillWatermark
 }
 
+func (s postureStall) preserve(shard postureShard, watermark, spillWatermark string) postureStall {
+	if s.matches(shard, watermark, spillWatermark) {
+		return s
+	}
+	return postureStall{}
+}
+
+func advanceWatermarkKeys(keys []string, prior string, done func(string) bool) (watermark string, moved, stopped bool) {
+	watermark = prior
+	for _, key := range keys {
+		if !done(key) {
+			return watermark, moved, true
+		}
+		watermark, moved = key, true
+	}
+	return watermark, moved, false
+}
+
 // postureCycleCursor is the parsed on-disk cycle cursor. It persists
 // the writing claim's start-of-claim state (start*, plus origin and the
 // shards done before it) separately from the next-work state (next*),
@@ -153,12 +171,20 @@ type shardRun struct {
 	candidatesExhausted bool
 	// visited: the shard's coverage was read (or its region fell back).
 	visited bool
+	// findingsComplete: the findings fold ended on its own (or was not
+	// needed); budgetStarved: findings truncated only because an
+	// earlier shard spent part of the shared page budget.
+	findingsComplete bool
+	budgetStarved    bool
 	// streamComplete: coverage and findings both ended on their own.
 	streamComplete bool
 	// complete: streamComplete and every key after the watermark taken.
 	complete bool
 	cut      bool
-	fallback bool
+	// ctxExpired: the shard cut because the claim context expired;
+	// never counts as a stall and never steps past.
+	ctxExpired bool
+	fallback   bool
 	// disabled: Inspector v2 is cleanly disabled in the shard region,
 	// so it counts done; skipped: the bounded read produced no tail
 	// for another reason, so it never counts done.
@@ -177,18 +203,21 @@ type shardRun struct {
 // postureCycleRun carries one claim's cycle state from the tail driver
 // to the cursor save after payload and record bounding.
 type postureCycleRun struct {
-	plan    postureCyclePlan
-	claims  int
-	runs    []shardRun
-	regions []string
+	plan       postureCyclePlan
+	claims     int
+	runs       []shardRun
+	regions    []string
+	ctxExpired bool
 }
 
 // planPostureCycle resolves the claim's start shard and watermark: the
 // persisted cursor's next state (its start state for a same-work
 // retry), else the seed-hashed shard, else the canonical start. The
 // shard list spans the configured regions, not the transient tails
-// subset, so a region with no tail this claim never moves the cursor
-// file or gets advanced past.
+// subset, so a region with no tail this claim never switches cursor
+// files; a cleanly disabled region steps past as done, while a failed
+// region preserves its shard and watermark on its first failure and
+// steps past as skipped after two consecutive failures at that head.
 func (c Collector) planPostureCycle(config Config, regions []string, now time.Time) postureCyclePlan {
 	shardRegions := config.Regions
 	if len(shardRegions) == 0 {
@@ -218,10 +247,10 @@ func (c Collector) planPostureCycle(config Config, regions []string, now time.Ti
 			plan.cycleSkippedBefore = cursor.startCycleSkipped
 			plan.sameWork = true
 		}
-		if cursor.prevCycleStartUnix > 0 {
-			plan.prevCycleStart = time.Unix(cursor.prevCycleStartUnix, 0).UTC()
-		}
 		if index := postureShardIndex(plan.shards, want); index >= 0 {
+			if cursor.prevCycleStartUnix > 0 {
+				plan.prevCycleStart = time.Unix(cursor.prevCycleStartUnix, 0).UTC()
+			}
 			plan.startIndex, plan.startWatermark = index, watermark
 			plan.claimsBefore = claims
 			plan.shardsDoneBefore = shardsDone
@@ -329,11 +358,12 @@ func (c Collector) finishPostureCycle(config Config, outcome *Outcome, payloadDr
 			stepPast(index)
 			continue
 		}
-		if shardRun.visited && shardRun.fallback {
-			// The region's full fold stands in for its shards this
-			// cycle; an incomplete or cut fold counts as skipped,
-			// never done, and never wedges healthy regions.
-			if shardRun.cut || !shardRun.complete {
+		shardDone := func(key string) bool { return done(shard, key) }
+		if shardRun.visited && shardRun.fallback && !shardRun.ctxExpired {
+			// Incomplete, cut, or record-budget-dropped fallback folds
+			// count as skipped, never done, and never wedge healthy regions.
+			dropped := slices.ContainsFunc(shardRun.candidates, func(key string) bool { return !shardDone(key) })
+			if shardRun.cut || !shardRun.complete || dropped {
 				skippedStuck = true
 			} else {
 				shardsDone++
@@ -342,51 +372,56 @@ func (c Collector) finishPostureCycle(config Config, outcome *Outcome, payloadDr
 			continue
 		}
 		if shardRun.visited && shardRun.stuck {
-			// Retried next cycle; later healthy shards still advance.
 			skippedStuck = true
 			stepPast(index)
 			continue
 		}
 		if !shardRun.visited {
 			next, nextWatermark, nextSpillWatermark, complete = shard, prior, priorSpill, false
+			if run.ctxExpired {
+				nextStall = plan.stall.preserve(shard, prior, priorSpill)
+			}
 			break
 		}
 		if shardRun.cut {
-			// A cut never advances; record the stall at this exact
-			// head so a second consecutive cut can step past.
+			// A cut never advances; expired context preserves any prior
+			// stall unchanged, otherwise record the stall for the next claim.
 			next, nextWatermark, nextSpillWatermark, complete = shard, prior, priorSpill, false
-			nextStall = postureStall{shard: shard, watermark: prior, spillWatermark: priorSpill, count: 1}
-			if plan.stall.matches(shard, prior, priorSpill) {
-				nextStall.count = plan.stall.count + 1
+			if shardRun.ctxExpired {
+				nextStall = plan.stall.preserve(shard, prior, priorSpill)
+			} else {
+				nextStall = postureStall{shard: shard, watermark: prior, spillWatermark: priorSpill, count: 1}
+				if plan.stall.matches(shard, prior, priorSpill) {
+					nextStall.count = plan.stall.count + 1
+				}
 			}
 			break
 		}
-		// A denied or capped stream still advances over the
-		// truncated rows it emitted, so resources past this
-		// claim's room are reached by later claims.
-		watermark := prior
-		stopped := false
-		for _, key := range shardRun.candidates {
-			if !done(shard, key) {
-				next, nextWatermark, nextSpillWatermark, complete, stopped = shard, watermark, priorSpill, false, true
-				break
-			}
-			watermark = key
-			progress = true
-		}
-		if stopped {
+		if shardRun.budgetStarved {
+			next, nextWatermark, nextSpillWatermark, complete = shard, prior, priorSpill, false
 			break
 		}
+		watermark, moved, stopped := advanceWatermarkKeys(shardRun.candidates, prior, shardDone)
+		progress = progress || moved
 		spillWatermark := priorSpill
-		for _, key := range shardRun.spillCandidates {
-			if !done(shard, key) {
-				next, nextWatermark, nextSpillWatermark, complete, stopped = shard, watermark, spillWatermark, false, true
-				break
-			}
-			spillWatermark = key
-			progress = true
+		if !stopped {
+			spillWatermark, moved, stopped = advanceWatermarkKeys(shardRun.spillCandidates, priorSpill, shardDone)
+			progress = progress || moved
 		}
 		if stopped {
+			if !progress {
+				switch {
+				case run.ctxExpired:
+					nextStall = plan.stall.preserve(shard, watermark, spillWatermark)
+				case plan.stall.matches(shard, watermark, spillWatermark):
+					skippedStuck = true
+					stepPast(index)
+					continue
+				default:
+					nextStall = postureStall{shard: shard, watermark: watermark, spillWatermark: spillWatermark, count: 1}
+				}
+			}
+			next, nextWatermark, nextSpillWatermark, complete = shard, watermark, spillWatermark, false
 			break
 		}
 		if !shardRun.candidatesExhausted || shardRun.spillLeftover > 0 {
@@ -394,9 +429,14 @@ func (c Collector) finishPostureCycle(config Config, outcome *Outcome, payloadDr
 			break
 		}
 		if !shardRun.streamComplete {
-			// Every resource was taken on an incomplete stream:
-			// done for this cycle, but the cycle stays stalled.
+			if run.ctxExpired && !progress {
+				nextStall = plan.stall.preserve(shard, watermark, spillWatermark)
+				next, nextWatermark, nextSpillWatermark, complete = shard, watermark, spillWatermark, false
+				break
+			}
 			skippedStuck = true
+			stepPast(index)
+			continue
 		}
 		shardsDone++
 		stepPast(index)

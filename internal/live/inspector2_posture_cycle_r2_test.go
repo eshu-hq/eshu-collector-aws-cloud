@@ -74,24 +74,32 @@ func TestPostureCycleDisabledRegionStepsPastCleanly(t *testing.T) {
 }
 
 // TestPostureCycleFailedBoundedRegionSkipsWithoutDone proves a region
-// whose bounded inspector2 read failed (no tail, not disabled) is
-// stepped past without being marked done, so the healthy region reads.
+// whose bounded inspector2 read fails (no tail, not disabled) halts on
+// its first transient failure and steps past without being marked done
+// on the second consecutive failure, so the healthy region reads.
 func TestPostureCycleFailedBoundedRegionSkipsWithoutDone(t *testing.T) {
 	t.Parallel()
 	fleet := newCycleFleet()
 	fleet.set("us-west-2", "AWS_EC2_INSTANCE", "i-w1")
 	regions := []string{"us-east-1", "us-west-2"}
+	failStub := func() *tailStub {
+		return layeredCycleStub(t, fleet, func(w http.ResponseWriter, _ *http.Request, call tailStubCall) bool {
+			if call.kind == "status" && call.region == "us-east-1" {
+				serveJSONError(t, w, http.StatusInternalServerError, "InternalServerException")
+				return true
+			}
+			return false
+		})
+	}
+	dir := t.TempDir()
+	first := runWithStub(t, tailClaim{regions: regions, rotation: cycleRotation(dir, "work-1")}, failStub())
+	if slices.Contains(postureIDs(first), "i-w1") {
+		t.Fatalf("claim 1 rows = %v, want halt on 1st failed region", postureIDs(first))
+	}
 	logs := &syncBuffer{}
-	stub := layeredCycleStub(t, fleet, func(w http.ResponseWriter, _ *http.Request, call tailStubCall) bool {
-		if call.kind == "status" && call.region == "us-east-1" {
-			serveJSONError(t, w, http.StatusInternalServerError, "InternalServerException")
-			return true
-		}
-		return false
-	})
-	outcome := runWithStub(t, tailClaim{regions: regions, logs: logs, rotation: cycleRotation(t.TempDir(), "work-1")}, stub)
-	if got := postureIDs(outcome); !slices.Contains(got, "i-w1") {
-		t.Fatalf("rows = %v, want west read past failed east bounded read", got)
+	second := runWithStub(t, tailClaim{regions: regions, logs: logs, rotation: cycleRotation(dir, "work-2")}, failStub())
+	if got := postureIDs(second); !slices.Contains(got, "i-w1") {
+		t.Fatalf("claim 2 rows = %v, want west read past persistently failed east", got)
 	}
 	requireLine(t, linesWithMessage(t, logs, "posture cycle"), map[string]any{"outcome": "stalled"})
 }

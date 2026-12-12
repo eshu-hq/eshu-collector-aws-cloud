@@ -75,7 +75,6 @@ func (a *inspector2PostureAccumulator) seedFromCoverageShard(
 	tally *foreignAccountTally,
 ) (coverageSeed, error) {
 	var seed coverageSeed
-	truncatedBefore := a.coverageTruncated
 	var nextToken *string
 	seenTokens := make(map[string]struct{})
 	seenKeys := make(map[string]struct{})
@@ -92,6 +91,7 @@ func (a *inspector2PostureAccumulator) seedFromCoverageShard(
 		if pages >= maxPages {
 			a.coverageTruncated = true
 			a.coverageTruncReason = "COVERAGE_PAGINATION_TRUNCATED"
+			seed.complete = false
 			seed.denials = append(seed.denials, newPaginationTruncatedDenial("ListCoverage", regionResource, maxPages))
 			break
 		}
@@ -149,6 +149,7 @@ func (a *inspector2PostureAccumulator) seedFromCoverageShard(
 		if _, dup := seenTokens[token]; dup {
 			a.coverageTruncated = true
 			a.coverageTruncReason = "COVERAGE_PAGINATION_TOKEN_CYCLE"
+			seed.complete = false
 			seed.denials = append(seed.denials, newPaginationTokenCycleDenial("ListCoverage", regionResource))
 			break
 		}
@@ -156,19 +157,18 @@ func (a *inspector2PostureAccumulator) seedFromCoverageShard(
 		nextToken = aws.String(token)
 	}
 	sort.Strings(seed.keys)
-	if a.coverageTruncated && !truncatedBefore {
-		seed.complete = false
-	}
 	return seed, nil
 }
 
 // regionCycle is one region's accumulation across its visited shards.
 type regionCycle struct {
-	acc, spill *inspector2PostureAccumulator
-	retries    atomic.Int64
-	denials    []optionalDenial
-	cut        *postureCut
-	fallback   bool
+	acc, spill     *inspector2PostureAccumulator
+	retries        atomic.Int64
+	denials        []optionalDenial
+	chargedDenials int
+	cut            *postureCut
+	fallback       bool
+	fallbackKeys   []string
 	// fallbackIncomplete: the fallback fold did not end on its own, so
 	// the claim is partial even though a complete fallback fold (the
 	// legacy denied-coverage posture) is not.
@@ -241,6 +241,7 @@ func (c Collector) readPostureTailsCycle(ctx context.Context, outcome *Outcome, 
 		c.logPostureRead(config.AccountID, region, time.Since(state.started), read, int(state.retries.Load()), err)
 	}
 	if room > 0 {
+		skippedRegions := make(map[string]bool)
 		for _, index := range plan.order() {
 			shard := plan.shards[index]
 			tail, hasTail := tailByRegion[shard.region]
@@ -251,14 +252,30 @@ func (c Collector) readPostureTailsCycle(ctx context.Context, outcome *Outcome, 
 						visited: true, disabled: true, streamComplete: true,
 						complete: true, candidatesExhausted: true,
 					}
-				} else {
-					// The bounded read failed or was budget-skipped:
-					// step past without marking done, so healthy
-					// regions still cycle and this one stays stalled.
+					continue
+				}
+				if ctx.Err() != nil {
+					run.runs[index] = shardRun{visited: true, cut: true, ctxExpired: true}
+					driverComplete = false
+					break
+				}
+				headWatermark, headSpill := "", ""
+				if index == plan.startIndex {
+					headWatermark, headSpill = plan.startWatermark, plan.startSpillWatermark
+				}
+				if skippedRegions[shard.region] || plan.stall.matches(shard, headWatermark, headSpill) {
+					// Second consecutive failure at this head: step past
+					// the failed region's shards without marking done, so
+					// healthy regions still advance.
+					skippedRegions[shard.region] = true
 					run.runs[index] = shardRun{visited: true, skipped: true}
 					driverComplete = false
+					continue
 				}
-				continue
+				// First transient failure: halt and preserve watermark.
+				run.runs[index] = shardRun{visited: true, cut: true}
+				driverComplete = false
+				break
 			}
 			if state, ok := states[shard.region]; ok && state.fallback {
 				// Already-fallback shards need no room or page
@@ -266,7 +283,7 @@ func (c Collector) readPostureTailsCycle(ctx context.Context, outcome *Outcome, 
 				// when the fallback fold filled the room.
 				state.lastType = shard.awsType
 				run.runs[index] = shardRun{
-					visited: true, fallback: true,
+					visited: true, fallback: true, candidates: state.fallbackKeys,
 					streamComplete: !state.fallbackIncomplete, complete: !state.fallbackIncomplete,
 				}
 				if state.fallbackIncomplete {
@@ -304,7 +321,10 @@ func (c Collector) readPostureTailsCycle(ctx context.Context, outcome *Outcome, 
 			if index == plan.startIndex {
 				headWatermark, headSpill = plan.startWatermark, plan.startSpillWatermark
 			}
-			if shardRun.visited && !shardRun.complete && !shardRun.fallback {
+			if !shardRun.cut && !shardRun.fallback && !shardRun.denied && !shardRun.findingsComplete && !freshBudget {
+				shardRun.budgetStarved = true
+			}
+			if ctx.Err() == nil && shardRun.visited && !shardRun.complete && !shardRun.fallback {
 				switch {
 				case shardRun.cut && shardRun.denied:
 					// A permanent read error does no better on a
@@ -316,8 +336,9 @@ func (c Collector) readPostureTailsCycle(ctx context.Context, outcome *Outcome, 
 					// first cut, however long the cycle has run,
 					// never steps past.
 					shardRun.stuck = true
-				case !shardRun.cut && !progress && !shardRun.streamComplete && (shardRun.denied || freshBudget || shardRun.candidatesExhausted):
-					// Denied or capped with zero forward progress:
+				case !shardRun.cut && !progress && !shardRun.streamComplete && !shardRun.budgetStarved:
+					// Denied, coverage-capped, or fresh-budget
+					// findings-capped with zero forward progress:
 					// no later claim of this cycle can advance it.
 					// With progress it advances instead (the finish
 					// step moves the watermark over its rows).
@@ -335,12 +356,16 @@ func (c Collector) readPostureTailsCycle(ctx context.Context, outcome *Outcome, 
 				}
 			case shardRun.stuck:
 				driverComplete = false
+			case shardRun.budgetStarved:
+				driverComplete = false
+				halt = true
 			case shardRun.cut || !visited:
 				driverComplete = false
 				halt = true
 			case !shardComplete && !shardRun.streamComplete && progress && shardRun.candidatesExhausted && shardRun.spillLeftover == 0:
-				// Denied or capped, but every resource was taken:
-				// done for this cycle (stalled), read on.
+				// Denied or capped (not shared-budget starved),
+				// and every resource was taken: step past for
+				// this cycle (stalled), read on.
 				driverComplete = false
 			case !shardComplete:
 				driverComplete = false
@@ -358,6 +383,7 @@ func (c Collector) readPostureTailsCycle(ctx context.Context, outcome *Outcome, 
 	} else {
 		driverComplete = false
 	}
+	run.ctxExpired = ctx.Err() != nil
 	for _, state := range states {
 		if state.leftoverSpill > 0 || state.fallbackIncomplete || state.cut != nil {
 			driverComplete = false

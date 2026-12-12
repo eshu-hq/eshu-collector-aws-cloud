@@ -38,8 +38,12 @@ func (c Collector) readPostureShard(
 	ctx = contextWithReadRetryCounter(ctx, &state.retries)
 	client := awsinspector2.NewFromConfig(reader.cfg)
 	state.lastType = shard.awsType
+	state.spill.entries = make(map[string]*inspector2PostureEntry)
 	if state.fallback {
-		*run = shardRun{visited: true, fallback: true, streamComplete: !state.fallbackIncomplete, complete: !state.fallbackIncomplete}
+		*run = shardRun{
+			visited: true, fallback: true, candidates: state.fallbackKeys,
+			streamComplete: !state.fallbackIncomplete, complete: !state.fallbackIncomplete,
+		}
 		return true, true, nil
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
@@ -50,7 +54,7 @@ func (c Collector) readPostureShard(
 		cut.pagesRead, cut.pageLimit = state.acc.coveragePages, cfg.effectiveMaxCoveragePages()
 		state.acc.markCoverageTruncated(cut.reason)
 		state.cut = &cut
-		*run = shardRun{visited: true, cut: true}
+		*run = shardRun{visited: true, cut: true, ctxExpired: true}
 		return true, false, nil
 	}
 	watermark, spillWatermark := "", ""
@@ -60,6 +64,7 @@ func (c Collector) readPostureShard(
 	}
 	seed, seedErr := state.acc.seedFromCoverageShard(ctx, client, cfg, shard.awsType, watermark, tally)
 	state.denials = append(state.denials, seed.denials...)
+	state.chargeDenials(room)
 	if seedErr != nil {
 		cut, canceled := cutPosture(ctx, postureStreamCoverage, seedErr)
 		if canceled != nil {
@@ -68,24 +73,57 @@ func (c Collector) readPostureShard(
 		cut.pagesRead, cut.pageLimit = state.acc.coveragePages, cfg.effectiveMaxCoveragePages()
 		state.acc.markCoverageTruncated(cut.reason)
 		state.cut = &cut
-		*run = shardRun{visited: true, cut: true, denied: shardCutIsPermanent(cut)}
+		*run = shardRun{visited: true, cut: true, denied: shardCutIsPermanent(cut), ctxExpired: ctx.Err() != nil}
 		return true, false, nil
 	}
 	if seed.denied {
 		state.fallback = true
 		*run = shardRun{visited: true, fallback: true}
+		before := make(map[string]struct{}, len(state.acc.entries))
+		for key := range state.acc.entries {
+			before[key] = struct{}{}
+		}
 		// The fallback fold keeps the legacy per-region allowance: it
 		// replaces the region's whole posture read, so it must not
 		// draw from (or be starved by) the claim-wide shard budget.
 		fallbackBudget := cfg.effectiveMaxFindingPages()
 		denials, foldComplete, foldErr := inspector2FoldFindingsMode(ctx, client, reader.identity, cfg, state.acc, tally, "", &fallbackBudget)
 		state.denials = append(state.denials, denials...)
-		state.fallbackIncomplete = !foldComplete || foldErr != nil
-		// Account the fold's rows before any fold-error return, a
-		// cancellation included, so room and the cycle row counts in
-		// the posture read line never leak them.
-		state.sliceRows = len(state.acc.entries)
-		*room = max(0, *room-len(state.acc.entries))
+		state.chargeDenials(room)
+		var newKeys []string
+		for key, entry := range state.acc.entries {
+			if _, existed := before[key]; existed {
+				continue
+			}
+			if findingAccountIsForeign(entry.accountID, state.acc.identity.AccountID) {
+				delete(state.acc.entries, key)
+				tally.skipPosture()
+				continue
+			}
+			newKeys = append(newKeys, key)
+		}
+		sort.Strings(newKeys)
+		trimmed := false
+		if len(newKeys) > *room {
+			for _, key := range newKeys[*room:] {
+				delete(state.acc.entries, key)
+			}
+			newKeys = newKeys[:*room]
+			trimmed = true
+		}
+		var ownKeys []string
+		for _, key := range newKeys {
+			if entry := state.acc.entries[key]; entry != nil && (entry.region == "" || entry.region == state.acc.region) {
+				ownKeys = append(ownKeys, key)
+			}
+		}
+		state.fallbackKeys = ownKeys
+		state.fallbackIncomplete = !foldComplete || foldErr != nil || trimmed
+		// Account only this shard's newly added rows before any
+		// fold-error return, a cancellation included, so room and the
+		// cycle row counts in the posture read line never leak them.
+		state.sliceRows += len(newKeys)
+		*room -= len(newKeys)
 		if foldErr != nil {
 			cut, canceled := cutPosture(ctx, postureStreamFindings, foldErr)
 			if canceled != nil {
@@ -96,11 +134,13 @@ func (c Collector) readPostureShard(
 			state.cut = &cut
 			run.cut = true
 			run.denied = shardCutIsPermanent(cut)
+			run.ctxExpired = ctx.Err() != nil
 		}
 		if findingsDenied(denials) {
 			run.denied = true
 		}
-		run.streamComplete, run.complete = foldComplete, foldComplete
+		run.candidates = ownKeys
+		run.streamComplete, run.complete = !state.fallbackIncomplete, !state.fallbackIncomplete
 		return true, foldErr == nil, nil
 	}
 
@@ -119,17 +159,21 @@ func (c Collector) readPostureShard(
 		}
 	}
 	streamComplete := seed.complete
+	findingsComplete := true
 	denied := false
 	if take > 0 || *room > 0 {
 		if *pageBudget <= 0 {
 			streamComplete = false
+			findingsComplete = false
 		} else {
 			state.acc.admitKeys, state.acc.spill = candidateSet, state.spill
 			denials, foldComplete, foldErr := inspector2FoldFindingsMode(ctx, client, reader.identity, cfg, state.acc, tally, shard.awsType, pageBudget)
 			state.acc.admitKeys, state.acc.spill = nil, nil
 			state.denials = append(state.denials, denials...)
+			state.chargeDenials(room)
 			denied = findingsDenied(denials)
 			if foldErr != nil {
+				state.spill.entries = make(map[string]*inspector2PostureEntry)
 				// Account the candidates this shard folded before
 				// any return, so room and the posture read row
 				// counts include them.
@@ -147,15 +191,17 @@ func (c Collector) readPostureShard(
 					visited: true, cut: true, candidates: candidates,
 					candidatesExhausted: take == len(seed.keys),
 					denied:              shardCutIsPermanent(cut),
+					ctxExpired:          ctx.Err() != nil,
 				}
 				return true, false, nil
 			}
+			findingsComplete = foldComplete
 			streamComplete = streamComplete && foldComplete
 		}
 	}
-	spillKeys, spillLeftover := state.admitSpill(*room-take, spillWatermark)
+	spillKeys, spillLeftover := state.admitSpill(max(0, *room-take), spillWatermark, tally)
 	admitted := len(spillKeys)
-	*room -= take + admitted
+	*room = max(0, *room-take-admitted)
 	state.shardRows += take
 	state.sliceRows += take + admitted
 	complete = streamComplete && take == len(seed.keys) && spillLeftover == 0
@@ -163,25 +209,40 @@ func (c Collector) readPostureShard(
 		visited: true, candidates: candidates,
 		spillCandidates: spillKeys, spillLeftover: spillLeftover,
 		candidatesExhausted: take == len(seed.keys),
+		findingsComplete:    findingsComplete,
 		streamComplete:      streamComplete, complete: complete, denied: denied,
 	}
 	return true, complete, nil
 }
 
+// chargeDenials subtracts newly-added unique denial warnings for this
+// region from room, matching the deduped warnings recordPostureRead emits.
+func (s *regionCycle) chargeDenials(room *int) {
+	unique := len(dedupeDenials(s.denials))
+	if delta := unique - s.chargedDenials; delta > 0 {
+		s.chargedDenials = unique
+		*room = max(0, *room-delta)
+	}
+}
+
 // admitSpill moves up to room finding-only entries after the spill
 // watermark from the spill accumulator into the region's rows, in key
-// order, and counts the rest as leftover. Finding-only keys sort after
-// the covered candidates in the shard's progression: the spill
-// watermark advances over the admitted keys and the shard stays open
-// while leftover remains, so a later claim resumes the spill instead
-// of re-emitting its first rows forever. It returns the admitted keys
-// and the leftover count for this shard.
-func (s *regionCycle) admitSpill(room int, spillWatermark string) ([]string, int) {
+// order, and counts the rest as leftover. Foreign-account entries are
+// filtered and tallied, and cross-region entries are skipped, mirroring
+// seedFromCoverageShard so they never wedge spillWatermark.
+func (s *regionCycle) admitSpill(room int, spillWatermark string, tally *foreignAccountTally) ([]string, int) {
 	if len(s.spill.entries) == 0 {
 		return nil, 0
 	}
 	keys := make([]string, 0, len(s.spill.entries))
-	for key := range s.spill.entries {
+	for key, entry := range s.spill.entries {
+		if findingAccountIsForeign(entry.accountID, s.acc.identity.AccountID) {
+			tally.skipPosture()
+			continue
+		}
+		if entry.region != "" && entry.region != s.acc.region {
+			continue
+		}
 		if key <= spillWatermark {
 			continue
 		}
