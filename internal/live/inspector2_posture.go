@@ -61,6 +61,37 @@ type inspector2PostureAccumulator struct {
 	// coveragePages and findingPages count the pages read from each stream.
 	coveragePages int
 	findingPages  int
+	// admitKeys, when non-nil, restricts the findings fold to the posture
+	// cycle's candidate resource keys; findings for other resources fold
+	// into spill instead (or are skipped when spill is nil), so a cycle
+	// slice never grows past its candidates plus admitted spill.
+	admitKeys map[string]struct{}
+	spill     *inspector2PostureAccumulator
+}
+
+// postureIdentityKey is the sorted resource key of one posture identity:
+// its catalog resource type and ID. The posture cycle watermark is one of
+// these keys.
+func postureIdentityKey(id inspector2PostureIdentity) string {
+	return id.resourceType + "\x00" + id.resourceID
+}
+
+// admits reports whether the cycle candidate set admits one finding
+// resource: by its own key, by its ECR digest key (a digest-only coverage
+// candidate the finding then promotes), or because coverage already
+// seeded the entry.
+func (a *inspector2PostureAccumulator) admits(id inspector2PostureIdentity) bool {
+	key := postureIdentityKey(id)
+	if _, ok := a.admitKeys[key]; ok {
+		return true
+	}
+	if id.resourceType == inspector2ResourceTypeECRImage && id.imageDigest != "" {
+		if _, ok := a.admitKeys[inspector2ResourceTypeECRImage+"\x00"+id.imageDigest]; ok {
+			return true
+		}
+	}
+	_, seeded := a.entries[key]
+	return seeded
 }
 
 func newInspector2PostureAccumulator(region string, identity VerifiedIdentity) *inspector2PostureAccumulator {
@@ -103,15 +134,7 @@ func (a *inspector2PostureAccumulator) seedFromCoverage(
 	regionResource := "region:" + a.region
 	maxPages := cfg.effectiveMaxCoveragePages()
 
-	var filterCriteria *inspectortypes.CoverageFilterCriteria
-	if acct := strings.TrimSpace(a.identity.AccountID); acct != "" {
-		filterCriteria = &inspectortypes.CoverageFilterCriteria{
-			AccountId: []inspectortypes.CoverageStringFilter{{
-				Comparison: inspectortypes.CoverageStringComparisonEquals,
-				Value:      aws.String(acct),
-			}},
-		}
-	}
+	filterCriteria := coverageFilterCriteria(a.identity.AccountID, "")
 
 	for pages := 0; ; pages++ {
 		if pages >= maxPages {
@@ -221,7 +244,14 @@ func (a *inspector2PostureAccumulator) observeFinding(f inspectortypes.Finding) 
 		if !ok {
 			continue
 		}
-		entry := a.getOrCreateEntry(id)
+		target := a
+		if a.admitKeys != nil && !a.admits(id) {
+			if a.spill == nil {
+				continue
+			}
+			target = a.spill
+		}
+		entry := target.getOrCreateEntry(id)
 		dedupKey := entry.resourceType + "\x00" + entry.resourceID
 		if _, dup := seenOnFinding[dedupKey]; dup {
 			continue

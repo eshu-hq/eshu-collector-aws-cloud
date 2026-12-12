@@ -93,7 +93,34 @@
 // to the room maxRecordsPerClaim leaves, and the warnings the posture read
 // raises go above that budget when the other facts fill it
 // (inspector2_record_budget.go), so the posture read never ends a claim whose
-// other facts fit with record-budget-exceeded. Rows whose own payload passes
+// other facts fit with record-budget-exceeded.
+//
+// When the claim carries rotation state, as the command boundary always
+// wires, the posture reads as a cycle instead (inspector2_posture_cycle.go,
+// inspector2_posture_cycle_read.go): shards of sorted region by coverage
+// resource type (AWS_EC2_INSTANCE, AWS_ECR_CONTAINER_IMAGE,
+// AWS_LAMBDA_FUNCTION, MACHINE_IMAGE), each request filtered to the account
+// and that one type, taking covered resources in sorted key order after a
+// persistent resource watermark (never an AWS page marker or offset) up to
+// the same row room, under one claim-wide findings page budget. The cursor
+// (posture-cycle-<hash>.cursor in the snapshot directory) carries the
+// writing work item and its start like the rotation cursor, so a same-work
+// retry re-emits its slice; it is saved after payload and record bounding,
+// advancing only over surviving rows and payload-dropped oversized rows,
+// and never over a shard cut mid-stream. An account completing every shard
+// in one claim emits the one-pass rows cleanly and resets the cursor; any
+// other claim marks its slice rows TRUNCATED and warns every posture region
+// posture-truncated with stop_reason posture_cycle and error_code
+// POSTURE_CYCLE_PARTIAL (or the real cut reason), so core carries the rest.
+// A denied ListCoverage keeps the one-pass fold for that region without
+// advancing it. Without a surviving cursor the start shard is hashed from
+// the claim seed (zero seed: canonical), so deterministic completion needs
+// snapshot.dir to persist across consecutive claims of a scope. The posture
+// read log line gains cycle_type, cycle_slice_rows, cycle_shard_rows,
+// cycle_claims, cycle_age_seconds, and cycle_complete, and one claim-level
+// "posture cycle" line reports claims_in_cycle, cycle and oldest-row ages,
+// shards done of total, the next shard, and the outcome (advanced, stalled,
+// complete, or reset). The zero rotation config keeps the one-pass tail. Rows whose own payload passes
 // maxPayloadBytes drop the same way under one bounded warning per region
 // (inspector2_payload_budget.go: effect posture-truncated, reason and
 // stop_reason payload_budget, dropped_count, a capped dropped_resources

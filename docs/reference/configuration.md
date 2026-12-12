@@ -326,7 +326,13 @@ deadline lands mid-read, `claim budget exhausted during service read` names
 that service as `service_in_flight`, and each later `service not read` line
 repeats it. When posture rows are cut for the record or payload budget,
 `posture rows cut to the record budget` and `posture rows dropped for the
-payload budget` report `dropped_rows`.
+payload budget` report `dropped_rows`. The posture-cycle read (below) adds
+`cycle_type` (the last shard type read), `cycle_slice_rows`,
+`cycle_shard_rows`, `cycle_claims`, `cycle_age_seconds`, and `cycle_complete`
+to the `posture read` line, and one claim-level `posture cycle` line with
+`account_id`, `claims_in_cycle`, `cycle_age_seconds`,
+`oldest_row_age_seconds`, `shards_done`, `shards_total`, `next_region`,
+`next_type`, and `outcome` (`advanced`, `stalled`, `complete`, or `reset`).
 
 ## Inspector v2 reads
 
@@ -376,6 +382,31 @@ only for a region whose first read was recorded as read. Its `ListFindings`
 request is the unfiltered active findings of the account, and it never emits
 raw findings.
 
+On the largest accounts one claim cannot hold the whole posture, so the
+read runs as a posture cycle
+([#108](https://github.com/eshu-hq/eshu-collector-aws-cloud/issues/108),
+fixed): shards of region (alphabetical) by coverage resource type
+(`AWS_EC2_INSTANCE`, `AWS_ECR_CONTAINER_IMAGE`, `AWS_LAMBDA_FUNCTION`,
+`MACHINE_IMAGE`) read in order, each request filtered to the account and
+that one type, taking covered resources in sorted resource-key order after
+a persistent watermark up to the row room `limits.maxRecordsPerClaim`
+leaves. The watermark is a resource key, never an AWS page token or an
+offset, so coverage churn between claims skips nothing. A small account
+that completes every shard in one claim emits the same clean rows as the
+one-pass read. Any other claim is a cycle slice: its rows are marked
+truncated and every posture region raises the `posture-truncated` warning
+with `stop_reason: "posture_cycle"` and `error_code:
+"POSTURE_CYCLE_PARTIAL"`, so core carries the rows the claim did not
+refresh until their slice arrives. The cycle cursor
+(`posture-cycle-<hash>.cursor`) lives beside the claim-rotation cursor in
+the snapshot directory and carries the writing work item's identity, so a
+retry of the same work item re-emits the same slice instead of advancing.
+Deterministic progress therefore requires `snapshot.dir` to persist across
+consecutive claims of a scope (shared when more than one replica serves
+it); without a surviving cursor the start shard is hashed from the claim
+seed. A denied `ListCoverage` keeps the one-pass findings fold for that
+region and advances none of its shards.
+
 When the claim deadline, or any other read error, ends the posture read
 early, the claim keeps what it folded and marks those rows `truncated: true`
 and `scan_status: "TRUNCATED"`. A cut in `ListCoverage` means the findings
@@ -402,7 +433,7 @@ Each region cut this way raises at most one `aws_warning` per region with `warni
 | `effect` | `posture-truncated` |
 | `error_code` | the reason below, also in the rows' `scan_status_reason` |
 | `stream` | `coverage` or `findings` (`findings` for the record and payload budgets) |
-| `stop_reason` | `claim_deadline`, `read_error`, `record_budget`, or `payload_budget` |
+| `stop_reason` | `claim_deadline`, `read_error`, `record_budget`, `payload_budget`, or `posture_cycle` |
 | `pages_read`, `page_limit` | pages read from that stream, and its configured page limit |
 | `operation`, `resource` | `ListCoverage` or `ListFindings`, and `region:<region>` (the capped row when one row dropped for the payload limit) |
 | `reason`, `dropped_count`, `dropped_resources`, `max_payload_bytes`, `max_observed_payload_bytes` | for `payload_budget` only: `payload_budget`, the count, first 5 `<type>:<id>` capped at 128 chars, and sizes; a single drop also sets `resource_type`, `resource_id`, `payload_bytes`, and `resource_arn` (when known, capped at 128 chars) |
@@ -415,6 +446,7 @@ Each region cut this way raises at most one `aws_warning` per region with `warni
 | `COVERAGE_READ_ERROR_TRUNCATED` | the error's own class | `ListCoverage` failed |
 | `FINDINGS_READ_ERROR_TRUNCATED` | the error's own class | the findings fold failed |
 | `RECORD_BUDGET_TRUNCATED` | `loader_error` | the rows did not fit in `maxRecordsPerClaim` |
+| `POSTURE_CYCLE_PARTIAL` | `loader_error` | this claim read one slice of a multi-claim posture cycle; the rest follows on later claims |
 | `PAYLOAD_BUDGET_TRUNCATED` | `loader_error` | a row's payload passed `maxPayloadBytes`; that row was dropped |
 
 A row can carry more than one reason, comma separated. A page limit, a repeated
@@ -428,10 +460,15 @@ for the resources this claim did not reach"
 ([eshu-hq/eshu#12540](https://github.com/eshu-hq/eshu/issues/12540)). With a
 core that does not, a truncated read retracts the posture of the resources
 it did not reach. Core expires carried rows after
-`ESHU_AWS_CARRY_FORWARD_MAX_AGE`. The record-budget cut is deterministic:
-rows drop from the end, by region name in alphabetical order (the order the posture tail reads regions) and then by resource type and ID within a region, so the
-same tail rows drop each claim. Reading the complete posture of the largest
-accounts is not done yet
+`ESHU_AWS_CARRY_FORWARD_MAX_AGE`. The record-budget safety-net cut is
+deterministic: rows drop from the end, by region name in alphabetical order
+(the order the posture tail reads regions) and then by resource type and ID
+within a region. The posture cycle above is what keeps that from starving
+the same tail resources on every claim: each slice advances the watermark,
+so every covered resource is refreshed within a bounded number of claims
+(the `posture cycle` log line's `claims_in_cycle` and
+`oldest_row_age_seconds` say how long a full pass is taking; keep the
+oldest age well under `ESHU_AWS_CARRY_FORWARD_MAX_AGE`)
 ([#108](https://github.com/eshu-hq/eshu-collector-aws-cloud/issues/108)).
 
 ## Credentials, exactly as the code allows

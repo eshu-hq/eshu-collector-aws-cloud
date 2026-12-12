@@ -40,6 +40,7 @@ const (
 	reasonFindingsReadError   = "FINDINGS_READ_ERROR_TRUNCATED"
 	reasonRecordBudget        = "RECORD_BUDGET_TRUNCATED"
 	reasonPayloadBudget       = "PAYLOAD_BUDGET_TRUNCATED"
+	reasonPostureCycle        = "POSTURE_CYCLE_PARTIAL"
 )
 
 // stop_reason values of the warning.
@@ -48,6 +49,7 @@ const (
 	stopRecordBudget  = "record_budget"
 	stopPayloadBudget = "payload_budget"
 	stopReadError     = "read_error"
+	stopPostureCycle  = "posture_cycle"
 )
 
 // The two streams of a posture read, as the warning names them.
@@ -79,6 +81,13 @@ type postureRead struct {
 	// cut is nil when both streams were read to their end or to a page bound.
 	cut                         *postureCut
 	coveragePages, findingPages int
+	// Posture cycle signals for the posture read log line; zero on the
+	// legacy one-pass tail.
+	cycleType                      string
+	cycleSliceRows, cycleShardRows int
+	cycleClaims                    int
+	cycleAgeSeconds                int64
+	cycleComplete                  bool
 }
 
 // readInspector2Posture reads one region's posture: ListCoverage, then the fold
@@ -165,6 +174,9 @@ func postureTruncatedWarning(accountID, region string, cut postureCut) collector
 	if cut.stopReason == stopRecordBudget {
 		message = fmt.Sprintf("inspector2/%s vulnerability posture truncated: rows exceed the claim record budget", region)
 	}
+	if cut.stopReason == stopPostureCycle {
+		message = fmt.Sprintf("inspector2/%s vulnerability posture truncated: posture cycle slice, the rest follows on later claims", region)
+	}
 	attributes := map[string]any{
 		"operation": operation, "resource": "region:" + region, "effect": effectPostureTruncated,
 		"error_code": cut.reason, "stream": cut.stream, "pages_read": cut.pagesRead,
@@ -193,6 +205,9 @@ func (c Collector) readPostureTails(ctx context.Context, outcome *Outcome, confi
 	slices.SortStableFunc(tails, func(a, b postureTail) int {
 		return strings.Compare(a.region, b.region)
 	})
+	if len(tails) > 0 && postureCycleEnabled(config) {
+		return c.readPostureTailsCycle(ctx, outcome, config, tails, readers)
+	}
 	for _, tail := range tails {
 		reader := readers[tail.region]
 		start := time.Now()
@@ -226,6 +241,9 @@ func (c Collector) logPostureRead(accountID, region string, elapsed time.Duratio
 		"finding_pages", read.findingPages, "rows", len(read.postures),
 		"outcome", outcome, "stop_reason", stop, "error_code", code,
 		"sdk_retries", sdkRetries,
+		"cycle_type", read.cycleType, "cycle_slice_rows", read.cycleSliceRows,
+		"cycle_shard_rows", read.cycleShardRows, "cycle_claims", read.cycleClaims,
+		"cycle_age_seconds", read.cycleAgeSeconds, "cycle_complete", read.cycleComplete,
 	}
 	if outcome == readOutcomeOK || outcome == readOutcomeOptionalDenial {
 		log.Info("posture read", attrs...)

@@ -57,6 +57,24 @@ func (o Outcome) postureSignalFacts() int {
 	return n
 }
 
+// postureRowRoom is the number of posture rows that fit in limit facts
+// beside the rest of the claim, holding back one warning fact per region
+// that will warn (warnRegions) and, when the claim is not already partial
+// for another reason, the transitional partial warning. The posture cycle
+// slices to it before the tail reads, and boundPostureRows cuts to it as
+// the safety net after. It can go negative when the other facts alone fill
+// the budget.
+func (o Outcome) postureRowRoom(limit, warnRegions int) int {
+	if limit <= 0 {
+		limit = collector.DefaultResourceUse().MaxRecordsPerClaim
+	}
+	room := limit - o.factsWithoutPosture() - o.postureWarnings - warnRegions
+	if len(o.Warnings) == o.postureWarningLines {
+		room--
+	}
+	return room
+}
+
 // boundPostureRows drops the posture rows that do not fit in limit facts beside
 // the rest of the claim, marks every kept row of a region that lost rows as
 // truncated, and raises the region's warning when it has none. It returns the
@@ -71,16 +89,13 @@ func (o *Outcome) boundPostureRows(accountID string, limit int) int {
 	}
 	// Cutting rows makes the claim partial and warns every region that loses
 	// some, so room for both is held back before the rows are counted.
-	reserved := o.factsWithoutPosture() + o.postureWarnings
-	if len(o.Warnings) == o.postureWarningLines {
-		reserved++
-	}
+	warnRegions := 0
 	for _, region := range o.postureRegions {
 		if !region.warned && region.end > region.start {
-			reserved++
+			warnRegions++
 		}
 	}
-	keep := max(0, limit-reserved)
+	keep := max(0, o.postureRowRoom(limit, warnRegions))
 	o.VulnerabilityPostures = slices.Clip(o.VulnerabilityPostures[:keep])
 	for _, region := range o.postureRegions {
 		if region.end <= max(region.start, keep) {

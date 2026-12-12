@@ -134,6 +134,9 @@ type Outcome struct {
 	postureRegions      []postureRegion
 	postureWarnings     int
 	postureWarningLines int
+	// postureCycle is the posture cycle run of this claim, set by the
+	// cycle tail driver and consumed after bounding (finishPostureCycle).
+	postureCycle *postureCycleRun
 }
 
 func (c Collector) now() time.Time {
@@ -241,7 +244,12 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 	if outcome.readNothingFailure(ordinaryFailure) {
 		return Outcome{}, fmt.Errorf("live collection read nothing: %s", strings.Join(outcome.Warnings, "; "))
 	}
+	// The posture cycle advances past payload-dropped rows, so capture
+	// which rows each payload pass drops (record-budget drops do not
+	// advance).
+	beforePayload := postureRowKeySet(outcome.VulnerabilityPostures)
 	droppedPayload := outcome.boundPosturePayloadRows(config.Limits.MaxPayloadBytes, "")
+	payloadDropped := postureDroppedKeys(beforePayload, outcome.VulnerabilityPostures)
 	if droppedPayload > 0 {
 		maxPayloadBytes := config.Limits.MaxPayloadBytes
 		if maxPayloadBytes <= 0 {
@@ -255,7 +263,12 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 			"dropped_rows", dropped, "max_records_per_claim", config.Limits.MaxRecordsPerClaim)
 		// RECORD_BUDGET_TRUNCATED marking can grow a kept row past the
 		// payload limit; bound again so the append pass sees clean rows.
-		if again := outcome.boundPosturePayloadRows(config.Limits.MaxPayloadBytes, ""); again > 0 {
+		beforeAgain := postureRowKeySet(outcome.VulnerabilityPostures)
+		again := outcome.boundPosturePayloadRows(config.Limits.MaxPayloadBytes, "")
+		for key := range postureDroppedKeys(beforeAgain, outcome.VulnerabilityPostures) {
+			payloadDropped[key] = struct{}{}
+		}
+		if again > 0 {
 			maxPayloadBytes := config.Limits.MaxPayloadBytes
 			if maxPayloadBytes <= 0 {
 				maxPayloadBytes = collector.DefaultResourceUse().MaxPayloadBytes
@@ -265,6 +278,7 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 		}
 	}
 	outcome.sdkRetries = retryTally.snapshot()
+	c.finishPostureCycle(config, &outcome, payloadDropped)
 	outcome.Report.GeneratedAt = c.now()
 	outcome.Report.Source = "aws-live:" + config.AccountID + "/" + strings.Join(config.Regions, ",")
 	return outcome, nil
