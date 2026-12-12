@@ -270,6 +270,16 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 	if dropped := outcome.boundPostureRows(config.AccountID, config.Limits.MaxRecordsPerClaim); dropped > 0 {
 		c.logger().Warn("posture rows cut to the record budget", "account_id", config.AccountID,
 			"dropped_rows", dropped, "max_records_per_claim", config.Limits.MaxRecordsPerClaim)
+		// RECORD_BUDGET_TRUNCATED marking can grow a kept row past the
+		// payload limit; bound again so the append pass sees clean rows.
+		if again := outcome.boundPosturePayloadRows(config.Limits.MaxPayloadBytes, ""); again > 0 {
+			maxPayloadBytes := config.Limits.MaxPayloadBytes
+			if maxPayloadBytes <= 0 {
+				maxPayloadBytes = collector.DefaultResourceUse().MaxPayloadBytes
+			}
+			c.logger().Warn("posture rows dropped for the payload budget", "account_id", config.AccountID,
+				"dropped_rows", again, "max_payload_bytes", maxPayloadBytes)
+		}
 	}
 	outcome.Report.GeneratedAt = c.now()
 	outcome.Report.Source = "aws-live:" + config.AccountID + "/" + strings.Join(config.Regions, ",")

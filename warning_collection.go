@@ -71,6 +71,33 @@ func AppendLiveWarnings(result sdk.Result, warnings []WarningObservation, source
 	return result, nil
 }
 
+// WarningPayloadBytes reports the encoded payload size of one warning as
+// AppendLiveWarnings measures it, without requiring a stamped boundary.
+func WarningPayloadBytes(w WarningObservation, collectorInstanceID string) (int, error) {
+	if strings.TrimSpace(collectorInstanceID) != "" {
+		w.Boundary.CollectorInstanceID = collectorInstanceID
+	}
+	attrs, err := snapshotResourceAttributes(w.Attributes)
+	if err != nil {
+		return 0, err
+	}
+	payload, err := factschema.EncodeAWSWarning(awsv1.Warning{
+		AccountID: w.Boundary.AccountID, Region: w.Boundary.Region,
+		ServiceKind:         resourceStringPointer(w.Boundary.ServiceKind),
+		CollectorInstanceID: resourceStringPointer(w.Boundary.CollectorInstanceID),
+		WarningKind:         w.WarningKind, ErrorClass: resourceStringPointer(w.ErrorClass),
+		Message: resourceStringPointer(w.Message), Attributes: attrs,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("encode aws warning payload: %w", err)
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return 0, fmt.Errorf("encode aws warning payload: %w", err)
+	}
+	return len(encoded), nil
+}
+
 // NewWarningFact creates a bounded aws_warning fact with operation, resource
 // and effect in its stable identity, preventing separate denied reads colliding.
 func NewWarningFact(w WarningObservation) (sdk.Fact, error) {

@@ -127,7 +127,7 @@ func TestOversizedPostureRowDroppedWithWarning(t *testing.T) {
 			t.Errorf("warning %s = %#v, want %#v", key, got, want)
 		}
 	}
-	if msg, _ := warnings[0].Payload["message"].(string); !strings.Contains(msg, "i-oversized") {
+	if msg, ok := warnings[0].Payload["message"].(string); !ok || !strings.Contains(msg, "i-oversized") {
 		t.Errorf("warning message = %q, want it to name i-oversized", msg)
 	}
 	for _, fact := range result.Facts {
@@ -137,7 +137,7 @@ func TestOversizedPostureRowDroppedWithWarning(t *testing.T) {
 		if fact.Payload["scan_status"] != "TRUNCATED" {
 			t.Errorf("kept posture scan_status = %#v, want TRUNCATED", fact.Payload["scan_status"])
 		}
-		if reason, _ := fact.Payload["scan_status_reason"].(string); !strings.Contains(reason, "PAYLOAD_BUDGET_TRUNCATED") {
+		if reason, ok := fact.Payload["scan_status_reason"].(string); !ok || !strings.Contains(reason, "PAYLOAD_BUDGET_TRUNCATED") {
 			t.Errorf("kept posture reason = %q, want PAYLOAD_BUDGET_TRUNCATED", reason)
 		}
 		raw, err := json.Marshal(fact.Payload)
@@ -209,18 +209,14 @@ func TestInspector2PosturePayloadCutInCollectReport(t *testing.T) {
 	if rows := postureRows(outcome); len(rows) != 0 {
 		t.Errorf("rows = %q, want every oversized row dropped", rows)
 	}
+	// One bounded warning per region; at a 1-byte limit even the compact
+	// warning cannot fit, so only the plain line (region + count) remains.
 	warnings := inspector2Warnings(outcome)
-	if len(warnings) != 2 {
-		t.Fatalf("warnings = %+v, want one per dropped row", warnings)
+	if len(warnings) != 0 {
+		t.Fatalf("warnings = %+v, want none that cannot fit 1 byte", warnings)
 	}
-	for _, warning := range warnings {
-		requireAttributes(t, warning.Attributes, map[string]any{
-			"effect": "posture-truncated", "stop_reason": "payload_budget",
-			"error_code": "PAYLOAD_BUDGET_TRUNCATED", "max_payload_bytes": 1,
-		})
-		if warning.Attributes["resource_id"] == nil || warning.Attributes["resource"] == "region:us-east-1" {
-			t.Errorf("warning attributes = %+v, want the dropped resource named", warning.Attributes)
-		}
+	if len(outcome.Warnings) == 0 || !strings.Contains(outcome.Warnings[len(outcome.Warnings)-1], "dropped 2 posture row(s)") {
+		t.Errorf("warnings lines = %q, want the bounded drop line", outcome.Warnings)
 	}
 	if len(outcome.SecurityFindings) == 0 {
 		t.Errorf("findings = 0, want the emission read kept")
