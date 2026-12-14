@@ -62,6 +62,8 @@ func TestListIAMListsRolesUsersPoliciesProfilesProviders(t *testing.T) {
 			serve(envelope("ListOpenIDConnectProviders", `<OpenIDConnectProviderList><member><Arn>arn:aws:iam::123456789012:oidc-provider/example.com</Arn></member></OpenIDConnectProviderList>`))
 		case "GetOpenIDConnectProvider":
 			serve(envelope("GetOpenIDConnectProvider", `<Url>https://example.com</Url><ClientIDList><member>sts.amazonaws.com</member></ClientIDList><ThumbprintList><member>abc123</member></ThumbprintList>`))
+		case "ListAccountAliases":
+			serve(envelope("ListAccountAliases", `<AccountAliases><member>acme-prod</member></AccountAliases><IsTruncated>false</IsTruncated>`))
 		default:
 			t.Errorf("unexpected IAM action %q", r.Form.Get("Action"))
 			w.WriteHeader(http.StatusBadRequest)
@@ -72,14 +74,14 @@ func TestListIAMListsRolesUsersPoliciesProfilesProviders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(records) != 5 {
-		t.Fatalf("record count = %d, want 5 (role, user, policy, profile, provider)", len(records))
+	if len(records) != 6 {
+		t.Fatalf("record count = %d, want 6 (role, user, policy, profile, provider, account alias)", len(records))
 	}
 	names := map[string]bool{}
 	for _, record := range records {
 		names[record.Name] = true
 	}
-	for _, want := range []string{"reader", "deployer", "team-boundary", "web", "example.com"} {
+	for _, want := range []string{"reader", "deployer", "team-boundary", "web", "example.com", "acme-prod"} {
 		if !names[want] {
 			t.Errorf("missing IAM record %q (got %v)", want, names)
 		}
@@ -96,6 +98,7 @@ func TestListIAMListsRolesUsersPoliciesProfilesProviders(t *testing.T) {
 		"team-boundary": {"aws_iam_policy", true},
 		"web":           {"aws_iam_instance_profile", true},
 		"example.com":   {"aws_iam_oidc_provider", true},
+		"acme-prod":     {catalog.ResourceTypeAWSAccount, true},
 	}
 	for _, record := range records {
 		home, ok := wantIAMHome[record.Name]
