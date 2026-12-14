@@ -216,7 +216,12 @@ func listIAM(ctx context.Context, cfg aws.Config, identity VerifiedIdentity) ([]
 		return nil, err
 	}
 	records = append(records, oidcRecords...)
-	return records, combineOptionalDenials(roleDenial, userDenial, oidcDenial)
+	aliasRecords, aliasDenial, err := listIAMAccountAliasRecord(ctx, client, region, identity)
+	if err != nil {
+		return nil, err
+	}
+	records = append(records, aliasRecords...)
+	return records, combineOptionalDenials(roleDenial, userDenial, oidcDenial, aliasDenial)
 }
 
 // listIAMOIDCProviderRecords enriches every listed provider with one
