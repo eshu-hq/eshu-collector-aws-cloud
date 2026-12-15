@@ -147,7 +147,7 @@ func guardDutyDetectorFindings(
 		OrderBy:       guarddutytypes.OrderByDesc,
 	}
 	if detectorCap <= 0 {
-		hasMore, denials, err := guardDutyDetectorHasAdditionalFindings(ctx, client, detectorID, criteria, sortCriteria)
+		hasMore, denials, err := guardDutyDetectorHasAdditionalFindings(ctx, client, detectorID, region, criteria, sortCriteria)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -157,152 +157,28 @@ func guardDutyDetectorFindings(
 		return nil, denials, nil
 	}
 
-	var denials []optionalDenial
-	var findingIDs []string
-	seenIDs := make(map[string]struct{})
-	seenTokens := make(map[string]struct{})
-	var nextToken *string
-	var capped bool
-
-	for pages := 0; ; pages++ {
-		if pages >= maxLivePaginationPages {
-			denials = append(denials, newPaginationTruncatedDenial("ListFindings", detectorID, maxLivePaginationPages))
-			break
-		}
-		remaining := detectorCap - len(findingIDs)
-		if remaining <= 0 {
-			break
-		}
-		pageSize := int32(guardDutyListFindingsPageSize)
-		if remaining < guardDutyListFindingsPageSize {
-			pageSize = int32(remaining + 1)
-		}
-		out, err := client.ListFindings(ctx, &awsguardduty.ListFindingsInput{
-			DetectorId:      aws.String(detectorID),
-			FindingCriteria: criteria,
-			SortCriteria:    sortCriteria,
-			MaxResults:      aws.Int32(pageSize),
-			NextToken:       nextToken,
-		})
-		if err != nil {
-			if code, denied := apiAccessDeniedCode(err); denied {
-				denials = append(denials, newPermissionDenial("ListFindings", detectorID, "guardduty-findings-unavailable", code))
-				return nil, denials, nil
-			}
-			return nil, nil, fmt.Errorf("guardduty list findings: %w", err)
-		}
-		for _, rawID := range out.FindingIds {
-			id := strings.TrimSpace(rawID)
-			if id == "" {
-				continue
-			}
-			if _, dup := seenIDs[id]; dup {
-				continue
-			}
-			if len(findingIDs) >= detectorCap {
-				capped = true
-				break
-			}
-			seenIDs[id] = struct{}{}
-			findingIDs = append(findingIDs, id)
-		}
-		token := strings.TrimSpace(aws.ToString(out.NextToken))
-		if capped {
-			break
-		}
-		if len(findingIDs) >= detectorCap {
-			if token != "" {
-				capped = true
-			}
-			break
-		}
-		if token == "" {
-			break
-		}
-		if _, dup := seenTokens[token]; dup {
-			denials = append(denials, newPaginationTokenCycleDenial("ListFindings", detectorID))
-			break
-		}
-		seenTokens[token] = struct{}{}
-		nextToken = aws.String(token)
+	reader := &guardDutyFindingReader{
+		client:     client,
+		lister:     &guardDutyFindingLister{criteria: criteria, sortCriteria: sortCriteria},
+		detectorID: detectorID,
+		region:     region,
+		identity:   identity,
+		cfg:        cfg,
+		sortBy:     sortCriteria,
+		cap:        detectorCap,
+		tally:      tally,
 	}
-
-	if len(findingIDs) == 0 {
-		return nil, denials, nil
-	}
-
-	findings := make([]collector.SecurityFindingObservation, 0, len(findingIDs))
-	var accessDenied bool
-	seenDedup := make(map[string]struct{}, len(findingIDs))
-	for start := 0; start < len(findingIDs); start += guardDutyGetFindingsBatchSize {
-		end := min(start+guardDutyGetFindingsBatchSize, len(findingIDs))
-		out, err := client.GetFindings(ctx, &awsguardduty.GetFindingsInput{
-			DetectorId:   aws.String(detectorID),
-			FindingIds:   findingIDs[start:end],
-			SortCriteria: sortCriteria,
-		})
-		if err != nil {
-			if code, denied := apiAccessDeniedCode(err); denied {
-				denials = append(denials, newPermissionDenial("GetFindings", detectorID, "guardduty-findings-unavailable", code))
-				accessDenied = true
-				break
-			}
-			return nil, nil, fmt.Errorf("guardduty get findings: %w", err)
-		}
-		for _, item := range out.Findings {
-			if findingAccountIsForeign(aws.ToString(item.AccountId), identity.AccountID) {
-				tally.skip()
-				continue
-			}
-			if cfg.MinSeverity != nil && !guardDutyFindingMeetsMinSeverity(item.Severity, *cfg.MinSeverity) {
-				continue
-			}
-			mapped, ok := mapGuardDutyFinding(item, detectorID, region, identity)
-			if !ok {
-				continue
-			}
-			if _, dup := seenDedup[mapped.DedupKey]; dup {
-				continue
-			}
-			seenDedup[mapped.DedupKey] = struct{}{}
-			findings = append(findings, mapped)
-		}
+	findings, denials, capped, err := reader.read(ctx)
+	if err != nil {
+		return nil, nil, err
 	}
 	budget.consume(len(findings))
-	if capped && !accessDenied {
-		// Even when min_severity filtering kept nothing, the cap cut
-		// the read: remaining findings were never evaluated. An
-		// access-denied batch already explains the loss on its own.
+	if capped {
+		// Even when min_severity filtering kept nothing, the cap cut the
+		// read: remaining findings were never evaluated.
 		denials = append(denials, guardDutyCapTruncatedDenial(detectorID, claimLimit))
 	}
 	return findings, denials, nil
-}
-
-func guardDutyDetectorHasAdditionalFindings(
-	ctx context.Context,
-	client *awsguardduty.Client,
-	detectorID string,
-	criteria *guarddutytypes.FindingCriteria,
-	sortCriteria *guarddutytypes.SortCriteria,
-) (bool, []optionalDenial, error) {
-	out, err := client.ListFindings(ctx, &awsguardduty.ListFindingsInput{
-		DetectorId:      aws.String(detectorID),
-		FindingCriteria: criteria,
-		SortCriteria:    sortCriteria,
-		MaxResults:      aws.Int32(1),
-	})
-	if err != nil {
-		if code, denied := apiAccessDeniedCode(err); denied {
-			return false, []optionalDenial{newPermissionDenial("ListFindings", detectorID, "guardduty-findings-unavailable", code)}, nil
-		}
-		return false, nil, fmt.Errorf("guardduty list findings: %w", err)
-	}
-	for _, rawID := range out.FindingIds {
-		if strings.TrimSpace(rawID) != "" {
-			return true, nil, nil
-		}
-	}
-	return strings.TrimSpace(aws.ToString(out.NextToken)) != "", nil, nil
 }
 
 func guardDutyCapTruncatedDenial(detectorID string, limit int) optionalDenial {
@@ -324,25 +200,13 @@ func guardDutyFindingMeetsMinSeverity(severity *float64, minSeverity float64) bo
 	return *severity >= minSeverity
 }
 
-func guardDutyFindingCriteria(cfg GuardDutyFindingsConfig, accountID string, now time.Time) *guarddutytypes.FindingCriteria {
-	criterion := map[string]guarddutytypes.Condition{
-		"service.archived": {Equals: []string{"false"}},
-	}
-	if strings.TrimSpace(accountID) != "" {
-		criterion["accountId"] = guardDutyAccountCondition(accountID)
-	}
-	if cfg.MinSeverity != nil && *cfg.MinSeverity > 0 {
-		floor := int64(math.Floor(*cfg.MinSeverity))
-		criterion["severity"] = guarddutytypes.Condition{GreaterThanOrEqual: aws.Int64(floor)}
-	}
-	if cfg.LookbackDays > 0 {
-		cutoff := now.UTC().AddDate(0, 0, -cfg.LookbackDays).UnixMilli()
-		criterion["updatedAt"] = guarddutytypes.Condition{GreaterThanOrEqual: aws.Int64(cutoff)}
-	}
-	return &guarddutytypes.FindingCriteria{Criterion: criterion}
+func mapGuardDutyFinding(f guarddutytypes.Finding, detectorID, region string, identity VerifiedIdentity) (collector.SecurityFindingObservation, bool) {
+	return mapGuardDutyFindingWithSample(f, detectorID, region, identity, guardDutySampleFlag(f))
 }
 
-func mapGuardDutyFinding(f guarddutytypes.Finding, detectorID, region string, identity VerifiedIdentity) (collector.SecurityFindingObservation, bool) {
+// mapGuardDutyFindingWithSample maps a finding using a sample flag the caller
+// already parsed, so the additionalInfo JSON is decoded once per finding.
+func mapGuardDutyFindingWithSample(f guarddutytypes.Finding, detectorID, region string, identity VerifiedIdentity, sample *bool) (collector.SecurityFindingObservation, bool) {
 	findingID := strings.TrimSpace(aws.ToString(f.Id))
 	findingType := strings.TrimSpace(aws.ToString(f.Type))
 	if findingID == "" || findingType == "" {
@@ -407,6 +271,7 @@ func mapGuardDutyFinding(f guarddutytypes.Finding, detectorID, region string, id
 		AffectedResources: guardDutyAffectedResources(f, partition, findingRegion, findingAccount),
 		ConsoleURL:        guardDutyFindingConsoleURL(partition, findingRegion, findingID),
 		SourceRecordID:    findingID,
+		IsSample:          sample,
 	}, true
 }
 

@@ -83,6 +83,7 @@ func guardDutyActionAndActor(f guarddutytypes.Finding, partition, accountID stri
 		actor.AccessKeyID = strPtrIfNonEmpty(aws.ToString(ak.AccessKeyId))
 		actor.PrincipalType = strPtrIfNonEmpty(firstNonBlankString(aws.ToString(ak.UserType), callerType))
 		actor.PrincipalARN = strPtrIfNonEmpty(guardDutyIAMPrincipalARN(ak, partition, accountID))
+		applyGuardDutySessionIdentity(&actor, ak)
 	} else if callerType != "" {
 		actor.PrincipalType = strPtrIfNonEmpty(callerType)
 	}
@@ -94,6 +95,7 @@ func guardDutyActionAndActor(f guarddutytypes.Finding, partition, accountID stri
 	}
 	var actorPtr *securityfindingv1.ActorSummary
 	if actor.PrincipalARN != nil || actor.PrincipalType != nil || actor.AccessKeyID != nil ||
+		actor.PrincipalID != nil || actor.RoleSessionName != nil || actor.UserName != nil ||
 		actor.RemoteIP != nil || actor.RemoteASN != nil || actor.RemoteCountry != nil || actor.UserAgent != nil {
 		actorPtr = &actor
 	}

@@ -33,6 +33,7 @@ var findingKeyCases = []findingKeyCase{
 	{"guardduty", "max_findings", "maxFindings", 7.0},
 	{"guardduty", "lookback_days", "lookbackDays", 14.0},
 	{"guardduty", "min_severity", "minSeverity", 4.0},
+	{"guardduty", "include_sample_findings", "includeSampleFindings", true},
 }
 
 // findingAlias is one spelling of a finding key: the object path holding it
