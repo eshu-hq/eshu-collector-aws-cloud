@@ -174,7 +174,10 @@ func criterionFor(t *testing.T, criteria map[string]any, key string) (map[string
 	if !ok {
 		return nil, false
 	}
-	cond, _ := raw.(map[string]any)
+	cond, ok := raw.(map[string]any)
+	if !ok {
+		t.Fatalf("criterion %q = %#v, want a condition map", key, raw)
+	}
 	return cond, true
 }
 
@@ -186,7 +189,10 @@ func TestGuardDutyDefaultCollectionSendsSampleExclusionAndDropsSamples(t *testin
 	if !ok {
 		t.Fatalf("ListFindings criteria %#v lack %q", criteria, sampleCriterionKey)
 	}
-	raw, _ := json.Marshal(cond)
+	raw, err := json.Marshal(cond)
+	if err != nil {
+		t.Fatalf("json.Marshal(sample criterion) error = %v", err)
+	}
 	if string(raw) != `{"notEquals":["true"]}` {
 		t.Fatalf("sample criterion = %s, want {\"notEquals\":[\"true\"]}", raw)
 	}

@@ -52,7 +52,7 @@ func applyGuardDutySessionIdentity(actor *securityfindingv1.ActorSummary, ak *gu
 // the principal id or user name. Both inputs are already trimmed.
 func guardDutyRoleSessionName(principalID, userName string) string {
 	if !strings.HasPrefix(principalID, "arn:") {
-		if idx := strings.IndexByte(principalID, ':'); idx >= 0 {
+		if idx := strings.IndexByte(principalID, ':'); idx > 0 {
 			if session := strings.TrimSpace(principalID[idx+1:]); session != "" {
 				return session
 			}

@@ -183,7 +183,7 @@ func TestGuardDutyActorSessionIdentityOnlyActorIsKept(t *testing.T) {
 	}
 	_, _, actor := guardDutyActionAndActor(f, "", "")
 	if actor == nil {
-		t.Fatal("actor = nil, want an actor carrying PrincipalID and RoleSessionName")
+		t.Fatal("actor = nil, want an actor carrying PrincipalID")
 	}
 	assertStrPtr(t, "PrincipalID", actor.PrincipalID, "AROA123456:alice@example.com")
 }
@@ -285,5 +285,16 @@ func TestMapGuardDutyFindingStampsIsSampleOnlyWhenReported(t *testing.T) {
 	realObs, ok := mapGuardDutyFinding(accessKeyFinding(ak, nil), "det-1", "us-east-1", identity)
 	if !ok || realObs.IsSample != nil {
 		t.Fatalf("realObs IsSample = %v (ok=%v), want nil", realObs.IsSample, ok)
+	}
+}
+
+func TestGuardDutyRoleSessionNameIgnoresLeadingColon(t *testing.T) {
+	t.Parallel()
+
+	if got := guardDutyRoleSessionName(":foo", ""); got != "" {
+		t.Fatalf("guardDutyRoleSessionName(\":foo\") = %q, want empty (no role id before the colon)", got)
+	}
+	if got := guardDutyRoleSessionName("AROA123:alice", ""); got != "alice" {
+		t.Fatalf("guardDutyRoleSessionName(AROA123:alice) = %q, want alice", got)
 	}
 }
