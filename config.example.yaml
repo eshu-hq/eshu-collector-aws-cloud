@@ -57,6 +57,7 @@ config:
 #      max_findings: 200
 #      min_severity: 4.0
 #      lookback_days: 30
+#      include_sample_findings: false
 #  securityhub:
 #    findings:
 #      max_findings: 200

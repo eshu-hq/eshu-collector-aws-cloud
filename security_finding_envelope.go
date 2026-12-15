@@ -49,6 +49,10 @@ type SecurityFindingObservation struct {
 	RemediationAction string
 	SourceURI         string
 	SourceRecordID    string
+	// IsSample reports whether the provider generated the finding as a
+	// synthetic sample. Nil means the provider did not report it; callers
+	// must never default it to false.
+	IsSample *bool
 }
 
 // NewSecurityFindingFact builds a deterministic, schema-validated
@@ -150,6 +154,7 @@ func NewSecurityFindingFact(observation SecurityFindingObservation) (sdk.Fact, e
 		InstalledVersion:    nonEmptyStringPtr(observation.InstalledVersion),
 		FixedVersion:        nonEmptyStringPtr(observation.FixedVersion),
 		RemediationAction:   nonEmptyStringPtr(observation.RemediationAction),
+		IsSample:            cloneBoolPtr(observation.IsSample),
 	}
 
 	payload, err := factschema.EncodeCloudSecurityFinding(finding)
@@ -244,15 +249,19 @@ func cloneActorSummary(in *securityfindingv1.ActorSummary) *securityfindingv1.Ac
 		return nil
 	}
 	out := securityfindingv1.ActorSummary{
-		PrincipalARN:  cloneTrimmedStringPtr(in.PrincipalARN),
-		PrincipalType: cloneTrimmedStringPtr(in.PrincipalType),
-		AccessKeyID:   cloneTrimmedStringPtr(in.AccessKeyID),
-		RemoteIP:      cloneTrimmedStringPtr(in.RemoteIP),
-		RemoteASN:     cloneTrimmedStringPtr(in.RemoteASN),
-		RemoteCountry: cloneTrimmedStringPtr(in.RemoteCountry),
-		UserAgent:     cloneTrimmedStringPtr(in.UserAgent),
+		PrincipalARN:    cloneTrimmedStringPtr(in.PrincipalARN),
+		PrincipalType:   cloneTrimmedStringPtr(in.PrincipalType),
+		PrincipalID:     cloneTrimmedStringPtr(in.PrincipalID),
+		RoleSessionName: cloneTrimmedStringPtr(in.RoleSessionName),
+		UserName:        cloneTrimmedStringPtr(in.UserName),
+		AccessKeyID:     cloneTrimmedStringPtr(in.AccessKeyID),
+		RemoteIP:        cloneTrimmedStringPtr(in.RemoteIP),
+		RemoteASN:       cloneTrimmedStringPtr(in.RemoteASN),
+		RemoteCountry:   cloneTrimmedStringPtr(in.RemoteCountry),
+		UserAgent:       cloneTrimmedStringPtr(in.UserAgent),
 	}
-	if out.PrincipalARN == nil && out.PrincipalType == nil && out.AccessKeyID == nil &&
+	if out.PrincipalARN == nil && out.PrincipalType == nil && out.PrincipalID == nil &&
+		out.RoleSessionName == nil && out.UserName == nil && out.AccessKeyID == nil &&
 		out.RemoteIP == nil && out.RemoteASN == nil && out.RemoteCountry == nil && out.UserAgent == nil {
 		return nil
 	}

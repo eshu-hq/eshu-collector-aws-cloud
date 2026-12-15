@@ -19,12 +19,17 @@ const (
 // FindingsDisabled to skip finding collection while preserving detector
 // emission. MinSeverity uses GuardDuty's native 0..10 scale (emitted
 // cloud_security_finding.severity_score is normalized to [0, 100]).
-// LookbackDays is bounded to 1..3650 when set.
+// LookbackDays is bounded to 1..3650 when set. IncludeSampleFindings
+// (include_sample_findings, default false) keeps findings GuardDuty generated
+// through CreateSampleFindings; when false they are excluded server-side so
+// they never spend the MaxFindings cap, and are dropped client-side if one is
+// returned anyway.
 type GuardDutyFindingsConfig struct {
-	MaxFindings      int
-	FindingsDisabled bool
-	MinSeverity      *float64
-	LookbackDays     int
+	MaxFindings           int
+	FindingsDisabled      bool
+	MinSeverity           *float64
+	LookbackDays          int
+	IncludeSampleFindings bool
 }
 
 func defaultGuardDutyFindingsConfig() GuardDutyFindingsConfig {
@@ -75,6 +80,14 @@ func parseGuardDutyFindingsConfig(config map[string]any) (GuardDutyFindingsConfi
 	}
 	if sevSet {
 		parsed.MinSeverity = &minSev
+	}
+
+	includeSamples, err := resolveFindingBool(keys.lookup("include_sample_findings", "includeSampleFindings"))
+	if err != nil {
+		return GuardDutyFindingsConfig{}, keys.first(err)
+	}
+	if includeSamples != nil {
+		parsed.IncludeSampleFindings = *includeSamples
 	}
 
 	if keys.err != nil {

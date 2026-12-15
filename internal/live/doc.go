@@ -171,6 +171,20 @@
 // mismatch that still reaches it is skipped and counted in
 // Outcome.SkippedForeignAccount.
 //
+// GuardDuty actor and sample contract. guardDutyActionAndActor copies the raw
+// AccessKeyDetails.PrincipalId and UserName onto the actor (sanitized and
+// bounded) and, for AssumedRole, FederatedUser, and SAMLUser sessions, derives
+// RoleSessionName from the principal id suffix after the first colon, then from
+// the role/session segment of an assumed-role path. PrincipalARN stays owned by
+// iamPrincipalARNFromParts so resource correlation does not move. GuardDuty
+// marks CreateSampleFindings output with a sample flag inside
+// service.additionalInfo.value; guardDutySampleFlag reads it and leaves
+// IsSample nil when the flag is absent, so an unreported finding is never
+// asserted real. include_sample_findings (default false) sends a
+// service.additionalInfo.sample NotEquals "true" ListFindings criterion so
+// samples never spend max_findings, drops any sample that still arrives, and
+// logs the count; set true to emit them with is_sample=true.
+//
 // SSM host inventory is the separate ssm_host_inventory service
 // (services_ssm_host_inventory.go), never part of ssm. It runs only with an
 // explicit activation block (ssm_host_config.go): per-region EC2 instance

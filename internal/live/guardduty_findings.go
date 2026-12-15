@@ -6,6 +6,7 @@ package live
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/url"
 	"slices"
@@ -233,6 +234,7 @@ func guardDutyDetectorFindings(
 
 	findings := make([]collector.SecurityFindingObservation, 0, len(findingIDs))
 	var accessDenied bool
+	var droppedSamples int
 	seenDedup := make(map[string]struct{}, len(findingIDs))
 	for start := 0; start < len(findingIDs); start += guardDutyGetFindingsBatchSize {
 		end := min(start+guardDutyGetFindingsBatchSize, len(findingIDs))
@@ -254,6 +256,12 @@ func guardDutyDetectorFindings(
 				tally.skip()
 				continue
 			}
+			if !cfg.IncludeSampleFindings {
+				if sample := guardDutySampleFlag(item); sample != nil && *sample {
+					droppedSamples++
+					continue
+				}
+			}
 			if cfg.MinSeverity != nil && !guardDutyFindingMeetsMinSeverity(item.Severity, *cfg.MinSeverity) {
 				continue
 			}
@@ -269,6 +277,10 @@ func guardDutyDetectorFindings(
 		}
 	}
 	budget.consume(len(findings))
+	if droppedSamples > 0 {
+		slog.Default().Info("guardduty sample findings dropped client-side",
+			"detector_id", detectorID, "region", region, "dropped", droppedSamples)
+	}
 	if capped && !accessDenied {
 		// Even when min_severity filtering kept nothing, the cap cut
 		// the read: remaining findings were never evaluated. An
@@ -322,24 +334,6 @@ func guardDutyFindingMeetsMinSeverity(severity *float64, minSeverity float64) bo
 		return minSeverity <= 0
 	}
 	return *severity >= minSeverity
-}
-
-func guardDutyFindingCriteria(cfg GuardDutyFindingsConfig, accountID string, now time.Time) *guarddutytypes.FindingCriteria {
-	criterion := map[string]guarddutytypes.Condition{
-		"service.archived": {Equals: []string{"false"}},
-	}
-	if strings.TrimSpace(accountID) != "" {
-		criterion["accountId"] = guardDutyAccountCondition(accountID)
-	}
-	if cfg.MinSeverity != nil && *cfg.MinSeverity > 0 {
-		floor := int64(math.Floor(*cfg.MinSeverity))
-		criterion["severity"] = guarddutytypes.Condition{GreaterThanOrEqual: aws.Int64(floor)}
-	}
-	if cfg.LookbackDays > 0 {
-		cutoff := now.UTC().AddDate(0, 0, -cfg.LookbackDays).UnixMilli()
-		criterion["updatedAt"] = guarddutytypes.Condition{GreaterThanOrEqual: aws.Int64(cutoff)}
-	}
-	return &guarddutytypes.FindingCriteria{Criterion: criterion}
 }
 
 func mapGuardDutyFinding(f guarddutytypes.Finding, detectorID, region string, identity VerifiedIdentity) (collector.SecurityFindingObservation, bool) {
@@ -407,6 +401,7 @@ func mapGuardDutyFinding(f guarddutytypes.Finding, detectorID, region string, id
 		AffectedResources: guardDutyAffectedResources(f, partition, findingRegion, findingAccount),
 		ConsoleURL:        guardDutyFindingConsoleURL(partition, findingRegion, findingID),
 		SourceRecordID:    findingID,
+		IsSample:          guardDutySampleFlag(f),
 	}, true
 }
 
