@@ -6,8 +6,10 @@ package live
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -53,18 +55,49 @@ func cloudTrailConfig() Config {
 	return Config{AccountID: "111122223333", Regions: []string{"us-east-1"}, Services: []string{"guardduty"}, CloudTrailLookup: CloudTrailLookupConfig{Enabled: true}}
 }
 
-// TestCollectReportCloudTrailDeadlineBeforeEnrichment proves a context that
-// is already expired when CloudTrail enrichment starts makes zero lookup
-// calls, records a deadline warning, and still succeeds with the findings
-// and records collected earlier in the claim.
+// switchableDeadlineCtx is a deterministic context whose Err() transitions to
+// context.DeadlineExceeded on expire(), without relying on wall-clock timers.
+type switchableDeadlineCtx struct {
+	context.Context
+	mu      sync.Mutex
+	done    chan struct{}
+	expired bool
+}
+
+func newSwitchableDeadlineCtx() (*switchableDeadlineCtx, func()) {
+	c := &switchableDeadlineCtx{Context: context.Background(), done: make(chan struct{})}
+	return c, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if !c.expired {
+			c.expired = true
+			close(c.done)
+		}
+	}
+}
+
+func (c *switchableDeadlineCtx) Done() <-chan struct{} { return c.done }
+
+func (c *switchableDeadlineCtx) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.expired {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// TestCollectReportCloudTrailDeadlineBeforeEnrichment proves a context whose
+// deadline has already expired when CloudTrail enrichment starts makes zero
+// lookup calls, records a deadline warning, and still succeeds with the
+// findings and records collected earlier in the claim.
 func TestCollectReportCloudTrailDeadlineBeforeEnrichment(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx, expire := newSwitchableDeadlineCtx()
 	finding := gdFinding("gd-1", "HIGH", &securityfindingv1.ActorSummary{AccessKeyID: strPtr("AKIAEXAMPLE")})
 	fake := &fakeLookupClient{}
 	factoryCalls := 0
-	c := cloudTrailCollector(fake, []collector.SecurityFindingObservation{finding}, &factoryCalls, cancel)
+	c := cloudTrailCollector(fake, []collector.SecurityFindingObservation{finding}, &factoryCalls, expire)
 	out, err := c.CollectReport(ctx, cloudTrailConfig())
 	if err != nil {
 		t.Fatalf("CollectReport error = %v, want nil (deadline must degrade, not fail the claim)", err)
@@ -94,8 +127,7 @@ func TestCollectReportCloudTrailDeadlineBeforeEnrichment(t *testing.T) {
 // findings, stops the remaining anchors, and still succeeds.
 func TestCollectReportCloudTrailDeadlineMidEnrichment(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx, expire := newSwitchableDeadlineCtx()
 	findings := []collector.SecurityFindingObservation{
 		gdFinding("gd-1", "HIGH", &securityfindingv1.ActorSummary{AccessKeyID: strPtr("AKIA111")}),
 		gdFinding("gd-2", "HIGH", &securityfindingv1.ActorSummary{AccessKeyID: strPtr("AKIA222")}),
@@ -109,7 +141,7 @@ func TestCollectReportCloudTrailDeadlineMidEnrichment(t *testing.T) {
 				EventID: "ev-1", EventTime: "2026-01-01T01:00:00Z", EventSource: "s3.amazonaws.com", EventName: "GetObject", AWSRegion: "us-east-1",
 			}}}, nil
 		}
-		cancel()
+		expire()
 		return ActivityLookupResult{}, fmt.Errorf("lookup: %w", context.DeadlineExceeded)
 	}}
 	c := cloudTrailCollector(fake, findings, nil, nil)
@@ -128,6 +160,35 @@ func TestCollectReportCloudTrailDeadlineMidEnrichment(t *testing.T) {
 	}
 	if _, ok := deadlineWarningObserved(out); !ok {
 		t.Fatalf("no deadline warning in %+v", out.WarningObservations)
+	}
+}
+
+// TestCollectReportCloudTrailCanceledMidEnrichmentFailsClaim proves a shutdown
+// or lease-loss cancellation propagates context.Canceled and fails the claim
+// rather than turning into a partial claim_deadline warning.
+func TestCollectReportCloudTrailCanceledMidEnrichmentFailsClaim(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	findings := []collector.SecurityFindingObservation{
+		gdFinding("gd-1", "HIGH", &securityfindingv1.ActorSummary{AccessKeyID: strPtr("AKIA111")}),
+		gdFinding("gd-2", "HIGH", &securityfindingv1.ActorSummary{AccessKeyID: strPtr("AKIA222")}),
+	}
+	calls := 0
+	fake := &fakeLookupClient{fn: func(ActivityLookupRequest) (ActivityLookupResult, error) {
+		calls++
+		if calls == 1 {
+			return ActivityLookupResult{Events: []awsv1.CloudTrailActivityEvent{{
+				EventID: "ev-1", EventTime: "2026-01-01T01:00:00Z", EventSource: "s3.amazonaws.com", EventName: "GetObject", AWSRegion: "us-east-1",
+			}}}, nil
+		}
+		cancel()
+		return ActivityLookupResult{}, fmt.Errorf("lookup: %w", context.Canceled)
+	}}
+	c := cloudTrailCollector(fake, findings, nil, nil)
+	_, err := c.CollectReport(ctx, cloudTrailConfig())
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("CollectReport error = %v, want wrapped context.Canceled", err)
 	}
 }
 
