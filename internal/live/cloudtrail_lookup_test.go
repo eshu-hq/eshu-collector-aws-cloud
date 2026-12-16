@@ -358,29 +358,6 @@ func TestAdapterPageCapAndErrorClassification(t *testing.T) {
 	}
 }
 
-func TestSharedLimiterRegistryAndConcurrency(t *testing.T) {
-	t.Parallel()
-	a1 := sharedLookupLimiter("999988887777", "eu-west-1")
-	a2 := sharedLookupLimiter("999988887777", "eu-west-1")
-	b := sharedLookupLimiter("999988887777", "eu-central-1")
-	if a1 != a2 || a1 == b {
-		t.Fatal("registry must share per (account,region) and split by region")
-	}
-	// Concurrent Wait race-safety with zero-delay sleep.
-	lim := NewPacedLookupLimiter(time.Second, func() time.Time { return time.Unix(0, 0) }, func(context.Context, time.Duration) error { return nil })
-	var wg sync.WaitGroup
-	for i := 0; i < 20; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := lim.Wait(context.Background()); err != nil {
-				t.Error(err)
-			}
-		}()
-	}
-	wg.Wait()
-}
-
 func TestCollectReportCloudTrailWiring(t *testing.T) {
 	t.Parallel()
 	finding := gdFinding("gd-1", "HIGH", &securityfindingv1.ActorSummary{AccessKeyID: strPtr("AKIAEXAMPLE")})

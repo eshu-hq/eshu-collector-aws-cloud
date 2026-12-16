@@ -67,9 +67,16 @@ func lookupWarning(boundary collector.Boundary, kind, class, message, effect str
 	}
 }
 
-// Enrich runs bounded enrichment. Permission, throttle, cap, and transient
-// errors become warnings and never fail the claim; only context cancellation
-// or a missing client when enabled returns an error.
+func lookupDeadlineWarning(boundary collector.Boundary, skipped int) collector.WarningObservation {
+	return lookupWarning(boundary, awsv1.WarningKindLoaderFailed, awsv1.ErrorClassNetworkTimeout,
+		"cloudtrail:LookupEvents stopped: collection deadline exceeded", "cloudtrail-lookup-deadline-exceeded",
+		map[string]any{"stop_reason": stopClaimDeadline, "skipped_anchors": skipped})
+}
+
+// Enrich runs bounded enrichment. Permission, throttle, cap, transient
+// errors, and an expired collection deadline become warnings and never fail
+// the claim; only a missing client when enabled returns an error. A deadline
+// stops the remaining anchors and keeps every summary already collected.
 func (e *ActivityEnricher) Enrich(ctx context.Context, boundary collector.Boundary, anchors []FindingAnchor) ([]collector.CloudTrailActivitySummaryObservation, []collector.WarningObservation, error) {
 	if e == nil || !IsLookupEnabled(e.TargetConfig, e.EnvEnabled) {
 		return nil, nil, nil
@@ -102,9 +109,12 @@ func (e *ActivityEnricher) Enrich(ctx context.Context, boundary collector.Bounda
 			"cloudtrail-lookup-anchor-cap", map[string]any{"cap_kind": "anchors", "max_anchors": maxAnchors, "dropped_anchors": dropped}))
 	}
 	var throttledCount, truncatedCount, errorCount int
-	for _, anchor := range eligible {
-		if err := ctx.Err(); err != nil {
-			return nil, nil, fmt.Errorf("cloudtrail lookup canceled: %w", err)
+	deadlineHit := false
+	skippedAnchors := 0
+	for idx, anchor := range eligible {
+		if ctx.Err() != nil {
+			deadlineHit, skippedAnchors = true, len(eligible)-idx
+			break
 		}
 		res, err := e.Client.LookupActivity(ctx, ActivityLookupRequest{
 			AnchorKind: anchor.AnchorKind, AnchorValue: anchor.AnchorValue,
@@ -114,10 +124,8 @@ func (e *ActivityEnricher) Enrich(ctx context.Context, boundary collector.Bounda
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
 				e.audit(ctx, boundary, anchor, 0, lookupOutcomeError, false, classifyLookupErrorReason(err))
-				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-					return nil, nil, fmt.Errorf("cloudtrail lookup canceled: %w", err)
-				}
-				return nil, nil, fmt.Errorf("cloudtrail lookup canceled: %w", ctx.Err())
+				deadlineHit, skippedAnchors = true, len(eligible)-idx-1
+				break
 			}
 			outcome := classifyLookupOutcome(err)
 			e.audit(ctx, boundary, anchor, 0, outcome, false, classifyLookupErrorReason(err))
@@ -159,6 +167,9 @@ func (e *ActivityEnricher) Enrich(ctx context.Context, boundary collector.Bounda
 			WindowStart: anchor.WindowStart.UTC().Format(time.RFC3339), WindowEnd: anchor.WindowEnd.UTC().Format(time.RFC3339),
 			Events: events, Truncated: truncated, SourceService: source,
 		})
+	}
+	if deadlineHit {
+		warnings = append(warnings, lookupDeadlineWarning(boundary, skippedAnchors))
 	}
 	if truncatedCount > 0 {
 		warnings = append(warnings, lookupWarning(boundary, WarningKindCloudTrailLookupCapped, errorClassEventCapReached,
@@ -259,8 +270,9 @@ func sanitizeLookupToken(raw string, maxLen int) string {
 }
 
 // enrichCloudTrailActivity groups this claim's GuardDuty findings by region
-// and enriches each region. Failures degrade to warnings, never fail the claim
-// (except context cancellation propagated by Enrich).
+// and enriches each region. Failures degrade to warnings and never fail the
+// claim: an expired collection deadline records one deadline warning, stops
+// the remaining regions, and keeps everything already collected.
 func (c Collector) enrichCloudTrailActivity(ctx context.Context, outcome *Outcome, config Config, envEnabled bool) error {
 	if !IsLookupEnabled(config.CloudTrailLookup, envEnabled) {
 		return nil
@@ -284,10 +296,19 @@ func (c Collector) enrichCloudTrailActivity(ctx context.Context, outcome *Outcom
 			continue
 		}
 		boundary := collector.Boundary{AccountID: config.AccountID, Region: region, ServiceKind: cloudTrailServiceKind, ObservedAt: c.now()}
+		if ctx.Err() != nil {
+			w := lookupDeadlineWarning(boundary, len(anchors))
+			outcome.WarningObservations = append(outcome.WarningObservations, w)
+			outcome.Warnings = append(outcome.Warnings, "cloudtrail/"+region+": "+w.Message)
+			return nil
+		}
 		client, err := c.cloudTrailLookupClient(ctx, config, region)
 		if err != nil {
 			if ctx.Err() != nil {
-				return fmt.Errorf("cloudtrail lookup canceled: %w", ctx.Err())
+				w := lookupDeadlineWarning(boundary, len(anchors))
+				outcome.WarningObservations = append(outcome.WarningObservations, w)
+				outcome.Warnings = append(outcome.Warnings, "cloudtrail/"+region+": "+w.Message)
+				return nil
 			}
 			w := lookupWarning(boundary, awsv1.WarningKindLoaderFailed, awsv1.ErrorClassLoaderError,
 				"cloudtrail:LookupEvents client unavailable for "+region, "cloudtrail-lookup-failed", map[string]any{"failed_anchors": len(anchors)})
@@ -297,13 +318,19 @@ func (c Collector) enrichCloudTrailActivity(ctx context.Context, outcome *Outcom
 		}
 		enricher := &ActivityEnricher{Client: client, TargetConfig: config.CloudTrailLookup, EnvEnabled: envEnabled, Logger: c.logger(), Clock: c.now}
 		summaries, warnings, err := enricher.Enrich(ctx, boundary, anchors)
-		if err != nil {
+		if err != nil && ctx.Err() == nil {
 			return err
+		}
+		if err != nil {
+			warnings = append(warnings, lookupDeadlineWarning(boundary, 0))
 		}
 		outcome.CloudTrailActivitySummaries = append(outcome.CloudTrailActivitySummaries, summaries...)
 		for _, w := range warnings {
 			outcome.WarningObservations = append(outcome.WarningObservations, w)
 			outcome.Warnings = append(outcome.Warnings, "cloudtrail/"+region+": "+w.Message)
+		}
+		if ctx.Err() != nil {
+			return nil
 		}
 	}
 	return nil

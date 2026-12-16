@@ -17,8 +17,6 @@ const (
 	DefaultLookupBurst        = 1
 	defaultLookupMinInterval  = time.Second
 	lookupLimiterKeySeparator = "\x00"
-	_                         = DefaultLookupBurst
-	_                         = DefaultLookupRatePerSecond
 )
 
 // PacedLookupLimiter enforces at most 1 req/s with burst 1.
