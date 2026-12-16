@@ -12,9 +12,8 @@ import (
 // everything on reconciling the manifest against Contract(); this test locks
 // the reconciliation so either side drifting reopens the gate.
 //
-// The twelve core-owned AWS kinds below are the Wave 0 emission contract:
-// the four base kinds plus warning plus the eight specialty kinds seamed in
-// this lane. aws_tag_observation stays out: it has no SDK encoder and no
+// The core-owned AWS kinds below are the Wave 0 emission contract (base kinds,
+// warnings, and specialty kinds seamed in this lane). aws_tag_observation stays out: it has no SDK encoder and no
 // checked-in schema (schema-less registry-only kind), so Wave 2 decides
 // between a seam and retirement-census first. The three transitional scaffold
 // families ride alongside until the AWS logic port deletes them
@@ -41,6 +40,7 @@ var wave0CoreKinds = []string{
 	// declared without a manifest payloadSchemaRef: the pinned fixture pack
 	// ships no schema for it, so its payloads are validated against the
 	// vendored core copy in testdata/schema (ssm_host_schema_test.go).
+	AWSKindCloudTrailActivitySummary,
 	AWSKindSSMHostApplication,
 	AWSKindSSMHostPlatform,
 }

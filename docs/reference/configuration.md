@@ -530,6 +530,20 @@ Two things to keep straight:
   `source.sourceURI` with credentials embedded in it is refused, so
   a careless URI can't smuggle a secret into emitted facts.
 
+## Bounded CloudTrail activity lookup (opt-in)
+
+Finding-anchored CloudTrail activity lookup is **default OFF** and requires both opt-in gates to be enabled:
+
+1. Process environment variable `ESHU_AWS_CLOUDTRAIL_LOOKUP_ENABLED=true` (unset or blank defaults to `false`; any non-boolean value fails closed naming the variable).
+2. Per-scope config block:
+
+```yaml
+cloudtrail_lookup:
+  enabled: true
+```
+
+When either flag is `false`, the collector makes zero `cloudtrail:LookupEvents` calls and emits no `aws_cloudtrail_activity_summary` facts. When both are `true`, the collector enriches non-sample GuardDuty findings using a shared `1.0 req/s` (burst 1) per-`(account_id, region)` limiter and hard caps (max 20 unique anchors per account-region, `[first_seen-1h, last_seen+1h]` capped at 24h, max 5 pages and 50 events per anchor, max 10 ARN-only `resource_arns`, max 256-rune `user_agent`). Raw `CloudTrailEvent`, `requestParameters`, `responseElements`, `additionalEventData`, and `errorMessage` are never emitted. `AccessDenied`, throttling, transient errors, and claim deadline expiry degrade to `aws_warning` facts without failing the claim, while context cancellation fails the claim.
+
 ## A minimal live config
 
 Skipping the host envelope, the config block for one account, one

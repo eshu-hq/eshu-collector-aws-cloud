@@ -38,7 +38,7 @@ func (o Outcome) factsWithoutPosture() int {
 		len(o.Resources) + len(o.Relationships) + len(o.ImageReferences) +
 		len(o.S3Postures) + len(o.S3Grants) + len(o.ResourcePolicyPermissions) +
 		len(o.IAMPermissions) + len(o.SGPostures) + len(o.EC2Postures) + len(o.RDSPostures) +
-		len(o.DNSRecords) + len(o.SecurityFindings) +
+		len(o.DNSRecords) + len(o.SecurityFindings) + len(o.CloudTrailActivitySummaries) +
 		len(o.TrustedAdvisorChecks) + len(o.TrustedAdvisorResources) +
 		len(o.SSMHostApplications) + len(o.SSMHostPlatforms) +
 		len(o.WarningObservations) - o.postureWarnings

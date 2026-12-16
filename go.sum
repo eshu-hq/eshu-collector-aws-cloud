@@ -100,8 +100,8 @@ github.com/buger/jsonparser v1.1.2 h1:frqHqw7otoVbk5M8LlE/L7HTnIq2v9RX6EJ48i9AxJ
 github.com/buger/jsonparser v1.1.2/go.mod h1:6RYKKt7H4d4+iWqouImQ9R2FZql3VbhNgx27UK13J/0=
 github.com/eshu-hq/eshu-sdk/collector v0.2.0-rc.4.0.20261207174236-bea7a824514d h1:VUD4S9rEtkMQpr7WS5D+TatEJl/9xpdb+48fd5z0fdg=
 github.com/eshu-hq/eshu-sdk/collector v0.2.0-rc.4.0.20261207174236-bea7a824514d/go.mod h1:srjCrZthjQ9EzrS0gBCcm+rItQoibWgptSmpQOY7X0Y=
-github.com/eshu-hq/eshu-sdk/factschema v0.1.0-rc.26 h1:cayyt7Ob9rTxvVNa+EJCExdLvyCZboDoWUaQCizYWco=
-github.com/eshu-hq/eshu-sdk/factschema v0.1.0-rc.26/go.mod h1:4c9IutOBr9AEZWeBx8AJejafz80Cq2vTf2KfIJ7pr/Y=
+github.com/eshu-hq/eshu-sdk/factschema v0.1.0-rc.27 h1:jeSFOlS9X/6NA5E5FXad4vC8dqJBp5RYNhr5XEQSLWo=
+github.com/eshu-hq/eshu-sdk/factschema v0.1.0-rc.27/go.mod h1:4c9IutOBr9AEZWeBx8AJejafz80Cq2vTf2KfIJ7pr/Y=
 github.com/invopop/jsonschema v0.14.0 h1:MHQqLhvpNUZfw+hM3AZDYK7jxO8FZoQeQM77g8iyZjg=
 github.com/invopop/jsonschema v0.14.0/go.mod h1:ygm6C2EaVNMBDPpaPlnOA2pFAxBnxGjFlMZABxm9n2I=
 github.com/pb33f/ordered-map/v2 v2.3.1 h1:5319HDO0aw4DA4gzi+zv4FXU9UlSs3xGZ40wcP1nBjY=

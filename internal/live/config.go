@@ -82,6 +82,7 @@ type Config struct {
 	SecurityHubFindings SecurityHubFindingsConfig
 	Inspector2Findings  Inspector2FindingsConfig
 	TrustedAdvisor      TrustedAdvisorConfig
+	CloudTrailLookup    CloudTrailLookupConfig
 	// SSMHostInventory carries the explicit targets and limits for the
 	// ssm_host_inventory service. It is required when that service is
 	// selected and has no defaults (see ssm_host_config.go).
@@ -170,6 +171,10 @@ func ParseConfig(config map[string]any) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	ctLookup, err := parseCloudTrailLookupConfig(config)
+	if err != nil {
+		return Config{}, err
+	}
 	ssmHostConfig, err := parseSSMHostInventoryConfig(config, regions, services)
 	if err != nil {
 		return Config{}, err
@@ -202,6 +207,7 @@ func ParseConfig(config map[string]any) (Config, error) {
 	parsed.SecurityHubFindings = shFindings
 	parsed.Inspector2Findings = inspFindings
 	parsed.TrustedAdvisor = taConfig
+	parsed.CloudTrailLookup = ctLookup
 	parsed.SSMHostInventory = ssmHostConfig
 	parsed.Retry = retryConfig
 	return parsed, nil

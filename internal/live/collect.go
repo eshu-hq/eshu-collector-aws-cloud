@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -52,6 +53,12 @@ type Collector struct {
 	// attempts; nil selects it, capped at Config.Retry's max backoff. Tests
 	// inject a zero-delay backoff so retries run without real sleeps.
 	Backoff retry.BackoffDelayer
+	// LookupGetenv reads ESHU_AWS_CLOUDTRAIL_LOOKUP_ENABLED; nil uses os.Getenv.
+	LookupGetenv func(string) string
+	// CloudTrailLookupFactory builds the LookupEvents client for one
+	// (account, region); nil builds the real SDK adapter paced by the
+	// process-shared limiter registry.
+	CloudTrailLookupFactory func(ctx context.Context, cfg aws.Config, accountID, region string) ActivityLookupClient
 	// Logger receives the end-of-pass retry and claim-budget signals and one
 	// record per service-region for the foreign-account findings skipped; nil
 	// selects slog.Default.
@@ -108,8 +115,10 @@ type Outcome struct {
 	// SSMHostPlatforms carries the DescribeInstanceInformation platform
 	// observation for each of those hosts. A denied, partial, stale, or
 	// excluded host contributes nothing here and one aggregate warning.
-	SSMHostApplications []collector.SSMHostApplicationObservation
-	SSMHostPlatforms    []collector.SSMHostPlatformObservation
+	// CloudTrailActivitySummaries carries bounded finding-anchored summaries.
+	CloudTrailActivitySummaries []collector.CloudTrailActivitySummaryObservation
+	SSMHostApplications         []collector.SSMHostApplicationObservation
+	SSMHostPlatforms            []collector.SSMHostPlatformObservation
 	// SkippedForeignAccount counts security findings, vulnerability
 	// postures, and SSM host observations the fan-out rejected because their
 	// account differs from the claim account. Every loader filters foreign
@@ -200,6 +209,14 @@ func (c Collector) loaders() map[string]Loader {
 // spends only the time nothing else needs (inspector2_posture_tail.go); a
 // canceled ctx during that read fails the claim.
 func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, error) {
+	getenv := c.LookupGetenv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	lookupEnvEnabled, err := ParseLookupEnvEnabled(getenv)
+	if err != nil {
+		return Outcome{}, err
+	}
 	retryTally := &sdkRetryTally{}
 	ctx = contextWithSDKRetryTally(contextWithLogger(ctx, c.Logger), retryTally)
 	defer c.logSDKRetries(ctx, config.AccountID, retryTally)
@@ -256,6 +273,9 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 	}
 	if outcome.readNothingFailure(ordinaryFailure) {
 		return Outcome{}, fmt.Errorf("live collection read nothing: %s", strings.Join(outcome.Warnings, "; "))
+	}
+	if err := c.enrichCloudTrailActivity(ctx, &outcome, config, lookupEnvEnabled); err != nil {
+		return Outcome{}, err
 	}
 	// The posture cycle advances past payload-dropped rows, so capture
 	// which rows each payload pass drops (record-budget drops do not

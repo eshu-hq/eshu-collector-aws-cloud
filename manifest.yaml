@@ -126,6 +126,12 @@ spec:
         - 1.0.0
       sourceConfidence:
         - reported
+    - kind: aws_cloudtrail_activity_summary
+      payloadSchemaRef: aws_cloudtrail_activity_summary
+      schemaVersions:
+        - 1.0.0
+      sourceConfidence:
+        - reported
     # SSM host inventory (eshu-hq/eshu-collector-aws-cloud#107, contracts
     # eshu-hq/eshu#9556). No payloadSchemaRef: the pinned eshu-sdk fixture
     # pack ships no schema for these two kinds, and a ref the pack cannot
