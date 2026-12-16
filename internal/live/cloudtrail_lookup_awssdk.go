@@ -73,7 +73,7 @@ func (c *LookupClient) LookupActivity(ctx context.Context, req ActivityLookupReq
 		remaining := int32(awsv1.CloudTrailActivityMaxEvents)
 		if req.AnchorKind == awsv1.CloudTrailAnchorKindAccessKeyID {
 			if rem := maxEvents - len(events); rem > 0 && rem < int(remaining) {
-				remaining = int32(rem) //nolint:gosec // rem bounded by maxEvents (<=50)
+				remaining = int32(rem)
 			}
 		}
 		page, err := c.client.LookupEvents(ctx, &awscloudtrail.LookupEventsInput{
