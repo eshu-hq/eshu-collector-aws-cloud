@@ -70,6 +70,7 @@ const (
 	CloudKindResourceVulnerabilityPosture = factschema.FactKindCloudResourceVulnerabilityPosture
 	CloudKindTrustedAdvisorCheck          = factschema.FactKindCloudTrustedAdvisorCheck
 	CloudKindTrustedAdvisorResource       = factschema.FactKindCloudTrustedAdvisorResource
+	AWSKindCloudTrailActivitySummary      = factschema.FactKindAWSCloudTrailActivitySummary
 )
 
 // AWSKinds lists the core-owned AWS fact kinds for the logic port. Resource,
@@ -93,6 +94,7 @@ var AWSKinds = []string{
 	CloudKindResourceVulnerabilityPosture,
 	CloudKindTrustedAdvisorCheck,
 	CloudKindTrustedAdvisorResource,
+	AWSKindCloudTrailActivitySummary,
 	AWSKindSSMHostApplication,
 	AWSKindSSMHostPlatform,
 }
@@ -174,6 +176,11 @@ func Contract() sdk.Contract {
 			},
 			{
 				Kind:             AWSKindSSMHostPlatform,
+				SchemaVersions:   []string{"1.0.0"},
+				SourceConfidence: []sdk.SourceConfidence{sdk.SourceConfidenceReported},
+			},
+			{
+				Kind:             AWSKindCloudTrailActivitySummary,
 				SchemaVersions:   []string{"1.0.0"},
 				SourceConfidence: []sdk.SourceConfidence{sdk.SourceConfidenceReported},
 			},

@@ -39,6 +39,7 @@ var wave1CoreKinds = []string{
 	collector.CloudKindResourceVulnerabilityPosture,
 	collector.CloudKindTrustedAdvisorCheck,
 	collector.CloudKindTrustedAdvisorResource,
+	collector.AWSKindCloudTrailActivitySummary,
 	collector.AWSKindSSMHostApplication,
 	collector.AWSKindSSMHostPlatform,
 }

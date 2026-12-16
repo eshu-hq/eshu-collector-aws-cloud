@@ -52,6 +52,11 @@ config:
 #  # guardduty, securityhub, and inspector2 finding keys take one spelling
 #  # each: a second spelling of the same key, or an explicit null, fails the
 #  # config. See docs/reference/configuration.md.
+#  # Bounded finding-anchored CloudTrail LookupEvents enrichment needs BOTH
+#  # this per-target opt-in and ESHU_AWS_CLOUDTRAIL_LOOKUP_ENABLED=true in the
+#  # process environment. Default off in both places.
+#  cloudtrail_lookup:
+#    enabled: false
 #  guardduty:
 #    findings:
 #      max_findings: 200

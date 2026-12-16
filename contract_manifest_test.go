@@ -41,6 +41,7 @@ var wave0CoreKinds = []string{
 	// declared without a manifest payloadSchemaRef: the pinned fixture pack
 	// ships no schema for it, so its payloads are validated against the
 	// vendored core copy in testdata/schema (ssm_host_schema_test.go).
+	AWSKindCloudTrailActivitySummary,
 	AWSKindSSMHostApplication,
 	AWSKindSSMHostPlatform,
 }
