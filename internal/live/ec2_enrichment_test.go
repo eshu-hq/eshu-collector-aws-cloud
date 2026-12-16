@@ -14,6 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
+	"github.com/eshu-hq/eshu-collector-aws-cloud/catalog"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
 	"github.com/eshu-hq/eshu-sdk/collector/conformance"
 	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
@@ -116,6 +117,95 @@ func TestEC2InstanceDisplayNameSanitizationDropsSecretsAndBoundsLength(t *testin
 	got, ok := bounded.Resource.Attributes["display_name"].(string)
 	if !ok || got == "" || len([]rune(got)) > 128 {
 		t.Fatalf("bounded display_name len=%d, want 1..128", len([]rune(got)))
+	}
+}
+
+func TestEC2InstanceLaunchTemplateAndAutoScalingGroupTagsAndEdge(t *testing.T) {
+	t.Parallel()
+
+	identity := VerifiedIdentity{AccountID: "123456789012", Partition: "aws"}
+	instance := ec2types.Instance{
+		InstanceId: aws.String("i-0abc1234def567890"),
+		ImageId:    aws.String("ami-0123456789abcdef0"),
+		State:      &ec2types.InstanceState{Name: ec2types.InstanceStateNameRunning},
+		Tags: []ec2types.Tag{
+			{Key: aws.String("Name"), Value: aws.String("asg-web")},
+			{Key: aws.String("aws:ec2launchtemplate:id"), Value: aws.String(" lt-0123456789abcdef0 ")},
+			{Key: aws.String("aws:autoscaling:groupName"), Value: aws.String("  asg-web-prod\x00  ")},
+		},
+	}
+
+	row := instanceRecord(instance, "us-east-1", identity)
+	if row.Resource == nil {
+		t.Fatal("instance typed resource missing")
+	}
+	if row.Resource.Attributes["launch_template_id"] != "lt-0123456789abcdef0" {
+		t.Fatalf("launch_template_id = %#v, want lt-0123456789abcdef0", row.Resource.Attributes["launch_template_id"])
+	}
+	if row.Resource.Attributes["autoscaling_group_name"] != "asg-web-prod" {
+		t.Fatalf("autoscaling_group_name = %#v, want asg-web-prod", row.Resource.Attributes["autoscaling_group_name"])
+	}
+	if row.Relationship == nil || row.Relationship.RelationshipType != catalog.RelationshipEC2InstanceUsesAMI {
+		t.Fatalf("existing AMI relationship disturbed = %#v", row.Relationship)
+	}
+	if len(row.Relationships) != 1 {
+		t.Fatalf("len(Relationships) = %d, want 1 (%#v)", len(row.Relationships), row.Relationships)
+	}
+	edge := row.Relationships[0]
+	wantSourceARN := "arn:aws:ec2:us-east-1:123456789012:instance/i-0abc1234def567890"
+	wantTargetARN := "arn:aws:ec2:us-east-1:123456789012:launch-template/lt-0123456789abcdef0"
+	if edge.RelationshipType != catalog.RelationshipEC2InstanceUsesLaunchTemplate ||
+		edge.SourceResourceID != "i-0abc1234def567890" ||
+		edge.SourceARN != wantSourceARN ||
+		edge.TargetResourceID != "lt-0123456789abcdef0" ||
+		edge.TargetARN != wantTargetARN ||
+		edge.TargetType != awsv1.ResourceTypeEC2LaunchTemplate ||
+		edge.SourceRecordID != "i-0abc1234def567890#launch-template#lt-0123456789abcdef0" {
+		t.Fatalf("launch template relationship = %#v", edge)
+	}
+
+	// Partition-aware target ARN (aws-us-gov and aws-cn).
+	for _, tc := range []struct{ region, partition, want string }{
+		{"us-gov-west-1", "aws-us-gov", "arn:aws-us-gov:ec2:us-gov-west-1:123456789012:launch-template/lt-0123456789abcdef0"},
+		{"cn-north-1", "aws-cn", "arn:aws-cn:ec2:cn-north-1:123456789012:launch-template/lt-0123456789abcdef0"},
+	} {
+		got := instanceRecord(instance, tc.region, VerifiedIdentity{AccountID: "123456789012", Partition: tc.partition})
+		if len(got.Relationships) != 1 || got.Relationships[0].TargetARN != tc.want {
+			t.Errorf("%s launch template target ARN = %#v, want %q", tc.region, got.Relationships, tc.want)
+		}
+	}
+
+	// Malformed launch template IDs and secret-shaped ASG names are rejected fail-closed.
+	for _, badLT := range []string{"", "  ", "lt-short", "lt-NOTHEX123456789", "lt-0123456789abcdef01", "AKIAIOSFODNN7EXAMPLE"} {
+		bad := instanceRecord(ec2types.Instance{
+			InstanceId: aws.String("i-badlt"),
+			ImageId:    aws.String("ami-111"),
+			Tags: []ec2types.Tag{
+				{Key: aws.String("aws:ec2launchtemplate:id"), Value: aws.String(badLT)},
+				{Key: aws.String("aws:autoscaling:groupName"), Value: aws.String("asg-password=hunter2")},
+			},
+		}, "us-east-1", identity)
+		if _, ok := bad.Resource.Attributes["launch_template_id"]; ok {
+			t.Errorf("malformed launch_template_id %q was accepted: %#v", badLT, bad.Resource.Attributes)
+		}
+		if _, ok := bad.Resource.Attributes["autoscaling_group_name"]; ok {
+			t.Errorf("secret-shaped autoscaling_group_name was accepted: %#v", bad.Resource.Attributes)
+		}
+		if len(bad.Relationships) != 0 {
+			t.Errorf("malformed launch_template_id %q emitted relationship: %#v", badLT, bad.Relationships)
+		}
+	}
+
+	// Overlong ASG name is bounded cleanly to 255 runes.
+	longASG := strings.Repeat("g", 400)
+	boundedASG := instanceRecord(ec2types.Instance{
+		InstanceId: aws.String("i-longasg"),
+		ImageId:    aws.String("ami-111"),
+		Tags:       []ec2types.Tag{{Key: aws.String("aws:autoscaling:groupName"), Value: aws.String(longASG)}},
+	}, "us-east-1", identity)
+	gotASG, ok := boundedASG.Resource.Attributes["autoscaling_group_name"].(string)
+	if !ok || len([]rune(gotASG)) != 255 {
+		t.Fatalf("bounded autoscaling_group_name len=%d, want 255", len([]rune(gotASG)))
 	}
 }
 

@@ -11,23 +11,32 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
+	"github.com/eshu-hq/eshu-collector-aws-cloud/catalog"
+	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
 )
 
-const ec2MaxDisplayNameRunes = 128
+const (
+	ec2MaxDisplayNameRunes          = 128
+	ec2MaxAutoScalingGroupNameRunes = 255
+)
 
 var (
-	ec2AccessKeyPattern      = regexp.MustCompile(`(?:^|[^A-Za-z0-9])(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}(?:$|[^A-Za-z0-9])`)
-	ec2URLCredPattern        = regexp.MustCompile(`://[^\s/@]+:[^\s/@]+@`)
-	ec2SchemeLessCredPattern = regexp.MustCompile(`(?:^|\s)[^\s/@:]+:[^\s/@]+@[^\s/]+`)
+	ec2AccessKeyPattern        = regexp.MustCompile(`(?:^|[^A-Za-z0-9])(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}(?:$|[^A-Za-z0-9])`)
+	ec2URLCredPattern          = regexp.MustCompile(`://[^\s/@]+:[^\s/@]+@`)
+	ec2SchemeLessCredPattern   = regexp.MustCompile(`(?:^|\s)[^\s/@:]+:[^\s/@]+@[^\s/]+`)
+	ec2LaunchTemplateIDPattern = regexp.MustCompile(`^lt-[0-9a-f]{8,17}$`)
 )
 
 // instanceRecord retains the identity observation reported by the legacy EC2
 // scanner from DescribeInstances, enriched with zero-extra-call metadata
-// (platform, platform_details, architecture, and sanitized display_name).
-// Instance posture is a separate fact kind.
+// (platform, platform_details, architecture, sanitized display_name,
+// launch_template_id, and autoscaling_group_name) plus AMI and launch-template
+// relationships. Instance posture is a separate fact kind.
 func instanceRecord(instance ec2types.Instance, region string, identity VerifiedIdentity) collector.Record {
 	id := strings.TrimSpace(aws.ToString(instance.InstanceId))
 	displayName := sanitizeEC2DisplayName(instance.Tags)
+	launchTemplateID := extractEC2LaunchTemplateID(instance.Tags)
+	asgName := sanitizeEC2AutoScalingGroupName(instance.Tags)
 	recordName := id
 	if displayName != "" {
 		recordName = displayName
@@ -58,6 +67,12 @@ func instanceRecord(instance ec2types.Instance, region string, identity Verified
 	if displayName != "" {
 		attrs["display_name"] = displayName
 	}
+	if launchTemplateID != "" {
+		attrs["launch_template_id"] = launchTemplateID
+	}
+	if asgName != "" {
+		attrs["autoscaling_group_name"] = asgName
+	}
 	resource.Attributes = attrs
 	if amiID := strings.TrimSpace(aws.ToString(instance.ImageId)); amiID != "" {
 		result.Relationship = &collector.LiveRelationship{
@@ -66,6 +81,19 @@ func instanceRecord(instance ec2types.Instance, region string, identity Verified
 			TargetType: "aws_ec2_ami", SourceRecordID: id + "#ami#" + amiID,
 		}
 	}
+	if launchTemplateID != "" {
+		result.Relationships = append(result.Relationships, collector.LiveRelationship{
+			Region:           region,
+			ServiceKind:      "ec2",
+			RelationshipType: catalog.RelationshipEC2InstanceUsesLaunchTemplate,
+			SourceResourceID: id,
+			SourceARN:        resource.ARN,
+			TargetResourceID: launchTemplateID,
+			TargetARN:        "arn:" + identity.Partition + ":ec2:" + region + ":" + identity.AccountID + ":launch-template/" + launchTemplateID,
+			TargetType:       awsv1.ResourceTypeEC2LaunchTemplate,
+			SourceRecordID:   id + "#launch-template#" + launchTemplateID,
+		})
+	}
 	return result
 }
 
@@ -73,8 +101,19 @@ func instanceRecord(instance ec2types.Instance, region string, identity Verified
 // collapses whitespace, strips control characters, rejects secret-shaped or
 // credential-bearing text, and bounds length to ec2MaxDisplayNameRunes.
 func sanitizeEC2DisplayName(tags []ec2types.Tag) string {
+	return sanitizeEC2TagName(tags, "Name", ec2MaxDisplayNameRunes)
+}
+
+// sanitizeEC2AutoScalingGroupName extracts and sanitizes the AWS-managed
+// aws:autoscaling:groupName tag with the same secret-rejection and control-char
+// stripping rules as sanitizeEC2DisplayName, bounded to AWS's 255-rune limit.
+func sanitizeEC2AutoScalingGroupName(tags []ec2types.Tag) string {
+	return sanitizeEC2TagName(tags, "aws:autoscaling:groupName", ec2MaxAutoScalingGroupNameRunes)
+}
+
+func sanitizeEC2TagName(tags []ec2types.Tag, key string, maxRunes int) string {
 	for _, tag := range tags {
-		if aws.ToString(tag.Key) != "Name" {
+		if aws.ToString(tag.Key) != key {
 			continue
 		}
 		raw := aws.ToString(tag.Value)
@@ -95,10 +134,26 @@ func sanitizeEC2DisplayName(tags []ec2types.Tag) string {
 			return ""
 		}
 		runes := []rune(cleaned)
-		if len(runes) > ec2MaxDisplayNameRunes {
-			cleaned = strings.TrimSpace(string(runes[:ec2MaxDisplayNameRunes]))
+		if len(runes) > maxRunes {
+			cleaned = strings.TrimSpace(string(runes[:maxRunes]))
 		}
 		return cleaned
+	}
+	return ""
+}
+
+// extractEC2LaunchTemplateID extracts and strictly validates the AWS-managed
+// aws:ec2launchtemplate:id tag (lt-<8..17 lowercase hex chars>).
+func extractEC2LaunchTemplateID(tags []ec2types.Tag) string {
+	for _, tag := range tags {
+		if aws.ToString(tag.Key) != "aws:ec2launchtemplate:id" {
+			continue
+		}
+		candidate := strings.TrimSpace(aws.ToString(tag.Value))
+		if ec2LaunchTemplateIDPattern.MatchString(candidate) {
+			return candidate
+		}
+		return ""
 	}
 	return ""
 }
