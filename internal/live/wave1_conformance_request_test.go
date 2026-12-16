@@ -18,7 +18,7 @@ import (
 )
 
 // wave1CoreKinds is the Wave 0 emission contract the conformance harness
-// authorizes against: the same twelve kinds the root coreFixtureRequest
+// authorizes against: the same core-owned kinds the root coreFixtureRequest
 // reserves (contract_manifest_test.go wave0CoreKinds, rebuilt here from the
 // exported kind constants because test files cannot be imported).
 var wave1CoreKinds = []string{
