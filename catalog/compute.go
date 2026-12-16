@@ -83,6 +83,12 @@ const (
 	// CloudResource node, so this relationship's edge projection resolves
 	// (see ResourceTypeEC2AMI doc).
 	RelationshipEC2InstanceUsesAMI = "ec2_instance_uses_ami"
+	// RelationshipEC2InstanceUsesLaunchTemplate records the EC2 launch template
+	// (from the AWS-managed aws:ec2launchtemplate:id tag) an EC2 instance was
+	// launched from (#124). The target type is ResourceTypeEC2LaunchTemplate
+	// keyed by the launch template ID (lt-...), matching the launch-template
+	// resource_id emitted by the same regional EC2 scan.
+	RelationshipEC2InstanceUsesLaunchTemplate = "ec2_instance_uses_launch_template"
 )
 
 // Compute-category constants consolidated from constants_autoscaling.go (#6696).
