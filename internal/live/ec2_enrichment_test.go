@@ -153,25 +153,24 @@ func TestEC2InstanceLaunchTemplateAndAutoScalingGroupTagsAndEdge(t *testing.T) {
 	}
 	edge := row.Relationships[0]
 	wantSourceARN := "arn:aws:ec2:us-east-1:123456789012:instance/i-0abc1234def567890"
-	wantTargetARN := "arn:aws:ec2:us-east-1:123456789012:launch-template/lt-0123456789abcdef0"
 	if edge.RelationshipType != catalog.RelationshipEC2InstanceUsesLaunchTemplate ||
 		edge.SourceResourceID != "i-0abc1234def567890" ||
 		edge.SourceARN != wantSourceARN ||
 		edge.TargetResourceID != "lt-0123456789abcdef0" ||
-		edge.TargetARN != wantTargetARN ||
+		edge.TargetARN != "" ||
 		edge.TargetType != awsv1.ResourceTypeEC2LaunchTemplate ||
 		edge.SourceRecordID != "i-0abc1234def567890#launch-template#lt-0123456789abcdef0" {
 		t.Fatalf("launch template relationship = %#v", edge)
 	}
 
-	// Partition-aware target ARN (aws-us-gov and aws-cn).
-	for _, tc := range []struct{ region, partition, want string }{
-		{"us-gov-west-1", "aws-us-gov", "arn:aws-us-gov:ec2:us-gov-west-1:123456789012:launch-template/lt-0123456789abcdef0"},
-		{"cn-north-1", "aws-cn", "arn:aws-cn:ec2:cn-north-1:123456789012:launch-template/lt-0123456789abcdef0"},
+	// Partition-aware source ARN (aws-us-gov and aws-cn) with ID-keyed launch template target (empty TargetARN).
+	for _, tc := range []struct{ region, partition, wantSourceARN string }{
+		{"us-gov-west-1", "aws-us-gov", "arn:aws-us-gov:ec2:us-gov-west-1:123456789012:instance/i-0abc1234def567890"},
+		{"cn-north-1", "aws-cn", "arn:aws-cn:ec2:cn-north-1:123456789012:instance/i-0abc1234def567890"},
 	} {
 		got := instanceRecord(instance, tc.region, VerifiedIdentity{AccountID: "123456789012", Partition: tc.partition})
-		if len(got.Relationships) != 1 || got.Relationships[0].TargetARN != tc.want {
-			t.Errorf("%s launch template target ARN = %#v, want %q", tc.region, got.Relationships, tc.want)
+		if len(got.Relationships) != 1 || got.Relationships[0].SourceARN != tc.wantSourceARN || got.Relationships[0].TargetARN != "" {
+			t.Errorf("%s launch template relationship = %#v, want sourceARN=%q targetARN=\"\"", tc.region, got.Relationships, tc.wantSourceARN)
 		}
 	}
 

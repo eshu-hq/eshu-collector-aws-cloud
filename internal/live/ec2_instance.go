@@ -89,7 +89,6 @@ func instanceRecord(instance ec2types.Instance, region string, identity Verified
 			SourceResourceID: id,
 			SourceARN:        resource.ARN,
 			TargetResourceID: launchTemplateID,
-			TargetARN:        "arn:" + identity.Partition + ":ec2:" + region + ":" + identity.AccountID + ":launch-template/" + launchTemplateID,
 			TargetType:       awsv1.ResourceTypeEC2LaunchTemplate,
 			SourceRecordID:   id + "#launch-template#" + launchTemplateID,
 		})
