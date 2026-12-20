@@ -29,7 +29,14 @@ type guardDutyFindingReader struct {
 	cfg        GuardDutyFindingsConfig
 	sortBy     *guarddutytypes.SortCriteria
 	cap        int
-	tally      *foreignAccountTally
+	// admission, when set, runs the reader in delegated-admin mode:
+	// cap bounds total fetched IDs, claimCap bounds claim-account IDs,
+	// and each member's IDs spend only that member's cap.
+	claimCap        int
+	admission       *delegatedAdmission
+	countedClaimIDs int
+	claimCapped     bool
+	tally           *foreignAccountTally
 }
 
 // read returns the kept findings, any optional denials, and whether the cap cut
@@ -61,11 +68,11 @@ func (r *guardDutyFindingReader) read(ctx context.Context) ([]collector.Security
 	for {
 		remaining := r.cap - counted
 		if remaining <= 0 {
-			return findings, denials, len(pending) > 0 || !exhausted, nil
+			return findings, denials, len(pending) > 0 || !exhausted || r.claimCapped, nil
 		}
 		if len(pending) == 0 {
 			if exhausted {
-				return findings, denials, false, nil
+				return findings, denials, r.claimCapped, nil
 			}
 			if listPages >= maxLivePaginationPages {
 				denials = append(denials, newPaginationTruncatedDenial("ListFindings", r.detectorID, maxLivePaginationPages))
@@ -121,7 +128,56 @@ func (r *guardDutyFindingReader) read(ctx context.Context) ([]collector.Security
 			return nil, nil, false, fmt.Errorf("guardduty get findings: %w", err)
 		}
 		batchSamples := 0
+		batchCounted := 0
 		for _, item := range got.Findings {
+			var memberAccount string
+			if r.admission != nil {
+				acct := aws.ToString(item.AccountId)
+				switch class := r.admission.classify(acct); class {
+				case daForeign:
+					r.tally.skip()
+					batchCounted++
+					continue
+				case daExcess:
+					r.tally.dropExcessAccount()
+					batchCounted++
+					continue
+				case daMember:
+					memberAccount = strings.TrimSpace(acct)
+				case daClaim:
+				}
+				sample := guardDutySampleFlag(item)
+				if !r.cfg.IncludeSampleFindings && sample != nil && *sample {
+					batchSamples++
+					continue
+				}
+				batchCounted++
+				if memberAccount == "" {
+					r.countedClaimIDs++
+					if r.countedClaimIDs > r.claimCap {
+						r.claimCapped = true
+						continue
+					}
+				} else if !r.admission.tryCountMemberID(memberAccount, r.tally) {
+					continue
+				}
+				if r.cfg.MinSeverity != nil && !guardDutyFindingMeetsMinSeverity(item.Severity, *r.cfg.MinSeverity) {
+					continue
+				}
+				mapped, ok := mapGuardDutyFindingWithSample(item, r.detectorID, r.region, r.identity, sample)
+				if !ok {
+					continue
+				}
+				if _, dup := seenDedup[mapped.DedupKey]; dup {
+					continue
+				}
+				seenDedup[mapped.DedupKey] = struct{}{}
+				findings = append(findings, mapped)
+				if memberAccount != "" {
+					r.tally.noteAdmittedMember(memberAccount)
+				}
+				continue
+			}
 			if findingAccountIsForeign(aws.ToString(item.AccountId), r.identity.AccountID) {
 				r.tally.skip()
 				continue
@@ -144,7 +200,11 @@ func (r *guardDutyFindingReader) read(ctx context.Context) ([]collector.Security
 			seenDedup[mapped.DedupKey] = struct{}{}
 			findings = append(findings, mapped)
 		}
-		counted += len(batch) - batchSamples
+		if r.admission != nil {
+			counted += batchCounted
+		} else {
+			counted += len(batch) - batchSamples
+		}
 		dropped += batchSamples
 		if batchSamples > 0 {
 			samplePages++

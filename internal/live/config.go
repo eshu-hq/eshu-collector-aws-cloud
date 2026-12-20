@@ -81,21 +81,18 @@ type Config struct {
 	GuardDutyFindings   GuardDutyFindingsConfig
 	SecurityHubFindings SecurityHubFindingsConfig
 	Inspector2Findings  Inspector2FindingsConfig
-	TrustedAdvisor      TrustedAdvisorConfig
-	CloudTrailLookup    CloudTrailLookupConfig
+	// DelegatedAdminFindings: see delegated_admin_config.go.
+	DelegatedAdminFindings DelegatedAdminFindingsConfig
+	TrustedAdvisor         TrustedAdvisorConfig
+	CloudTrailLookup       CloudTrailLookupConfig
 	// SSMHostInventory carries the explicit targets and limits for the
 	// ssm_host_inventory service. It is required when that service is
 	// selected and has no defaults (see ssm_host_config.go).
 	SSMHostInventory SSMHostInventoryConfig
-	// Retry carries the optional retry.max_attempts and
-	// retry.max_backoff_seconds overrides; zero fields defer to the
-	// environment and then the defaults (see retry.go).
+	// Retry carries the retry overrides (see retry.go).
 	Retry RetryConfig
-	// ClaimRotation carries the claim-budget start-order rotation the
-	// command boundary derives from the SDK claim (see
-	// collect_rotation.go); the zero value reads pairs in canonical order.
-	// It is never parsed from host config, so an activation cannot pin or
-	// disable the rotation.
+	// ClaimRotation carries the claim-derived start-order rotation
+	// (collect_rotation.go); never parsed from host config.
 	ClaimRotation ClaimRotationConfig
 }
 
@@ -167,6 +164,11 @@ func ParseConfig(config map[string]any) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	daFindings, err := parseDelegatedAdminFindingsConfig(config)
+	if err != nil {
+		return Config{}, err
+	}
+	applyDelegatedAdmin(&gdFindings, &shFindings, &inspFindings, daFindings)
 	taConfig, err := parseTrustedAdvisorConfig(config)
 	if err != nil {
 		return Config{}, err
@@ -206,6 +208,7 @@ func ParseConfig(config map[string]any) (Config, error) {
 	parsed.GuardDutyFindings = gdFindings
 	parsed.SecurityHubFindings = shFindings
 	parsed.Inspector2Findings = inspFindings
+	parsed.DelegatedAdminFindings = daFindings
 	parsed.TrustedAdvisor = taConfig
 	parsed.CloudTrailLookup = ctLookup
 	parsed.SSMHostInventory = ssmHostConfig

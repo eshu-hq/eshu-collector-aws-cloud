@@ -131,6 +131,7 @@ func listInspector2WithBudget(ctx context.Context, cfg aws.Config, identity Veri
 			return nil, err
 		}
 		denials = append(denials, findingDenials...)
+		denials = appendDelegatedTruncationDenial(denials, "ListFindings", "region:"+region, tally)
 		// The vulnerability posture is unbounded, so it is read after every
 		// service of the claim (inspector2_posture_tail.go).
 		tally.posturePending = true

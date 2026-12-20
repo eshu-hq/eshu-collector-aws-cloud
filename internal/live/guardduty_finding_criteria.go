@@ -25,6 +25,19 @@ import (
 // sample criterion) from paging through every sample it ever generated.
 const guardDutyMaxSampleSkipPages = 50
 
+// guardDutyFindingCriteriaDelegated is guardDutyFindingCriteria with
+// the delegated-admin account criterion: claim plus allowlisted
+// members server side, or no accountId criterion (client-side
+// admission) when the allowlist is empty. Archived statistics never
+// use this builder and stay claim-account scoped.
+func guardDutyFindingCriteriaDelegated(cfg GuardDutyFindingsConfig, claimAccount string, da DelegatedAdminFindingsConfig, now time.Time) *guarddutytypes.FindingCriteria {
+	criteria := guardDutyFindingCriteria(cfg, "", now)
+	if accounts, filtered := da.serverAccounts(claimAccount); filtered && len(accounts) > 0 {
+		criteria.Criterion["accountId"] = guarddutytypes.Condition{Equals: accounts}
+	}
+	return criteria
+}
+
 func guardDutyFindingCriteria(cfg GuardDutyFindingsConfig, accountID string, now time.Time) *guarddutytypes.FindingCriteria {
 	criterion := map[string]guarddutytypes.Condition{
 		"service.archived": {Equals: []string{"false"}},

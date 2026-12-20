@@ -171,6 +171,20 @@
 // mismatch that still reaches it is skipped and counted in
 // Outcome.SkippedForeignAccount.
 //
+// The one exception is the default-off delegated_admin opt-in
+// (delegated_admin_config.go, delegated_admin.go): a claim account that is
+// the AWS delegated administrator may also emit member-account findings
+// through those same three loaders, each member under its own cap so member
+// volume never spends the claim account's finding budget, and each finding
+// keeping its own boundary account through the fan-out. Inspector v2 posture
+// and every other fact family stay claim-account scoped, Inspector v2
+// emission streams never send a multi-value account criterion (admission is
+// client side there), and any member finding dropped to a cap warns
+// loader_failed with effect delegated-admin-findings-truncated so a partial
+// member read never reads as a complete snapshot. Admission counts fold
+// into the Outcome's AdmittedMember*/Dropped* counters and one counts-only
+// "delegated-admin member findings admitted" record per service-region.
+//
 // GuardDuty actor and sample contract. guardDutyActionAndActor copies the raw
 // AccessKeyDetails.PrincipalId and UserName onto the actor (sanitized and
 // bounded) and, for AssumedRole, FederatedUser, and SAMLUser sessions, derives

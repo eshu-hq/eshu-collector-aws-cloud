@@ -53,6 +53,16 @@ observations` warning is different: every loader filters first, so that
 warning means a loader let an observation through and the fan-out guard
 caught it. Treat it as a bug to report.
 
+When `delegated_admin.enabled` is on, each of those reads also writes one
+`delegated-admin member findings admitted` line with `account_id` (the
+claim account), `region`, `service`, and counts only —
+`admitted_member_findings`, `admitted_member_accounts`,
+`cap_dropped_member_findings`, `excess_account_dropped`, and
+`skipped_foreign_account` — never a member account ID. Any read that
+dropped member findings to a cap also emits a `loader_failed`
+`aws_warning` with effect `delegated-admin-findings-truncated`, so member
+coverage that stopped early never looks like a clean zero.
+
 Every service read writes one `service read` line with `account_id`, `service`,
 `region`, `pass` (`initial` or `end_of_pass_retry`), `duration_ms`, `outcome`
 (`ok`, `optional_denial`, or the error class), `error_code`, and `sdk_retries`

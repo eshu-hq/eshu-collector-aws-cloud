@@ -76,7 +76,11 @@ func (o *Outcome) appendRecordObservations(item collector.Record, accountID stri
 		o.DNSRecords = append(o.DNSRecords, dnsRecord)
 	}
 	var skippedFindings, skippedPostures int
-	o.SecurityFindings, skippedFindings = appendRecordSecurityFindings(o.SecurityFindings, item.SecurityFindings, accountID)
+	if o.delegatedAdmin.Enabled {
+		o.SecurityFindings, skippedFindings = appendRecordSecurityFindingsDelegated(o.SecurityFindings, item.SecurityFindings, accountID, o.delegatedAdmin)
+	} else {
+		o.SecurityFindings, skippedFindings = appendRecordSecurityFindings(o.SecurityFindings, item.SecurityFindings, accountID)
+	}
 	o.VulnerabilityPostures, skippedPostures = appendRecordVulnerabilityPostures(o.VulnerabilityPostures, item.VulnerabilityPostures, accountID)
 	o.SkippedForeignAccount += skippedFindings + skippedPostures
 	appendRecordTrustedAdvisorObservations(&o.TrustedAdvisorChecks, &o.TrustedAdvisorResources, item, accountID)

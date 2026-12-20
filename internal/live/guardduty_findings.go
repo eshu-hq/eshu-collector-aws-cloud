@@ -100,10 +100,16 @@ func configureFindingLoader(registry map[string]Loader, services []string, servi
 
 func configureGuardDutyLoader(registry map[string]Loader, cfg Config, now func() time.Time) map[string]Loader {
 	findingsCfg := cfg.GuardDutyFindings
+	findingsCfg.DelegatedAdmin = resolveDelegated(findingsCfg.DelegatedAdmin, cfg.DelegatedAdminFindings)
 	budget := newGuardDutyFindingBudget(findingsCfg)
-	return configureFindingLoader(registry, cfg.Services, "guardduty", func(ctx context.Context, awsCfg aws.Config, identity VerifiedIdentity) ([]collector.Record, error) {
+	load := Loader(func(ctx context.Context, awsCfg aws.Config, identity VerifiedIdentity) ([]collector.Record, error) {
 		return listGuardDutyWithBudget(ctx, awsCfg, identity, findingsCfg, budget, now())
 	})
+	if findingsCfg.DelegatedAdmin.Enabled {
+		da := findingsCfg.DelegatedAdmin
+		load = delegatedLoader(load, newDelegatedAdmission(da, da.memberCap(findingsCfg.MaxFindings, defaultGuardDutyMaxFindings)))
+	}
+	return configureFindingLoader(registry, cfg.Services, "guardduty", load)
 }
 
 // appendRecordSecurityFindings fans loader findings into dst under the claim
@@ -140,13 +146,23 @@ func guardDutyDetectorFindings(
 	if budget == nil {
 		budget = newGuardDutyFindingBudget(cfg)
 	}
+	da := cfg.DelegatedAdmin
+	ctx, admission := ensureDelegatedAdmission(ctx, da, da.memberCap(cfg.MaxFindings, defaultGuardDutyMaxFindings), identity.AccountID)
+	if admission != nil && tally != nil {
+		tally.delegatedEnabled = true
+	}
 	claimLimit, detectorCap := budget.snapshot()
 	criteria := guardDutyFindingCriteria(cfg, identity.AccountID, now)
+	fetchCap := detectorCap
+	if admission != nil {
+		criteria = guardDutyFindingCriteriaDelegated(cfg, identity.AccountID, da, now)
+		fetchCap = admission.totalCap(detectorCap)
+	}
 	sortCriteria := &guarddutytypes.SortCriteria{
 		AttributeName: aws.String("updatedAt"),
 		OrderBy:       guarddutytypes.OrderByDesc,
 	}
-	if detectorCap <= 0 {
+	if fetchCap <= 0 {
 		hasMore, denials, err := guardDutyDetectorHasAdditionalFindings(ctx, client, detectorID, region, criteria, sortCriteria)
 		if err != nil {
 			return nil, nil, err
@@ -165,14 +181,20 @@ func guardDutyDetectorFindings(
 		identity:   identity,
 		cfg:        cfg,
 		sortBy:     sortCriteria,
-		cap:        detectorCap,
+		cap:        fetchCap,
+		claimCap:   detectorCap,
+		admission:  admission,
 		tally:      tally,
 	}
 	findings, denials, capped, err := reader.read(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	budget.consume(len(findings))
+	if admission != nil {
+		budget.consume(countClaimFindings(findings, identity.AccountID))
+	} else {
+		budget.consume(len(findings))
+	}
 	if capped {
 		// Even when min_severity filtering kept nothing, the cap cut the
 		// read: remaining findings were never evaluated.
