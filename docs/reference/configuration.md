@@ -114,8 +114,13 @@ member finding keeps its own canonical 12-digit `account_id` (never
 re-stamped with the claim account, never carrying a delegated-admin
 marker). `scope_id` stays the claim scope, so core attributes the
 finding to the member account and the contribution to this scope.
-That needs an Eshu core that admits cross-account findings on an
-AWS-shaped scope; an older core quarantines them.
+That needs an Eshu core reducer that admits delegated-admin findings
+and explicitly lists this delegated-admin account ID in
+`ESHU_AWS_DELEGATED_ADMIN_ACCOUNTS`. Enabling `delegated_admin.enabled`
+in the collector alone has no end-to-end effect until the core reducer
+sets `ESHU_AWS_DELEGATED_ADMIN_ACCOUNTS` to include the delegated-admin
+account ID; otherwise core quarantines member findings visibly as
+`input_invalid` on `account_id` (never silently dropped).
 
 What changes when it is on:
 

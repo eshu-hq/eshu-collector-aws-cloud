@@ -61,7 +61,11 @@ claim account), `region`, `service`, and counts only —
 `skipped_foreign_account` — never a member account ID. Any read that
 dropped member findings to a cap also emits a `loader_failed`
 `aws_warning` with effect `delegated-admin-findings-truncated`, so member
-coverage that stopped early never looks like a clean zero.
+coverage that stopped early never looks like a clean zero. End-to-end
+admission also requires the core reducer to list this delegated-admin
+account ID in `ESHU_AWS_DELEGATED_ADMIN_ACCOUNTS`; if omitted, core
+quarantines member findings visibly as `input_invalid` on `account_id`
+rather than silently dropping them.
 
 Every service read writes one `service read` line with `account_id`, `service`,
 `region`, `pass` (`initial` or `end_of_pass_retry`), `duration_ms`, `outcome`
