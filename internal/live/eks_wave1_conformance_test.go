@@ -5,15 +5,12 @@ package live
 
 import (
 	"context"
-	"encoding/json"
-	"os"
 	"testing"
 	"time"
 
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
 	"github.com/eshu-hq/eshu-sdk/collector/conformance"
-	"gopkg.in/yaml.v3"
 )
 
 // TestWave1EKSLiveConformance is the Wave 1 EKS Q4(a) gate over real builder
@@ -92,45 +89,9 @@ func TestWave1EKSLiveConformance(t *testing.T) {
 	}
 }
 
-// wave1LiveConformanceRequest supplies synthetic authorization for
-// live-package conformance runs. Production authorization comes only from the
-// host's live grant snapshot. It mirrors the root coreFixtureRequest: local
-// fixture mode, manifest from the repo root, per-kind schemas from the pinned
-// fixture pack (the aws_ssm_host pair from the vendored core copy, see
-// liveCoreKindSchema).
+// wave1LiveConformanceRequest delegates to wave1ConformanceRequest so all
+// live-package conformance tests share one fixture-pack request builder.
 func wave1LiveConformanceRequest(t *testing.T, results []sdk.Result) conformance.Request {
 	t.Helper()
-	raw, err := os.ReadFile("../../manifest.yaml")
-	if err != nil {
-		t.Fatalf("os.ReadFile(manifest.yaml) error = %v", err)
-	}
-	var manifest conformance.Manifest
-	if err := yaml.Unmarshal(raw, &manifest); err != nil {
-		t.Fatalf("yaml.Unmarshal(manifest.yaml) error = %v", err)
-	}
-	// The manifest declares collector-sdk/v1alpha3, but the pinned
-	// standalone SDK predates pagination and rejects a v1alpha3 manifest
-	// as manifest_invalid. The harness runs against a v1alpha1 view of
-	// the same manifest; the v1alpha3 envelope stays pinned against the
-	// host intake in the root paging_test.go.
-	manifest.Spec.Runtime.SDKProtocol = sdk.ProtocolVersionV1Alpha1
-	kinds := wave1CoreKinds
-	request := conformance.Request{
-		Manifest: manifest, Fixtures: results, Mode: conformance.ModeFixture,
-		PayloadSchemas:    map[string]json.RawMessage{},
-		ReservedFactKinds: append([]string(nil), kinds...),
-		CoreFacts: &conformance.CoreFactContext{
-			ComponentID: manifest.Metadata.ID, ComponentVersion: manifest.Metadata.Version,
-		},
-	}
-	for _, kind := range kinds {
-		schema, schemaRef := liveCoreKindSchema(t, kind)
-		request.PayloadSchemas[kind] = schema
-		request.CoreFacts.Facts = append(request.CoreFacts.Facts, conformance.CoreFactAuthorization{
-			Kind: kind, PayloadSchemaRef: schemaRef,
-			ReducerPhases: []string{"aws_cloud_runtime_drift"},
-			Emissions:     []conformance.CoreFactEmission{{CollectorKind: collector.CollectorKind, SchemaVersions: []string{"1.0.0"}}},
-		})
-	}
-	return request
+	return wave1ConformanceRequest(t, results)
 }

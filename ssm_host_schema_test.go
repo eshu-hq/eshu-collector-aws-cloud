@@ -4,81 +4,31 @@
 package collector
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"os"
-	"strings"
 	"testing"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
 	"github.com/eshu-hq/eshu-sdk/collector/conformance"
+	"github.com/eshu-hq/eshu-sdk/factschema"
 	"github.com/eshu-hq/eshu-sdk/factschema/fixturepack"
 )
 
-// vendoredSSMHostSchemaDigests pins the vendored aws_ssm_host v1 payload
-// schemas to the bytes of sdk/go/factschema/schema in eshu-hq/eshu at commit
-// 2bf7083bf1 (the #9556 contracts). The pinned eshu-sdk fixture pack ships no
-// schema for either kind, so these copies are the only schema proof this
-// repository can run; see testdata/schema/README.md.
-var vendoredSSMHostSchemaDigests = map[string]string{
-	AWSKindSSMHostApplication: "4a5022e217d0478c1b306d26ede7430663b7a1699a9c02e3521ff6aaaa5975be",
-	AWSKindSSMHostPlatform:    "a81891952f7ffd5040db002886c23bc9ce1646cbf5e9a21dbcf954d17586f697",
+var ssmHostFactKinds = []string{
+	AWSKindSSMHostApplication,
+	AWSKindSSMHostPlatform,
 }
 
-// vendoredSSMHostSchema loads one vendored aws_ssm_host v1 payload schema and
-// fails when its bytes drifted from the pinned core digest.
-func vendoredSSMHostSchema(t *testing.T, kind string) json.RawMessage {
+func ssmHostFixturePackSchemas(t *testing.T) map[string]json.RawMessage {
 	t.Helper()
-	want, ok := vendoredSSMHostSchemaDigests[kind]
-	if !ok {
-		t.Fatalf("no vendored schema is pinned for %q", kind)
-	}
-	raw, err := os.ReadFile("testdata/schema/" + kind + ".v1.schema.json")
-	if err != nil {
-		t.Fatalf("read vendored %s schema: %v", kind, err)
-	}
-	sum := sha256.Sum256(raw)
-	if got := hex.EncodeToString(sum[:]); got != want {
-		t.Fatalf("vendored %s schema digest = %s, want %s (re-copy from eshu-hq/eshu and update the pin)", kind, got, want)
-	}
-	return raw
-}
-
-// coreKindSchema resolves the v1 payload schema for one core-owned kind: the
-// pinned fixture pack when it ships one, else the vendored aws_ssm_host copy.
-// The second result reports whether the schema came from the fixture pack,
-// which is what a manifest payloadSchemaRef may point at.
-func coreKindSchema(t *testing.T, kind string) (schema json.RawMessage, fromPack bool) {
-	t.Helper()
-	if packed, ok := fixturepack.SchemaFor(kind); ok {
-		return packed, true
-	}
-	if _, vendored := vendoredSSMHostSchemaDigests[kind]; vendored {
-		return vendoredSSMHostSchema(t, kind), false
-	}
-	t.Fatalf("pinned fixture pack has no %s schema", kind)
-	return nil, false
-}
-
-// TestSSMHostSchemasStillAbsentFromFixturePack is the reconcile tripwire.
-// It passes only while the pinned eshu-sdk fixture pack ships no
-// aws_ssm_host schema. When an SDK release adds them this test fails: delete
-// testdata/schema, drop the vendored fallback in coreKindSchema, and declare
-// payloadSchemaRef for both kinds in manifest.yaml.
-func TestSSMHostSchemasStillAbsentFromFixturePack(t *testing.T) {
-	t.Parallel()
-
-	for kind := range vendoredSSMHostSchemaDigests {
-		if _, ok := fixturepack.SchemaFor(kind); ok {
-			t.Errorf("fixture pack now ships a %s schema: retire the vendored copy and declare payloadSchemaRef", kind)
+	schemas := make(map[string]json.RawMessage, len(ssmHostFactKinds))
+	for _, kind := range ssmHostFactKinds {
+		schema, ok := fixturepack.SchemaFor(kind)
+		if !ok {
+			t.Fatalf("pinned fixture pack has no %s schema", kind)
 		}
+		schemas[kind] = schema
 	}
-	for _, family := range loadManifest(t).Spec.EmittedFacts {
-		if _, vendored := vendoredSSMHostSchemaDigests[family.Kind]; vendored && strings.TrimSpace(family.PayloadSchemaRef) != "" {
-			t.Errorf("manifest declares payloadSchemaRef for %s, which the pinned fixture pack cannot resolve", family.Kind)
-		}
-	}
+	return schemas
 }
 
 // ssmHostSchemaResult builds one complete result carrying an application fact
@@ -126,16 +76,27 @@ func TestSSMHostFactsPassV1PayloadSchemas(t *testing.T) {
 	if _, err := sdk.NewValidator(Contract()).ValidateResult(result); err != nil {
 		t.Fatalf("SDK rejected SSM host result: %v", err)
 	}
-	schemas := map[string]json.RawMessage{}
-	for kind := range vendoredSSMHostSchemaDigests {
-		schema := vendoredSSMHostSchema(t, kind)
+	schemas := ssmHostFixturePackSchemas(t)
+	for kind, schema := range schemas {
 		if err := conformance.CompileSchema(schema); err != nil {
 			t.Fatalf("conformance.CompileSchema(%q) error = %v", kind, err)
 		}
-		schemas[kind] = schema
 	}
 	if err := conformance.ValidatePayloadSchemas(schemas, result); err != nil {
 		t.Fatalf("payload schema validation error = %v", err)
+	}
+	for _, fact := range result.Facts {
+		env := factschema.Envelope{FactKind: fact.Kind, SchemaVersion: fact.SchemaVersion, Payload: fact.Payload}
+		switch fact.Kind {
+		case AWSKindSSMHostApplication:
+			if _, err := factschema.DecodeSSMHostApplication(env); err != nil {
+				t.Fatalf("DecodeSSMHostApplication() error = %v", err)
+			}
+		case AWSKindSSMHostPlatform:
+			if _, err := factschema.DecodeSSMHostPlatform(env); err != nil {
+				t.Fatalf("DecodeSSMHostPlatform() error = %v", err)
+			}
+		}
 	}
 	report := conformance.Run(coreFixtureRequest(t, harnessView(loadManifest(t)), []sdk.Result{result}))
 	if !report.OK() {
@@ -148,10 +109,7 @@ func TestSSMHostFactsPassV1PayloadSchemas(t *testing.T) {
 func TestSSMHostPayloadSchemasRejectBrokenPayloads(t *testing.T) {
 	t.Parallel()
 
-	schemas := map[string]json.RawMessage{}
-	for kind := range vendoredSSMHostSchemaDigests {
-		schemas[kind] = vendoredSSMHostSchema(t, kind)
-	}
+	schemas := ssmHostFixturePackSchemas(t)
 	for _, tc := range []struct {
 		name   string
 		kind   string

@@ -4,8 +4,6 @@
 package live
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"os"
 	"testing"
@@ -44,40 +42,6 @@ var wave1CoreKinds = []string{
 	collector.AWSKindSSMHostPlatform,
 }
 
-// liveVendoredSchemaDigests pins the vendored aws_ssm_host v1 payload schemas
-// (testdata/schema, copied from eshu-hq/eshu sdk/go/factschema/schema at
-// commit 2bf7083bf1). The pinned fixture pack ships neither, so live-package
-// conformance validates those payloads against the vendored copies. The root
-// ssm_host_schema_test.go carries the same pins and the reconcile tripwire.
-var liveVendoredSchemaDigests = map[string]string{
-	collector.AWSKindSSMHostApplication: "4a5022e217d0478c1b306d26ede7430663b7a1699a9c02e3521ff6aaaa5975be",
-	collector.AWSKindSSMHostPlatform:    "a81891952f7ffd5040db002886c23bc9ce1646cbf5e9a21dbcf954d17586f697",
-}
-
-// liveCoreKindSchema resolves one core-owned kind's v1 payload schema: the
-// pinned fixture pack when it ships one, else the digest-pinned vendored
-// aws_ssm_host copy. The second result is the trusted payloadSchemaRef, which
-// stays empty for a vendored schema because the manifest declares none.
-func liveCoreKindSchema(t *testing.T, kind string) (json.RawMessage, string) {
-	t.Helper()
-	if schema, ok := fixturepack.SchemaFor(kind); ok {
-		return schema, kind
-	}
-	want, vendored := liveVendoredSchemaDigests[kind]
-	if !vendored {
-		t.Fatalf("pinned fixture pack has no %s schema", kind)
-	}
-	raw, err := os.ReadFile("../../testdata/schema/" + kind + ".v1.schema.json")
-	if err != nil {
-		t.Fatalf("read vendored %s schema: %v", kind, err)
-	}
-	sum := sha256.Sum256(raw)
-	if got := hex.EncodeToString(sum[:]); got != want {
-		t.Fatalf("vendored %s schema digest = %s, want %s", kind, got, want)
-	}
-	return raw, ""
-}
-
 // wave1ConformanceRequest supplies synthetic authorization for live-package
 // conformance runs. Production authorization comes only from the host's live
 // grant snapshot. It mirrors the root coreFixtureRequest: local fixture mode,
@@ -107,10 +71,13 @@ func wave1ConformanceRequest(t *testing.T, results []sdk.Result) conformance.Req
 		},
 	}
 	for _, kind := range wave1CoreKinds {
-		schema, schemaRef := liveCoreKindSchema(t, kind)
+		schema, ok := fixturepack.SchemaFor(kind)
+		if !ok {
+			t.Fatalf("pinned fixture pack has no %s schema", kind)
+		}
 		request.PayloadSchemas[kind] = schema
 		request.CoreFacts.Facts = append(request.CoreFacts.Facts, conformance.CoreFactAuthorization{
-			Kind: kind, PayloadSchemaRef: schemaRef,
+			Kind: kind, PayloadSchemaRef: kind,
 			ReducerPhases: []string{"aws_cloud_runtime_drift"},
 			Emissions:     []conformance.CoreFactEmission{{CollectorKind: collector.CollectorKind, SchemaVersions: []string{"1.0.0"}}},
 		})
