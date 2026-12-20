@@ -7,36 +7,32 @@ import (
 	"bytes"
 	"io"
 	"net/http"
-	"net/http/httptrace"
+	"net/url"
 	"testing"
-	"time"
+
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
-
-// smithyLikeBody mimics smithy-go's safeWriteToReadCloser: once the SDK
-// closes it (it does so as soon as response headers arrive) WriteTo returns
-// io.EOF as an error instead of (0, nil). The gate holds WriteTo back until
-// the test says the response headers were already received, which is the
-// interleaving a loaded machine produces by scheduling.
-type smithyLikeBody struct {
-	*bytes.Reader
-	gate chan struct{}
-}
-
-func (b *smithyLikeBody) Close() error { return nil }
-
-func (b *smithyLikeBody) WriteTo(w io.Writer) (int64, error) {
-	<-b.gate
-	return 0, io.EOF
-}
 
 // TestStubAWSConfigSurvivesResponseBeforeRequestBodyDrain is the regression
 // test for the TestInspector2MultiPageOver2500FindingsRollupWithoutTruncation
 // flake. net/http's request writer drains the body once more after the
 // declared bytes (io.Copy to io.Discard), which prefers the body's WriterTo.
-// smithy-go's closed body returns io.EOF from WriteTo, so a response that
-// arrives before that drain made the transport close the connection while the
-// SDK was still reading a large response body ("use of closed network
-// connection"). The stub client must not expose that failure.
+// smithy-go closes the request body as soon as response headers arrive
+// (ClientHandler.Handle), so a response that arrives before that drain
+// exposes the closed body's WriteTo. Up to smithy-go v1.29.0 that returned
+// io.EOF as an error, and the transport closed the connection while the SDK
+// was still reading a large response body ("use of closed network
+// connection"). aws/smithy-go#728 fixed this in v1.31.2: a closed
+// safeWriteToReadCloser returns (0, nil) from WriteTo.
+//
+// The first phase proves that fix deterministically against the real
+// smithy-go request body (no synthetic body, no hideBodyWriterTo wrapper):
+// Build the body the way the SDK does, close it the way ClientHandler does
+// once headers arrive, then WriteTo must be a no-op. The second phase drives
+// the real smithy ClientHandler against the stubAWSConfig server (which no
+// longer hides WriterTo) with a large response; it is a live regression
+// guard, not statistical proof — the original flake fired 3 times in
+// 38,000 runs.
 func TestStubAWSConfigSurvivesResponseBeforeRequestBodyDrain(t *testing.T) {
 	t.Parallel()
 
@@ -49,36 +45,55 @@ func TestStubAWSConfigSurvivesResponseBeforeRequestBodyDrain(t *testing.T) {
 			t.Errorf("write stub response: %v", err)
 		}
 	}))
-
-	body := &smithyLikeBody{Reader: bytes.NewReader([]byte(`{"nextToken":"1"}`)), gate: make(chan struct{})}
-	wrote := make(chan struct{})
-	trace := &httptrace.ClientTrace{WroteRequest: func(httptrace.WroteRequestInfo) { close(wrote) }}
-	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(t.Context(), trace), http.MethodPost, *cfg.BaseEndpoint, body)
+	endpoint, err := url.Parse(*cfg.BaseEndpoint)
 	if err != nil {
-		t.Fatalf("new request: %v", err)
+		t.Fatalf("parse stub endpoint: %v", err)
 	}
-	req.ContentLength = int64(body.Len())
+	payload := []byte(`{"nextToken":"1"}`)
+	newSmithyRequest := func() *smithyhttp.Request {
+		t.Helper()
+		req, ok := smithyhttp.NewStackRequest().(*smithyhttp.Request)
+		if !ok {
+			t.Fatal("NewStackRequest did not return *smithyhttp.Request")
+		}
+		req.Method = http.MethodPost
+		req.URL = endpoint
+		smithyReq, err := req.SetStream(bytes.NewReader(payload))
+		if err != nil {
+			t.Fatalf("set smithy request stream: %v", err)
+		}
+		return smithyReq
+	}
 
-	client, ok := cfg.HTTPClient.(*http.Client)
+	// Deterministic phase: a closed smithy body must drain as (0, nil).
+	built := newSmithyRequest().Build(t.Context())
+	writeTo, ok := built.Body.(io.WriterTo)
 	if !ok {
-		t.Fatalf("stub HTTPClient = %T, want *http.Client", cfg.HTTPClient)
+		t.Fatalf("built smithy body = %T, want io.WriterTo", built.Body)
 	}
-	resp, err := client.Do(req)
+	if err := built.Body.Close(); err != nil {
+		t.Fatalf("close built smithy body: %v", err)
+	}
+	if n, err := writeTo.WriteTo(io.Discard); n != 0 || err != nil {
+		t.Fatalf("closed smithy body WriteTo = %d, %v; want 0, nil (aws/smithy-go#728, v1.31.2+)", n, err)
+	}
+
+	// Live phase: the real smithy handler against the stub, no WriterTo
+	// hiding, must deliver the whole large response.
+	handler := smithyhttp.NewClientHandlerWithOptions(cfg.HTTPClient)
+	out, _, err := handler.Handle(t.Context(), newSmithyRequest())
 	if err != nil {
-		t.Fatalf("Do error = %v", err)
+		t.Fatalf("smithy handler: %v", err)
+	}
+	resp, ok := out.(*smithyhttp.Response)
+	if !ok {
+		t.Fatalf("smithy handler returned %T, want *smithyhttp.Response", out)
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
 			t.Errorf("close response body: %v", err)
 		}
 	}()
-	// The response headers are in: the SDK would close the request body now.
-	close(body.gate)
-	select {
-	case <-wrote:
-	case <-time.After(10 * time.Second):
-		t.Fatal("request write never finished")
-	}
 	got, err := io.ReadAll(resp.Body)
 	if err != nil || len(got) != responseBytes {
 		t.Fatalf("read response = %d bytes, %v; want %d bytes and no error", len(got), err, responseBytes)
