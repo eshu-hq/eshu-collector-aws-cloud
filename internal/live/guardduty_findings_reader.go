@@ -69,11 +69,18 @@ func (r *guardDutyFindingReader) read(ctx context.Context) ([]collector.Security
 		remaining := r.cap - counted
 		if remaining <= 0 {
 			if r.admission != nil {
-				// counted only grows on findings that spend a claim
-				// or member cap, so a full counted means the claim
-				// cap saturated too; member-only saturation is
-				// reported through the tally, not the claim denial.
-				return findings, denials, r.claimCapped || r.countedClaimIDs >= r.claimCap, nil
+				if len(pending) == 0 && exhausted {
+					return findings, denials, r.claimCapped, nil
+				}
+				claimDropped, probeDenials, denied, err := r.probeUnreadAtCap(ctx, pending, token, seenIDs)
+				if err != nil {
+					return nil, nil, false, err
+				}
+				denials = append(denials, probeDenials...)
+				if denied {
+					return findings, denials, false, nil
+				}
+				return findings, denials, r.claimCapped || claimDropped, nil
 			}
 			return findings, denials, len(pending) > 0 || !exhausted || r.claimCapped, nil
 		}
@@ -165,11 +172,11 @@ func (r *guardDutyFindingReader) read(ctx context.Context) ([]collector.Security
 				// claim account. maxLivePaginationPages bounds paging.
 				if memberAccount == "" {
 					r.countedClaimIDs++
-					batchCounted++
 					if r.countedClaimIDs > r.claimCap {
 						r.claimCapped = true
 						continue
 					}
+					batchCounted++
 				} else if !r.admission.tryCountMemberID(memberAccount, r.tally) {
 					continue
 				} else {
@@ -228,4 +235,59 @@ func (r *guardDutyFindingReader) read(ctx context.Context) ([]collector.Security
 			}
 		}
 	}
+}
+
+// probeUnreadAtCap attributes findings left unread when the total
+// delegated cap saturates: pending IDs are fetched directly, or one
+// further ListFindings page is probed when none are buffered. A claim
+// finding sets claimDropped; member and excess findings are tallied as
+// delegated drops so neither warning is lost or falsely raised.
+func (r *guardDutyFindingReader) probeUnreadAtCap(ctx context.Context, pending []string, token *string, seenIDs map[string]struct{}) (claimDropped bool, denials []optionalDenial, denied bool, err error) {
+	ids := pending
+	if len(ids) == 0 {
+		out, listErr := r.lister.list(ctx, r.client, r.detectorID, r.region, guardDutyListFindingsPageSize, token)
+		if listErr != nil {
+			if code, isDenied := apiAccessDeniedCode(listErr); isDenied {
+				return false, []optionalDenial{newPermissionDenial("ListFindings", r.detectorID, "guardduty-findings-unavailable", code)}, true, nil
+			}
+			return false, nil, false, fmt.Errorf("guardduty list findings: %w", listErr)
+		}
+		for _, id := range nonBlankFindingIDs(out.FindingIds) {
+			if _, dup := seenIDs[id]; dup {
+				continue
+			}
+			seenIDs[id] = struct{}{}
+			ids = append(ids, id)
+		}
+	}
+	for start := 0; start < len(ids); start += guardDutyGetFindingsBatchSize {
+		batch := ids[start:min(len(ids), start+guardDutyGetFindingsBatchSize)]
+		got, getErr := r.client.GetFindings(ctx, &awsguardduty.GetFindingsInput{
+			DetectorId:   aws.String(r.detectorID),
+			FindingIds:   batch,
+			SortCriteria: r.sortBy,
+		})
+		if getErr != nil {
+			if code, isDenied := apiAccessDeniedCode(getErr); isDenied {
+				return false, []optionalDenial{newPermissionDenial("GetFindings", r.detectorID, "guardduty-findings-unavailable", code)}, true, nil
+			}
+			return false, nil, false, fmt.Errorf("guardduty get findings: %w", getErr)
+		}
+		for _, item := range got.Findings {
+			if sample := guardDutySampleFlag(item); !r.cfg.IncludeSampleFindings && sample != nil && *sample {
+				continue
+			}
+			switch r.admission.classify(aws.ToString(item.AccountId)) {
+			case daClaim:
+				claimDropped = true
+			case daMember:
+				r.tally.dropMemberCap()
+			case daExcess:
+				r.tally.dropExcessAccount()
+			case daForeign:
+				r.tally.skip()
+			}
+		}
+	}
+	return claimDropped, nil, false, nil
 }

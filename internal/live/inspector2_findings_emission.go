@@ -206,6 +206,7 @@ func inspector2ReadEmissionStream(
 	claimMatches := 0
 	memberSeen := make(map[string]int)
 	memberKept := make(map[string]int)
+	excessKept := make(map[string]int)
 	var nextToken *string
 	for pages := 0; ; pages++ {
 		if pages >= maxPages {
@@ -255,9 +256,14 @@ func inspector2ReadEmissionStream(
 					claimMatches++
 				case daForeign:
 					continue
-				default:
+				case daExcess:
+					if excessKept[acct] >= 1 {
+						continue
+					}
+					excessKept[acct]++
+				case daMember:
 					memberSeen[acct]++
-					if admission.memberCap <= 0 || memberKept[acct] > admission.memberCap {
+					if memberKept[acct] > admission.memberCap {
 						continue
 					}
 					memberKept[acct]++
@@ -435,7 +441,7 @@ func pruneDelegatedEmissionMatches(matches []inspector2EmissionMatch, claimRemai
 		case daForeign:
 			continue
 		default:
-			if admission.memberCap <= 0 || keptMember[acct] > admission.memberCap {
+			if keptMember[acct] > admission.memberCap {
 				continue
 			}
 			keptMember[acct]++

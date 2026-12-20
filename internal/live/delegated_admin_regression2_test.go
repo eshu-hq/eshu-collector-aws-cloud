@@ -100,6 +100,10 @@ func TestInspector2DelegatedNoisyMemberDoesNotStarveClaim(t *testing.T) {
 		if accounts[claimAccount] != 2 || accounts[daMemberA] != 0 {
 			t.Fatalf("accounts = %v, want claim 2 and member 0", accounts)
 		}
+		if outcome.DroppedMemberFindingsCap < 1 {
+			t.Fatalf("DroppedMemberFindingsCap = %d, want >= 1 (sentinel must reach the merge tally)", outcome.DroppedMemberFindingsCap)
+		}
+		requireDelegatedTruncationWarning(t, outcome)
 	})
 }
 
@@ -187,5 +191,72 @@ func TestSecurityHubDelegatedPerRegionProductCap(t *testing.T) {
 	}
 	if outcome.AdmittedMemberFindings != 2 {
 		t.Fatalf("AdmittedMemberFindings = %d, want 2 within the claim-wide member cap", outcome.AdmittedMemberFindings)
+	}
+}
+
+// Region 1 admits member A. In region 2, a noisy excess account B
+// fills page 1 alongside claim findings; B must not saturate the
+// member slots, so A's page-2 finding in region 2 is still read.
+func TestInspector2DelegatedExcessDoesNotSaturateMemberSlots(t *testing.T) {
+	t.Parallel()
+	east := `{"findings":[` +
+		inspDAFinding("own-e1", claimAccount, "i-eown") + `,` +
+		inspDAFinding("a-east", daMemberA, "i-aeast") + `]}`
+	westFirst := `{"findings":[` +
+		inspDAFinding("own-w1", claimAccount, "i-wown1") + `,` +
+		inspDAFinding("own-w2", claimAccount, "i-wown2") + `,` +
+		inspDAFinding("b-1", daMemberB, "i-b1") + `,` +
+		inspDAFinding("b-2", daMemberB, "i-b2") + `,` +
+		inspDAFinding("b-3", daMemberB, "i-b3") + `],"nextToken":"p2"}`
+	westSecond := `{"findings":[` + inspDAFinding("a-west", daMemberA, "i-awest") + `]}`
+	cfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		west := strings.Contains(r.Header.Get("Authorization"), "/us-west-2/")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/status/batch/get":
+			serveJSON(t, `{"accounts":[{"accountId":"123456789012","state":{"status":"ENABLED"},"resourceState":{"ec2":{"status":"ENABLED"}}}]}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/findings/aggregation/list":
+			serveJSON(t, `{"aggregationType":"ACCOUNT","responses":[]}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/coverage/list":
+			serveJSON(t, `{"coveredResources":[]}`)(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/findings/list":
+			if !west {
+				serveJSON(t, east)(w, r)
+				return
+			}
+			var body struct {
+				NextToken string `json:"nextToken"`
+			}
+			mustDecodeJSON(t, r, &body)
+			if body.NextToken == "p2" {
+				serveJSON(t, westSecond)(w, r)
+				return
+			}
+			serveJSON(t, westFirst)(w, r)
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	outcome, err := newForeignTestCollector(cfg, &syncBuffer{}).CollectReport(context.Background(), Config{
+		AccountID:          claimAccount,
+		Regions:            []string{"us-east-1", "us-west-2"},
+		Services:           []string{"inspector2"},
+		Limits:             collector.DefaultResourceUse(),
+		Inspector2Findings: Inspector2FindingsConfig{MaxFindings: 2},
+		DelegatedAdminFindings: DelegatedAdminFindingsConfig{
+			Enabled: true, MaxMemberAccounts: 1, MaxFindingsPerMemberAccount: 2,
+		},
+	})
+	if err != nil {
+		t.Fatalf("CollectReport() error = %v", err)
+	}
+	accounts := inspAccounts(outcome)
+	if accounts[daMemberA] != 2 {
+		t.Fatalf("accounts = %v, want member A 2 (east plus west page 2; excess B must not saturate member slots)", accounts)
+	}
+	if accounts[claimAccount] != 2 || accounts[daMemberB] != 0 {
+		t.Fatalf("accounts = %v, want claim 2 and excess B 0", accounts)
+	}
+	if outcome.DroppedExcessAccountFindings < 1 {
+		t.Fatalf("DroppedExcessAccountFindings = %d, want >= 1 for excess sentinel", outcome.DroppedExcessAccountFindings)
 	}
 }

@@ -87,12 +87,17 @@ func gdDAPagedStub(t *testing.T, firstIDs, secondIDs []string, accounts map[stri
 
 func gdDACollect(t *testing.T, cfg aws.Config, da DelegatedAdminFindingsConfig) Outcome {
 	t.Helper()
+	return gdDACollectCaps(t, cfg, da, 2)
+}
+
+func gdDACollectCaps(t *testing.T, cfg aws.Config, da DelegatedAdminFindingsConfig, maxFindings int) Outcome {
+	t.Helper()
 	outcome, err := newForeignTestCollector(cfg, &syncBuffer{}).CollectReport(context.Background(), Config{
 		AccountID:              claimAccount,
 		Regions:                []string{"us-east-1"},
 		Services:               []string{"guardduty"},
 		Limits:                 collector.DefaultResourceUse(),
-		GuardDutyFindings:      GuardDutyFindingsConfig{MaxFindings: 2},
+		GuardDutyFindings:      GuardDutyFindingsConfig{MaxFindings: maxFindings},
 		DelegatedAdminFindings: da,
 	})
 	if err != nil {
@@ -346,6 +351,88 @@ func TestSecurityHubDelegatedSaturationRecordsMemberDrop(t *testing.T) {
 		for _, effect := range warningEffects(outcome) {
 			if effect == "securityhub-findings-cap-truncated" {
 				t.Fatalf("effects = %v, want no claim cap warning for a member-only probe hit", warningEffects(outcome))
+			}
+		}
+	})
+}
+
+func TestGuardDutyDelegatedR1CapAccounting(t *testing.T) {
+	t.Parallel()
+
+	t.Run("over-cap claim findings do not starve members", func(t *testing.T) {
+		t.Parallel()
+		accounts := map[string]string{
+			"own-1": claimAccount, "own-2": claimAccount, "own-3": claimAccount,
+			"a-1": daMemberA, "a-2": daMemberA,
+		}
+		cfg := gdDAPagedStub(t, []string{"own-1", "own-2", "own-3", "a-1", "a-2"}, nil, accounts, nil)
+		outcome := gdDACollectCaps(t, cfg, DelegatedAdminFindingsConfig{
+			Enabled: true, MaxMemberAccounts: 1, MaxFindingsPerMemberAccount: 2,
+		}, 1)
+		got := daFindingIDs(outcome)
+		want := map[string]string{"own-1": claimAccount, "a-1": daMemberA, "a-2": daMemberA}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("findings = %v, want %v (over-cap claim findings must not spend member budget)", got, want)
+		}
+	})
+
+	t.Run("exact fit emits no truncation warning", func(t *testing.T) {
+		t.Parallel()
+		accounts := map[string]string{"own-1": claimAccount, "a-1": daMemberA}
+		cfg := gdDAPagedStub(t, []string{"own-1", "a-1"}, nil, accounts, nil)
+		outcome := gdDACollectCaps(t, cfg, DelegatedAdminFindingsConfig{
+			Enabled: true, MaxMemberAccounts: 1, MaxFindingsPerMemberAccount: 1,
+		}, 1)
+		got := daFindingIDs(outcome)
+		want := map[string]string{"own-1": claimAccount, "a-1": daMemberA}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("findings = %v, want %v", got, want)
+		}
+		if effects := warningEffects(outcome); len(effects) != 0 {
+			t.Fatalf("effects = %v, want 0 truncation warnings on exact fit", effects)
+		}
+		if outcome.DroppedMemberFindingsCap != 0 || outcome.DroppedExcessAccountFindings != 0 {
+			t.Fatalf("dropped member=%d excess=%d, want 0/0 on exact fit", outcome.DroppedMemberFindingsCap, outcome.DroppedExcessAccountFindings)
+		}
+	})
+
+	t.Run("unread member at exact total saturation", func(t *testing.T) {
+		t.Parallel()
+		accounts := map[string]string{"own-1": claimAccount, "a-1": daMemberA, "a-2": daMemberA}
+		cfg := gdDAPagedStub(t, []string{"own-1", "a-1", "a-2"}, nil, accounts, nil)
+		outcome := gdDACollectCaps(t, cfg, DelegatedAdminFindingsConfig{
+			Enabled: true, MaxMemberAccounts: 1, MaxFindingsPerMemberAccount: 1,
+		}, 1)
+		got := daFindingIDs(outcome)
+		want := map[string]string{"own-1": claimAccount, "a-1": daMemberA}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("findings = %v, want %v", got, want)
+		}
+		if outcome.DroppedMemberFindingsCap < 1 {
+			t.Fatalf("DroppedMemberFindingsCap = %d, want >= 1 for unread a-2", outcome.DroppedMemberFindingsCap)
+		}
+		requireDelegatedTruncationWarning(t, outcome)
+		for _, effect := range warningEffects(outcome) {
+			if effect == "guardduty-findings-cap-truncated" {
+				t.Fatalf("effects = %v, want no false claim cap warning when only a member dropped", warningEffects(outcome))
+			}
+		}
+	})
+
+	t.Run("unread member on next page at saturation", func(t *testing.T) {
+		t.Parallel()
+		accounts := map[string]string{"own-1": claimAccount, "a-1": daMemberA, "a-2": daMemberA}
+		cfg := gdDAPagedStub(t, []string{"own-1", "a-1"}, []string{"a-2"}, accounts, nil)
+		outcome := gdDACollectCaps(t, cfg, DelegatedAdminFindingsConfig{
+			Enabled: true, MaxMemberAccounts: 1, MaxFindingsPerMemberAccount: 1,
+		}, 1)
+		if outcome.DroppedMemberFindingsCap < 1 {
+			t.Fatalf("DroppedMemberFindingsCap = %d, want >= 1 for next-page a-2", outcome.DroppedMemberFindingsCap)
+		}
+		requireDelegatedTruncationWarning(t, outcome)
+		for _, effect := range warningEffects(outcome) {
+			if effect == "guardduty-findings-cap-truncated" {
+				t.Fatalf("effects = %v, want no false claim cap warning for next-page member", warningEffects(outcome))
 			}
 		}
 	})
