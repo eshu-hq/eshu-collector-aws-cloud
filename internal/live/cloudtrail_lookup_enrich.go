@@ -287,6 +287,13 @@ func (c Collector) enrichCloudTrailActivity(ctx context.Context, outcome *Outcom
 	}
 	byRegion := make(map[string][]collector.SecurityFindingObservation)
 	for _, f := range outcome.SecurityFindings {
+		// CloudTrail enrichment stays claim-account scoped: member
+		// findings admitted by delegated-admin collection must not
+		// spend the claim account's lookup budget or emit summaries
+		// stamped with the claim account.
+		if findingAccountIsForeign(f.Boundary.AccountID, config.AccountID) {
+			continue
+		}
 		region := strings.TrimSpace(f.Boundary.Region)
 		if region == "" {
 			continue

@@ -65,13 +65,20 @@ func (c DelegatedAdminFindingsConfig) memberCap(serviceMax, serviceDefault int) 
 
 // allowlist returns the admitted member set, or nil when any
 // AWS-returned account may be admitted up to the member bound.
+// Entries that are not canonical 12-digit account IDs are ignored, so
+// a manually built config cannot admit a malformed account; a list
+// with no valid entry admits no member (empty, non-nil set).
 func (c DelegatedAdminFindingsConfig) allowlist() map[string]struct{} {
 	if len(c.MemberAccountIDs) == 0 {
 		return nil
 	}
 	set := make(map[string]struct{}, len(c.MemberAccountIDs))
 	for _, id := range c.MemberAccountIDs {
-		set[strings.TrimSpace(id)] = struct{}{}
+		trimmed := strings.TrimSpace(id)
+		if !accountPattern.MatchString(trimmed) {
+			continue
+		}
+		set[trimmed] = struct{}{}
 	}
 	return set
 }
@@ -224,12 +231,16 @@ func delegatedLookups(keys *findingKeys, snake, camel, flatCamel string) []findi
 // config does not know, so a typo cannot silently leave the opt-in off
 // (or a bound at its default) while the operator believes otherwise.
 func rejectUnknownDelegatedKeys(keys *findingKeys, config map[string]any) error {
-	for _, m := range []map[string]any{config, keys.sourceMap} {
+	// Only the top-level delegated_admin block is read (newFindingKeys);
+	// a delegatedAdmin block anywhere, or a delegated_admin block under
+	// source, is never read and must fail closed instead of silently
+	// leaving the opt-in off.
+	for i, m := range []map[string]any{config, keys.sourceMap} {
 		for key := range m {
 			if !strings.HasPrefix(key, "delegated_admin") && !strings.HasPrefix(key, "delegatedAdmin") {
 				continue
 			}
-			if key == "delegated_admin" || key == "delegatedAdmin" {
+			if i == 0 && key == "delegated_admin" {
 				continue
 			}
 			if _, known := delegatedFlatKeys[key]; !known {

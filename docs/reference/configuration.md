@@ -122,7 +122,10 @@ What changes when it is on:
 - GuardDuty and Security Hub ask AWS for the claim account plus the
   allowlisted members server side (no account filter, so admission is
   client side, when the allowlist is empty — or, on Security Hub, when
-  it names more than twenty accounts). Inspector v2 emission
+  the server-side list would exceed twenty accounts in total: the
+  twenty includes the claim account, so up to nineteen non-claim
+  allowlisted accounts use the server filter and twenty or more omit
+  it). Inspector v2 emission
   streams never send a multi-value account criterion — AWS does not
   document how values in one criterion field combine — so a
   multi-account delegated read omits it and admits client side.
@@ -135,17 +138,22 @@ What changes when it is on:
   per-service-region `delegated-admin member findings admitted` log
   record, which also reports `admitted_member_findings` and
   `admitted_member_accounts` — counts only, never member IDs).
-- Completeness fails loud: any per-member cap hit, excess account, or
-  denied member read surfaces a `loader_failed` `aws_warning` with
-  effect `delegated-admin-findings-truncated`, so a generation that
-  dropped part of a member's findings never presents to core as a
-  clean complete snapshot of that member.
+- Completeness fails loud: any per-member cap hit or excess account
+  surfaces a `loader_failed` `aws_warning` with effect
+  `delegated-admin-findings-truncated`, so a generation that dropped
+  part of a member's findings never presents to core as a clean
+  complete snapshot of that member. An API access denial instead
+  emits the service's own `*-findings-unavailable` permission-denied
+  warning, as it does with delegated collection off.
 - Inspector v2 vulnerability posture, Trusted Advisor, control-plane
   resources, warnings, and service attempts stay claim-account
-  scoped. Postures derived from member findings are still dropped and
-  counted as `skipped_foreign_account_postures`, and the GuardDuty
-  archived-findings count stays on the claim account (member findings
-  carry no `archived_count`).
+  scoped. Member findings are skipped before they fold into posture
+  (admitted members without counting as skipped foreign findings);
+  only member posture rows that arrive as posture observations (for
+  example from `ListCoverage`) are dropped and counted as
+  `skipped_foreign_account_postures`. The GuardDuty archived-findings
+  count stays on the claim account (member findings carry no
+  `archived_count`).
 
 Blast radius: one activation can now emit up to its own cap plus
 `max_member_accounts` member caps of finding facts per service, so

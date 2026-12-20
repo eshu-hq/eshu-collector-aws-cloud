@@ -68,6 +68,13 @@ func (r *guardDutyFindingReader) read(ctx context.Context) ([]collector.Security
 	for {
 		remaining := r.cap - counted
 		if remaining <= 0 {
+			if r.admission != nil {
+				// counted only grows on findings that spend a claim
+				// or member cap, so a full counted means the claim
+				// cap saturated too; member-only saturation is
+				// reported through the tally, not the claim denial.
+				return findings, denials, r.claimCapped || r.countedClaimIDs >= r.claimCap, nil
+			}
 			return findings, denials, len(pending) > 0 || !exhausted || r.claimCapped, nil
 		}
 		if len(pending) == 0 {
@@ -132,34 +139,41 @@ func (r *guardDutyFindingReader) read(ctx context.Context) ([]collector.Security
 		for _, item := range got.Findings {
 			var memberAccount string
 			if r.admission != nil {
-				acct := aws.ToString(item.AccountId)
-				switch class := r.admission.classify(acct); class {
-				case daForeign:
-					r.tally.skip()
-					batchCounted++
-					continue
-				case daExcess:
-					r.tally.dropExcessAccount()
-					batchCounted++
-					continue
-				case daMember:
-					memberAccount = strings.TrimSpace(acct)
-				case daClaim:
-				}
+				// Samples drop before classify: a synthetic sample
+				// from a foreign or excess account must not fire the
+				// delegated truncation warning.
 				sample := guardDutySampleFlag(item)
 				if !r.cfg.IncludeSampleFindings && sample != nil && *sample {
 					batchSamples++
 					continue
 				}
-				batchCounted++
+				acct := aws.ToString(item.AccountId)
+				switch class := r.admission.classify(acct); class {
+				case daForeign:
+					r.tally.skip()
+					continue
+				case daExcess:
+					r.tally.dropExcessAccount()
+					continue
+				case daMember:
+					memberAccount = strings.TrimSpace(acct)
+				case daClaim:
+				}
+				// Only findings that spend a claim or admitted-member
+				// cap count toward r.cap: foreign, excess, and
+				// cap-dropped member findings must never starve the
+				// claim account. maxLivePaginationPages bounds paging.
 				if memberAccount == "" {
 					r.countedClaimIDs++
+					batchCounted++
 					if r.countedClaimIDs > r.claimCap {
 						r.claimCapped = true
 						continue
 					}
 				} else if !r.admission.tryCountMemberID(memberAccount, r.tally) {
 					continue
+				} else {
+					batchCounted++
 				}
 				if r.cfg.MinSeverity != nil && !guardDutyFindingMeetsMinSeverity(item.Severity, *r.cfg.MinSeverity) {
 					continue

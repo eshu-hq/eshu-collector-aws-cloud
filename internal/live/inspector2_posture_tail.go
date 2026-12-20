@@ -208,12 +208,14 @@ func (c Collector) readPostureTails(ctx context.Context, outcome *Outcome, confi
 	if len(tails) > 0 && postureCycleEnabled(config) {
 		return c.readPostureTailsCycle(ctx, outcome, config, tails, readers)
 	}
+	postureCfg := config.Inspector2Findings
+	postureCfg.DelegatedAdmin = resolveDelegated(postureCfg.DelegatedAdmin, config.DelegatedAdminFindings)
 	for _, tail := range tails {
 		reader := readers[tail.region]
 		start := time.Now()
 		var readRetries atomic.Int64
 		read, err := readInspector2Posture(contextWithReadRetryCounter(ctx, &readRetries), awsinspector2.NewFromConfig(reader.cfg), tail.region,
-			reader.identity, config.Inspector2Findings, tail.tally, c.now())
+			reader.identity, postureCfg, tail.tally, c.now())
 		outcome.recordForeignAccountSkips(ctx, config.AccountID, catalog.ServiceInspector2, tail.region, tail.tally)
 		c.logPostureRead(config.AccountID, tail.region, time.Since(start), read, int(readRetries.Load()), err)
 		if err != nil {

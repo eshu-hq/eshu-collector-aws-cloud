@@ -114,7 +114,7 @@ func securityHubProductFindings(
 	claimProductCap := min(perProductCap, remainingClaim)
 	productCap := claimProductCap
 	if admission != nil {
-		productCap += admission.maxMembers * min(perProductCap, admission.memberCap)
+		productCap = saturatingMemberCapSum(claimProductCap, admission.maxMembers, min(perProductCap, admission.memberCap))
 	}
 
 	if productCap <= 0 {
@@ -122,7 +122,7 @@ func securityHubProductFindings(
 		var denials []optionalDenial
 		var err error
 		if admission != nil {
-			hasMore, denials, denied, err = securityHubDelegatedHasAdditional(ctx, client, product, productResource, filters, sortCriteria, cfg.MinSeverity, admission)
+			hasMore, denials, denied, err = securityHubDelegatedHasAdditional(ctx, client, product, productResource, filters, sortCriteria, cfg.MinSeverity, admission, tally)
 		} else {
 			hasMore, denials, denied, err = securityHubProductHasAdditionalFindings(ctx, client, product, productResource, identity.AccountID, filters, sortCriteria, cfg.MinSeverity)
 		}
@@ -141,6 +141,7 @@ func securityHubProductFindings(
 	var capped bool
 	var claimCapped bool
 	keptClaimProduct := 0
+	keptMemberProduct := 0
 	var accessDenied bool
 
 	for pages := 0; ; pages++ {
@@ -179,10 +180,6 @@ func securityHubProductFindings(
 					tally.skip()
 					continue
 				}
-				if class == daExcess {
-					tally.dropExcessAccount()
-					continue
-				}
 			} else if findingAccountIsForeign(aws.ToString(item.AwsAccountId), identity.AccountID) {
 				tally.skip()
 				continue
@@ -197,23 +194,24 @@ func securityHubProductFindings(
 			if _, dup := seenDedup[mapped.DedupKey]; dup {
 				continue
 			}
-			if len(findings) >= productCap {
-				capped = true
-				if admission != nil && class == daClaim {
-					claimCapped = true
-				}
-				break
-			}
 			if admission != nil {
+				// Caps run after severity/mapping/dedup so a member
+				// finding at exact saturation is recorded on the
+				// tally instead of silently lost to productCap.
 				if class == daClaim {
 					if keptClaimProduct >= claimProductCap {
 						claimCapped = true
 						continue
 					}
 					keptClaimProduct++
-				} else if !admission.tryEmitMember(aws.ToString(item.AwsAccountId), product, perProductCap, tally) {
+				} else if !admission.tryEmitMember(aws.ToString(item.AwsAccountId), region, product, perProductCap, tally) {
 					continue
+				} else {
+					keptMemberProduct++
 				}
+			} else if len(findings) >= productCap {
+				capped = true
+				break
 			}
 			seenDedup[mapped.DedupKey] = struct{}{}
 			findings = append(findings, mapped)
@@ -221,6 +219,15 @@ func securityHubProductFindings(
 
 		token := strings.TrimSpace(aws.ToString(out.NextToken))
 		if capped {
+			break
+		}
+		if admission != nil && token != "" && len(findings) >= productCap {
+			if keptClaimProduct >= claimProductCap {
+				claimCapped = true
+			}
+			if admission.memberCap > 0 && keptMemberProduct >= productCap-claimProductCap {
+				tally.dropMemberCap()
+			}
 			break
 		}
 		if len(findings) >= productCap {
@@ -245,7 +252,8 @@ func securityHubProductFindings(
 		// A claim finding dropped to an already-spent claim cap warns
 		// even when this product kept none: with member findings
 		// surviving, a silent drop would read as a complete snapshot.
-		if (claimCapped || capped) && !accessDenied {
+		// Member-only saturation warns through the delegated denial.
+		if claimCapped && !accessDenied {
 			limitForWarning := claimProductCap
 			if limitForWarning <= 0 {
 				limitForWarning = claimLimit

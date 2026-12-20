@@ -16,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 	"github.com/eshu-hq/eshu-collector-aws-cloud/catalog"
+	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
 )
 
 func daFindingIDs(outcome Outcome) map[string]string {
@@ -29,14 +30,13 @@ func daFindingIDs(outcome Outcome) map[string]string {
 func requireDelegatedTruncationWarning(t *testing.T, outcome Outcome) {
 	t.Helper()
 	for _, w := range outcome.WarningObservations {
-		if effect, ok := w.Attributes["effect"].(string); ok && strings.Contains(effect, "delegated") {
-			return
-		}
-		if strings.Contains(w.Message, "delegated") {
+		if w.Attributes["effect"] == "delegated-admin-findings-truncated" &&
+			w.WarningKind == awsv1.WarningKindLoaderFailed &&
+			w.ErrorClass == awsv1.ErrorClassLoaderError {
 			return
 		}
 	}
-	t.Fatalf("warnings = %+v, want a delegated-admin truncation warning", outcome.WarningObservations)
+	t.Fatalf("warnings = %+v, want exact delegated-admin-findings-truncated loader_failed warning", outcome.WarningObservations)
 }
 
 func securityHubDAStub(t *testing.T, findingsJSON string, bodies *[]map[string]any) aws.Config {
@@ -338,6 +338,9 @@ func TestInspector2DelegatedAdminCapsAndPostureStaysClaimScoped(t *testing.T) {
 	if outcome.DroppedExcessAccountFindings < 1 {
 		t.Fatalf("DroppedExcessAccountFindings = %d, want >= 1", outcome.DroppedExcessAccountFindings)
 	}
+	if outcome.SkippedForeignFindings != 0 {
+		t.Fatalf("SkippedForeignFindings = %d, want 0 (admitted members are not foreign)", outcome.SkippedForeignFindings)
+	}
 	requireDelegatedTruncationWarning(t, outcome)
 	for _, posture := range outcome.VulnerabilityPostures {
 		if posture.Boundary.AccountID != claimAccount {
@@ -413,10 +416,8 @@ func TestFanOutDelegatedAdminPreservesAdmittedMemberBoundary(t *testing.T) {
 	}
 }
 
-// Inspector v2 never sends a multi-value criterion list: AWS does not
-// document how values within one field combine, so a delegated read
-// over several accounts omits the awsAccountId criterion and admits
-// client side instead of risking an ANDed, always-empty result.
+// Inspector v2 never sends a multi-value criterion list (AWS does not
+// document combination), so multi-account reads admit client side.
 func TestInspector2DelegatedFilterNeverSendsMultiValueAccountList(t *testing.T) {
 	t.Parallel()
 
@@ -437,11 +438,8 @@ func TestInspector2DelegatedFilterNeverSendsMultiValueAccountList(t *testing.T) 
 	}
 }
 
-// The first product spends the one-finding claim budget. On the second
-// product the claim cap is already at zero while member room remains:
-// the member finding is admitted, the claim finding is dropped, and a
-// cap-truncated warning must still surface even though the product
-// kept no claim finding at all.
+// The first product spends the one-finding claim budget; on the second
+// product the claim finding drops at a zero kept count and must warn.
 func TestSecurityHubDelegatedAdminClaimCapWarnsWhenNothingKeptForProduct(t *testing.T) {
 	t.Parallel()
 

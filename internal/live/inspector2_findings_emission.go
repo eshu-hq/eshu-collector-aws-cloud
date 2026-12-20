@@ -135,11 +135,16 @@ func inspector2StreamEmissionCaps(
 streams:
 	for _, resourceType := range resourceTypes {
 		for _, label := range labels {
-			streamMatches, denial, err := inspector2ReadEmissionStream(ctx, client, region, identity, cfg, resourceType, label, totalRemaining+1, now, tally, admission)
+			streamMatches, denial, err := inspector2ReadEmissionStream(ctx, client, region, identity, cfg, resourceType, label, claimRemaining, totalRemaining+1, now, tally, admission)
 			if err != nil {
 				return inspector2EmissionResult{}, err
 			}
 			matches = append(matches, streamMatches...)
+			if admission != nil {
+				// Prune incrementally so heap stays bounded by the
+				// surviving findings, not streams x totalRemaining.
+				matches = pruneDelegatedEmissionMatches(matches, claimRemaining, admission)
+			}
 			if denial == nil {
 				continue
 			}
@@ -165,8 +170,13 @@ type inspector2EmissionStreamDenial struct {
 }
 
 // inspector2ReadEmissionStream pages one emission stream until want local
-// matches are held or the stream ends. It returns the matches in stream
-// order and, when the stream ended early, the warning to raise.
+// matches are held or the stream ends. With delegated admission, dropped
+// or over-cap member findings never satisfy the early stop: the stream
+// stops early only once claim matches exceed claimRemaining and member
+// slots are saturated (or member findings are disabled), bounded by
+// max_finding_pages, so a noisy member cannot starve the claim account.
+// It returns the matches in stream order and, when the stream ended
+// early, the warning to raise.
 func inspector2ReadEmissionStream(
 	ctx context.Context,
 	client *awsinspector2.Client,
@@ -174,7 +184,7 @@ func inspector2ReadEmissionStream(
 	identity VerifiedIdentity,
 	cfg Inspector2FindingsConfig,
 	resourceType, severity string,
-	want int,
+	claimRemaining, want int,
 	now time.Time,
 	tally *foreignAccountTally,
 	admission *delegatedAdmission,
@@ -193,6 +203,9 @@ func inspector2ReadEmissionStream(
 	var matches []inspector2EmissionMatch
 	seenFindings := make(map[[16]byte]struct{})
 	seenTokens := make(map[string]struct{})
+	claimMatches := 0
+	memberSeen := make(map[string]int)
+	memberKept := make(map[string]int)
 	var nextToken *string
 	for pages := 0; ; pages++ {
 		if pages >= maxPages {
@@ -235,9 +248,28 @@ func inspector2ReadEmissionStream(
 			if !ok {
 				continue
 			}
+			if admission != nil {
+				acct := strings.TrimSpace(mapped.Boundary.AccountID)
+				switch admission.classify(acct) {
+				case daClaim:
+					claimMatches++
+				case daForeign:
+					continue
+				default:
+					memberSeen[acct]++
+					if admission.memberCap <= 0 || memberKept[acct] > admission.memberCap {
+						continue
+					}
+					memberKept[acct]++
+				}
+			}
 			matches = append(matches, inspector2EmissionMatch{score: item.InspectorScore, arn: findingKey, obs: mapped})
 		}
-		if len(matches) >= want {
+		if admission != nil {
+			if claimMatches > claimRemaining && delegatedMemberSlotsSaturated(admission, memberSeen) {
+				return matches, nil, nil
+			}
+		} else if len(matches) >= want {
 			return matches, nil, nil
 		}
 		token := strings.TrimSpace(aws.ToString(out.NextToken))
@@ -345,12 +377,72 @@ func inspector2MergeEmissionMatchesDelegated(
 			// emission through the merge.
 			continue
 		default:
-			if admission.tryEmitMember(account, "", 0, tally) {
+			if admission.tryEmitMember(account, match.obs.Boundary.Region, "", 0, tally) {
 				findings = append(findings, match.obs)
 			}
 		}
 	}
 	return findings, claimCapped
+}
+
+// delegatedMemberSlotsSaturated reports whether every admittable
+// member slot in one stream is full: member findings are disabled, or
+// at least maxMembers distinct members each produced more findings
+// than their cap.
+func delegatedMemberSlotsSaturated(admission *delegatedAdmission, memberSeen map[string]int) bool {
+	if admission.memberCap <= 0 {
+		return true
+	}
+	if len(memberSeen) < admission.maxMembers {
+		return false
+	}
+	for _, n := range memberSeen {
+		if n <= admission.memberCap {
+			return false
+		}
+	}
+	return true
+}
+
+// pruneDelegatedEmissionMatches bounds buffered matches between
+// streams to what the merge can keep: in merge (score/ARN) order, the
+// first claimRemaining+1 claim matches and the first memberCap+1
+// matches per member account (the +1 proves the cap drop), deduped by
+// ARN and DedupKey.
+func pruneDelegatedEmissionMatches(matches []inspector2EmissionMatch, claimRemaining int, admission *delegatedAdmission) []inspector2EmissionMatch {
+	sortInspector2EmissionMatches(matches)
+	seenARN := make(map[string]struct{}, len(matches))
+	seenDedup := make(map[string]struct{}, len(matches))
+	keptClaim := 0
+	keptMember := make(map[string]int)
+	pruned := matches[:0]
+	for _, match := range matches {
+		if _, dup := seenARN[match.arn]; dup {
+			continue
+		}
+		if _, dup := seenDedup[match.obs.DedupKey]; dup {
+			continue
+		}
+		seenARN[match.arn] = struct{}{}
+		seenDedup[match.obs.DedupKey] = struct{}{}
+		acct := strings.TrimSpace(match.obs.Boundary.AccountID)
+		switch admission.classify(acct) {
+		case daClaim:
+			if keptClaim > claimRemaining {
+				continue
+			}
+			keptClaim++
+		case daForeign:
+			continue
+		default:
+			if admission.memberCap <= 0 || keptMember[acct] > admission.memberCap {
+				continue
+			}
+			keptMember[acct]++
+		}
+		pruned = append(pruned, match)
+	}
+	return pruned
 }
 
 // inspector2EmissionAttr renders one stream criterion for warnings and errors.

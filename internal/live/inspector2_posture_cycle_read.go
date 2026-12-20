@@ -202,6 +202,7 @@ func (c Collector) readPostureTailsCycle(ctx context.Context, outcome *Outcome, 
 	}
 	outcome.postureCycle = run
 	cfg := config.Inspector2Findings
+	cfg.DelegatedAdmin = resolveDelegated(cfg.DelegatedAdmin, config.DelegatedAdminFindings)
 	states := make(map[string]*regionCycle, len(regions))
 	stateFor := func(region string) *regionCycle {
 		state, ok := states[region]

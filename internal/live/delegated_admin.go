@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 
@@ -70,13 +71,29 @@ func (a *delegatedAdmission) bindClaim(claim string) {
 	}
 }
 
+// saturatingMemberCapSum returns base + members*per without signed
+// overflow: an oversized per-member cap saturates at MaxInt instead
+// of wrapping negative and silently disabling the read.
+func saturatingMemberCapSum(base, members, per int) int {
+	if base < 0 {
+		base = 0
+	}
+	if members <= 0 || per <= 0 {
+		return base
+	}
+	if members > (math.MaxInt-base)/per {
+		return math.MaxInt
+	}
+	return base + members*per
+}
+
 // totalCap is how many findings one read may fetch across the claim
 // account and every admittable member, used only to bound paging.
 func (a *delegatedAdmission) totalCap(claimRemaining int) int {
 	if a == nil {
 		return claimRemaining
 	}
-	return claimRemaining + a.maxMembers*a.memberCap
+	return saturatingMemberCapSum(claimRemaining, a.maxMembers, a.memberCap)
 }
 
 // classify sorts a finding account without admitting it: blank and the
@@ -91,6 +108,9 @@ func (a *delegatedAdmission) classify(account string) daClass {
 	defer a.mu.Unlock()
 	if acct == "" || acct == a.claim {
 		return daClaim
+	}
+	if !accountPattern.MatchString(acct) {
+		return daForeign
 	}
 	if a.allow != nil {
 		if _, ok := a.allow[acct]; !ok {
@@ -122,6 +142,9 @@ func (a *delegatedAdmission) allowlisted(account string) bool {
 	if acct == a.claim {
 		return true
 	}
+	if !accountPattern.MatchString(acct) {
+		return false
+	}
 	if a.allow == nil {
 		return true
 	}
@@ -142,9 +165,10 @@ func (a *delegatedAdmission) admitLocked(acct string) bool {
 }
 
 // tryEmitMember spends one emitted member finding against the member's
-// cap (and its per-product cap when product is set), admitting the
-// account on first spend. Drops are counted on the attempt tally.
-func (a *delegatedAdmission) tryEmitMember(account, product string, perProductCap int, tally *foreignAccountTally) bool {
+// claim-wide cap (and its per-region per-product cap when product is
+// set, matching the claim account's per-region fairness), admitting
+// the account on first spend. Drops are counted on the attempt tally.
+func (a *delegatedAdmission) tryEmitMember(account, region, product string, perProductCap int, tally *foreignAccountTally) bool {
 	if a == nil {
 		return false
 	}
@@ -155,7 +179,7 @@ func (a *delegatedAdmission) tryEmitMember(account, product string, perProductCa
 		tally.dropMemberCap()
 		return false
 	}
-	productKey := acct + "\x00" + product
+	productKey := strings.TrimSpace(region) + "\x00" + acct + "\x00" + product
 	if product != "" && perProductCap > 0 && a.productSpent[productKey] >= perProductCap {
 		tally.dropMemberCap()
 		return false
@@ -367,12 +391,17 @@ func appendRecordSecurityFindingsDelegated(
 		case acct == "":
 			finding.Boundary.AccountID = claim
 			dst = append(dst, finding)
+		case acct != claim && !accountPattern.MatchString(acct):
+			skipped++
 		case acct == claim:
+			finding.Boundary.AccountID = acct
 			dst = append(dst, finding)
 		case allow == nil:
+			finding.Boundary.AccountID = acct
 			dst = append(dst, finding)
 		default:
 			if _, ok := allow[acct]; ok {
+				finding.Boundary.AccountID = acct
 				dst = append(dst, finding)
 			} else {
 				skipped++

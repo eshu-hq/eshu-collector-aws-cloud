@@ -113,6 +113,15 @@ func TestParseConfigDelegatedAdminRejectsMalformed(t *testing.T) {
 		"string enabled": func(c map[string]any) {
 			c["delegated_admin_enabled"] = "true"
 		},
+		"camel block silently unread": func(c map[string]any) {
+			c["delegatedAdmin"] = map[string]any{"enabled": true}
+		},
+		"source snake block silently unread": func(c map[string]any) {
+			c["source"] = map[string]any{"delegated_admin": map[string]any{"enabled": true}}
+		},
+		"source camel block silently unread": func(c map[string]any) {
+			c["source"] = map[string]any{"delegatedAdmin": map[string]any{"enabled": true}}
+		},
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -123,5 +132,44 @@ func TestParseConfigDelegatedAdminRejectsMalformed(t *testing.T) {
 				t.Fatalf("ParseConfig(%s) succeeded, want fail-closed error", name)
 			}
 		})
+	}
+}
+
+func TestParseConfigDelegatedAdminNestedAndSourceFlatForms(t *testing.T) {
+	t.Parallel()
+
+	nested := hostConfig()
+	nested["delegated_admin"] = map[string]any{
+		"enabled": true, "max_member_accounts": 3.0,
+		"member_account_ids": []any{daMemberA},
+	}
+	parsed, err := ParseConfig(nested)
+	if err != nil {
+		t.Fatalf("ParseConfig(nested) error = %v", err)
+	}
+	if da := parsed.DelegatedAdminFindings; !da.Enabled || da.MaxMemberAccounts != 3 || len(da.MemberAccountIDs) != 1 {
+		t.Fatalf("nested = %+v, want enabled with max members 3", da)
+	}
+
+	findingsNested := hostConfig()
+	findingsNested["delegated_admin"] = map[string]any{
+		"findings": map[string]any{"enabled": true, "max_findings_per_member_account": 4.0},
+	}
+	parsed, err = ParseConfig(findingsNested)
+	if err != nil {
+		t.Fatalf("ParseConfig(findings nested) error = %v", err)
+	}
+	if da := parsed.DelegatedAdminFindings; !da.Enabled || da.MaxFindingsPerMemberAccount != 4 {
+		t.Fatalf("findings nested = %+v, want enabled with per-member cap 4", da)
+	}
+
+	sourceFlat := hostConfig()
+	sourceFlat["source"] = map[string]any{"delegated_admin_enabled": true}
+	parsed, err = ParseConfig(sourceFlat)
+	if err != nil {
+		t.Fatalf("ParseConfig(source flat) error = %v", err)
+	}
+	if !parsed.DelegatedAdminFindings.Enabled {
+		t.Fatal("source.delegated_admin_enabled must enable delegated admin")
 	}
 }
