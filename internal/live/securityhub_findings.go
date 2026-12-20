@@ -30,10 +30,16 @@ func newSecurityHubFindingBudget(cfg SecurityHubFindingsConfig) *findingBudget {
 
 func configureSecurityHubLoader(registry map[string]Loader, cfg Config, now func() time.Time) map[string]Loader {
 	findingsCfg := cfg.SecurityHubFindings
+	findingsCfg.DelegatedAdmin = resolveDelegated(findingsCfg.DelegatedAdmin, cfg.DelegatedAdminFindings)
 	budget := newSecurityHubFindingBudget(findingsCfg)
-	return configureFindingLoader(registry, cfg.Services, "securityhub", func(ctx context.Context, awsCfg aws.Config, identity VerifiedIdentity) ([]collector.Record, error) {
+	load := Loader(func(ctx context.Context, awsCfg aws.Config, identity VerifiedIdentity) ([]collector.Record, error) {
 		return listSecurityHubWithBudget(ctx, awsCfg, identity, findingsCfg, budget, now())
 	})
+	if findingsCfg.DelegatedAdmin.Enabled {
+		da := findingsCfg.DelegatedAdmin
+		load = delegatedLoader(load, newDelegatedAdmission(da, da.memberCap(findingsCfg.MaxFindings, defaultSecurityHubMaxFindings)))
+	}
+	return configureFindingLoader(registry, cfg.Services, "securityhub", load)
 }
 
 func securityHubAllProductFindings(
@@ -52,6 +58,11 @@ func securityHubAllProductFindings(
 	if budget == nil {
 		budget = newSecurityHubFindingBudget(cfg)
 	}
+	da := cfg.DelegatedAdmin
+	ctx, admission := ensureDelegatedAdmission(ctx, da, da.memberCap(cfg.MaxFindings, defaultSecurityHubMaxFindings), identity.AccountID)
+	if admission != nil && tally != nil {
+		tally.delegatedEnabled = true
+	}
 	// Spend from a fork and commit only after every product read succeeds: a
 	// throttle on a later product fails the loader, and the end-of-pass retry
 	// must start from the budget this attempt began with.
@@ -65,7 +76,7 @@ func securityHubAllProductFindings(
 
 	for _, product := range products {
 		prodFindings, prodDenials, accessDenied, err := securityHubProductFindings(
-			ctx, client, product, region, identity, cfg, perProductCap, budget, seenDedup, now, tally,
+			ctx, client, product, region, identity, cfg, perProductCap, budget, seenDedup, now, tally, admission,
 		)
 		if err != nil {
 			return nil, nil, err
@@ -91,14 +102,30 @@ func securityHubProductFindings(
 	seenDedup map[string]struct{},
 	now time.Time,
 	tally *foreignAccountTally,
+	admission *delegatedAdmission,
 ) ([]collector.SecurityFindingObservation, []optionalDenial, bool, error) {
 	claimLimit, remainingClaim := budget.snapshot()
 	filters := securityHubFindingFilters(product, identity.AccountID, cfg, now)
+	if admission != nil {
+		filters = securityHubFindingFiltersDelegated(product, identity.AccountID, cfg, now)
+	}
 	sortCriteria := securityHubSortCriteria()
 	productResource := "product:" + product
+	claimProductCap := min(perProductCap, remainingClaim)
+	productCap := claimProductCap
+	if admission != nil {
+		productCap = saturatingMemberCapSum(claimProductCap, admission.maxMembers, min(perProductCap, admission.memberCap))
+	}
 
-	if remainingClaim <= 0 {
-		hasMore, denials, denied, err := securityHubProductHasAdditionalFindings(ctx, client, product, productResource, identity.AccountID, filters, sortCriteria, cfg.MinSeverity)
+	if productCap <= 0 {
+		var hasMore, denied bool
+		var denials []optionalDenial
+		var err error
+		if admission != nil {
+			hasMore, denials, denied, err = securityHubDelegatedHasAdditional(ctx, client, product, productResource, filters, sortCriteria, cfg.MinSeverity, admission, tally)
+		} else {
+			hasMore, denials, denied, err = securityHubProductHasAdditionalFindings(ctx, client, product, productResource, identity.AccountID, filters, sortCriteria, cfg.MinSeverity)
+		}
 		if err != nil {
 			return nil, nil, false, err
 		}
@@ -107,13 +134,14 @@ func securityHubProductFindings(
 		}
 		return nil, denials, denied, nil
 	}
-
-	productCap := min(perProductCap, remainingClaim)
 	var denials []optionalDenial
 	var findings []collector.SecurityFindingObservation
 	seenTokens := make(map[string]struct{})
 	var nextToken *string
 	var capped bool
+	var claimCapped bool
+	keptClaimProduct := 0
+	keptMemberProduct := 0
 	var accessDenied bool
 
 	for pages := 0; ; pages++ {
@@ -145,7 +173,14 @@ func securityHubProductFindings(
 		}
 
 		for _, item := range out.Findings {
-			if findingAccountIsForeign(aws.ToString(item.AwsAccountId), identity.AccountID) {
+			var class daClass
+			if admission != nil {
+				class = admission.classify(aws.ToString(item.AwsAccountId))
+				if class == daForeign {
+					tally.skip()
+					continue
+				}
+			} else if findingAccountIsForeign(aws.ToString(item.AwsAccountId), identity.AccountID) {
 				tally.skip()
 				continue
 			}
@@ -159,7 +194,22 @@ func securityHubProductFindings(
 			if _, dup := seenDedup[mapped.DedupKey]; dup {
 				continue
 			}
-			if len(findings) >= productCap {
+			if admission != nil {
+				// Caps run after severity/mapping/dedup so a member
+				// finding at exact saturation is recorded on the
+				// tally instead of silently lost to productCap.
+				if class == daClaim {
+					if keptClaimProduct >= claimProductCap {
+						claimCapped = true
+						continue
+					}
+					keptClaimProduct++
+				} else if !admission.tryEmitMember(aws.ToString(item.AwsAccountId), region, product, perProductCap, tally) {
+					continue
+				} else {
+					keptMemberProduct++
+				}
+			} else if len(findings) >= productCap {
 				capped = true
 				break
 			}
@@ -169,6 +219,15 @@ func securityHubProductFindings(
 
 		token := strings.TrimSpace(aws.ToString(out.NextToken))
 		if capped {
+			break
+		}
+		if admission != nil && token != "" && len(findings) >= productCap {
+			if keptClaimProduct >= claimProductCap {
+				claimCapped = true
+			}
+			if admission.memberCap > 0 && keptMemberProduct >= productCap-claimProductCap {
+				tally.dropMemberCap()
+			}
 			break
 		}
 		if len(findings) >= productCap {
@@ -188,9 +247,24 @@ func securityHubProductFindings(
 		nextToken = aws.String(token)
 	}
 
-	budget.consume(len(findings))
-	if capped && len(findings) > 0 && !accessDenied {
-		denials = append(denials, securityHubCapTruncatedDenial(product, region, productCap, claimLimit))
+	if admission != nil {
+		budget.consume(keptClaimProduct)
+		// A claim finding dropped to an already-spent claim cap warns
+		// even when this product kept none: with member findings
+		// surviving, a silent drop would read as a complete snapshot.
+		// Member-only saturation warns through the delegated denial.
+		if claimCapped && !accessDenied {
+			limitForWarning := claimProductCap
+			if limitForWarning <= 0 {
+				limitForWarning = claimLimit
+			}
+			denials = append(denials, securityHubCapTruncatedDenial(product, region, limitForWarning, claimLimit))
+		}
+	} else {
+		budget.consume(len(findings))
+		if capped && len(findings) > 0 && !accessDenied {
+			denials = append(denials, securityHubCapTruncatedDenial(product, region, productCap, claimLimit))
+		}
 	}
 	return findings, denials, accessDenied, nil
 }

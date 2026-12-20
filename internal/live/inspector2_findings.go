@@ -25,10 +25,16 @@ func newInspector2FindingBudget(cfg Inspector2FindingsConfig) *findingBudget {
 
 func configureInspector2Loader(registry map[string]Loader, cfg Config, now func() time.Time) map[string]Loader {
 	findingsCfg := cfg.Inspector2Findings
+	findingsCfg.DelegatedAdmin = resolveDelegated(findingsCfg.DelegatedAdmin, cfg.DelegatedAdminFindings)
 	budget := newInspector2FindingBudget(findingsCfg)
-	return configureFindingLoader(registry, cfg.Services, "inspector2", func(ctx context.Context, awsCfg aws.Config, identity VerifiedIdentity) ([]collector.Record, error) {
+	load := Loader(func(ctx context.Context, awsCfg aws.Config, identity VerifiedIdentity) ([]collector.Record, error) {
 		return listInspector2WithBudget(ctx, awsCfg, identity, findingsCfg, budget, now())
 	})
+	if findingsCfg.DelegatedAdmin.Enabled {
+		da := findingsCfg.DelegatedAdmin
+		load = delegatedLoader(load, newDelegatedAdmission(da, da.memberCap(findingsCfg.MaxFindings, defaultInspector2MaxFindings)))
+	}
+	return configureFindingLoader(registry, cfg.Services, "inspector2", load)
 }
 
 // inspector2EmitFindings reads the region's cloud_security_finding emission
@@ -55,12 +61,25 @@ func inspector2EmitFindings(
 	if budget == nil {
 		budget = newInspector2FindingBudget(cfg)
 	}
+	da := cfg.DelegatedAdmin
+	ctx, admission := ensureDelegatedAdmission(ctx, da, da.memberCap(cfg.MaxFindings, defaultInspector2MaxFindings), identity.AccountID)
+	if admission != nil && tally != nil {
+		tally.delegatedEnabled = true
+	}
 	claimLimit, remainingClaim := budget.snapshot()
-	emission, err := inspector2StreamEmission(ctx, client, region, identity, cfg, remainingClaim, now, tally)
+	totalRemaining := remainingClaim
+	if admission != nil {
+		totalRemaining = admission.totalCap(remainingClaim)
+	}
+	emission, err := inspector2StreamEmissionCaps(ctx, client, region, identity, cfg, remainingClaim, totalRemaining, now, tally, admission)
 	if err != nil {
 		return nil, nil, err
 	}
-	budget.consume(len(emission.findings))
+	if admission != nil {
+		budget.consume(countClaimFindings(emission.findings, identity.AccountID))
+	} else {
+		budget.consume(len(emission.findings))
+	}
 	denials := emission.denials
 	if emission.capped && !emission.accessDenied {
 		limitForWarning := remainingClaim
@@ -111,6 +130,14 @@ func inspector2FoldFindingsMode(
 	pageBudget *int,
 ) (denials []optionalDenial, complete bool, err error) {
 	accountID := strings.TrimSpace(identity.AccountID)
+	// Posture stays claim-account scoped even with delegated-admin
+	// emission on; the admission here only keeps admitted members out
+	// of the skipped_foreign_account count.
+	postureAdmission := delegatedAdmissionFromContext(ctx)
+	if postureAdmission == nil && cfg.DelegatedAdmin.Enabled {
+		postureAdmission = newDelegatedAdmission(cfg.DelegatedAdmin, 0)
+		postureAdmission.bindClaim(accountID)
+	}
 	// The posture request stays limited to active findings for the account:
 	// narrowing it would shrink the per-resource posture rollups.
 	// ListFindingAggregations account totals use a separate call.
@@ -158,7 +185,11 @@ func inspector2FoldFindingsMode(
 		}
 
 		for _, item := range out.Findings {
-			if inspector2SkipForeignFinding(item, identity, accountID, tally) {
+			if postureAdmission != nil {
+				if inspector2SkipPostureFinding(item, identity, accountID, postureAdmission, tally) {
+					continue
+				}
+			} else if inspector2SkipForeignFinding(item, identity, accountID, tally) {
 				continue
 			}
 			findingKey := strings.TrimSpace(aws.ToString(item.FindingArn))

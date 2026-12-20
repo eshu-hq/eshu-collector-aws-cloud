@@ -91,6 +91,18 @@ config:
 #        - AWS_LAMBDA_FUNCTION
 #      max_finding_pages: 1000
 #      max_coverage_pages: 1000
+#  # Delegated-administrator findings: off by default. When the claim
+#  # account is the AWS delegated admin for guardduty, securityhub, or
+#  # inspector2, enabling this also emits member-account findings through
+#  # those three loaders only, under per-member caps (posture and every
+#  # other service stay claim-account only). Unknown delegated_admin keys
+#  # fail the config. See docs/reference/configuration.md.
+#  delegated_admin:
+#    enabled: false
+#    member_account_ids:
+#      - "111111111111"
+#    max_member_accounts: 25            # 1..250 distinct members per service
+#    max_findings_per_member_account: 200  # unset = the service max_findings; 0 = none
 #  trustedadvisor:
 #    max_checks: 500
 #    max_resources: 2000

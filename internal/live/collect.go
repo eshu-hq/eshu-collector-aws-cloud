@@ -135,6 +135,12 @@ type Outcome struct {
 	// retry re-reads is counted once, from the retry.
 	SkippedForeignFindings int
 	SkippedForeignPostures int
+	// Delegated-admin counters (zero when the opt-in is off), summed
+	// per recorded service-region like the skip counts above.
+	AdmittedMemberFindings       int
+	AdmittedMemberAccounts       int
+	DroppedMemberFindingsCap     int
+	DroppedExcessAccountFindings int
 	// sdkRetries records the retried AWS SDK attempts observed during the claim,
 	// grouped by normalized service, region, and bounded error class.
 	sdkRetries []SDKRetryCount
@@ -158,6 +164,9 @@ type Outcome struct {
 	// the claim that produced this outcome, stamped as claim_regions on
 	// every loader_failed warning (claim_regions.go).
 	claimRegions []string
+	// delegatedAdmin is the claim's delegated-admin opt-in, consulted
+	// by the fan-out guard; zero (off) outside CollectReport.
+	delegatedAdmin DelegatedAdminFindingsConfig
 }
 
 func (c Collector) now() time.Time {
@@ -243,6 +252,7 @@ func (c Collector) CollectReport(ctx context.Context, config Config) (Outcome, e
 		registry = configureSSMHostInventoryLoader(registry, config, c.now)
 	}
 	outcome := newEmptyOutcome()
+	outcome.delegatedAdmin = config.DelegatedAdminFindings
 	outcome.claimRegions = canonicalClaimRegions(config.Regions)
 	// The read order rotates for claim-budget fairness (collect_rotation.go):
 	// the pairs one claim never read go first on the next claim for the

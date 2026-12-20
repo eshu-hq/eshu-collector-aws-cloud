@@ -48,6 +48,10 @@ type Inspector2FindingsConfig struct {
 	ExploitAvailable *bool
 	MaxFindingPages  int
 	MaxCoveragePages int
+	// DelegatedAdmin is the shared default-off delegated-administrator
+	// opt-in (see delegated_admin_config.go). It widens finding emission
+	// only; the posture fold stays claim-account scoped.
+	DelegatedAdmin DelegatedAdminFindingsConfig
 }
 
 func defaultInspector2FindingsConfig() Inspector2FindingsConfig {

@@ -100,6 +100,7 @@ func listSecurityHubWithBudget(ctx context.Context, cfg aws.Config, identity Ver
 			return nil, err
 		}
 		denials = append(denials, findingDenials...)
+		denials = appendDelegatedTruncationDenial(denials, "GetFindings", "region:"+region, tally)
 	}
 
 	row := record(hubARN, catalog.ServiceSecurityHub, region, hubName, "hub")

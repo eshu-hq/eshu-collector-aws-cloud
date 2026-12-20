@@ -242,3 +242,19 @@ role if you select `ssm` alone.
 For cross-account collection (`target_scopes.assume_role`), the collector's
 execution role additionally needs `sts:AssumeRole` targeting the cross-account
 role ARN in the destination account.
+
+## Delegated administrator findings (`delegated_admin.enabled`)
+
+The delegated-admin findings opt-in needs no additional IAM actions. The
+same `guardduty:ListFindings`/`GetFindings`, `securityhub:GetFindings`, and
+`inspector2:ListFindings` calls above return member-account findings only
+when the claim account is registered in AWS Organizations as the delegated
+administrator for that service; that registration is an AWS-side grant the
+organization management account controls, not something this policy can
+give or withhold. Without it, enabling the opt-in changes nothing AWS
+returns. With it, the read-only role can read member findings (metadata
+summaries only, the same redaction as claim-account findings), so scope the
+opt-in with `delegated_admin.member_account_ids` and the per-member caps
+described in the [configuration reference](configuration.md#delegated-administrator-accounts).
+Inspector v2 posture, Trusted Advisor, and every other service keep
+reading the claim account only.

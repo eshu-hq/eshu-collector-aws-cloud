@@ -100,10 +100,16 @@ func configureFindingLoader(registry map[string]Loader, services []string, servi
 
 func configureGuardDutyLoader(registry map[string]Loader, cfg Config, now func() time.Time) map[string]Loader {
 	findingsCfg := cfg.GuardDutyFindings
+	findingsCfg.DelegatedAdmin = resolveDelegated(findingsCfg.DelegatedAdmin, cfg.DelegatedAdminFindings)
 	budget := newGuardDutyFindingBudget(findingsCfg)
-	return configureFindingLoader(registry, cfg.Services, "guardduty", func(ctx context.Context, awsCfg aws.Config, identity VerifiedIdentity) ([]collector.Record, error) {
+	load := Loader(func(ctx context.Context, awsCfg aws.Config, identity VerifiedIdentity) ([]collector.Record, error) {
 		return listGuardDutyWithBudget(ctx, awsCfg, identity, findingsCfg, budget, now())
 	})
+	if findingsCfg.DelegatedAdmin.Enabled {
+		da := findingsCfg.DelegatedAdmin
+		load = delegatedLoader(load, newDelegatedAdmission(da, da.memberCap(findingsCfg.MaxFindings, defaultGuardDutyMaxFindings)))
+	}
+	return configureFindingLoader(registry, cfg.Services, "guardduty", load)
 }
 
 // appendRecordSecurityFindings fans loader findings into dst under the claim
@@ -140,13 +146,33 @@ func guardDutyDetectorFindings(
 	if budget == nil {
 		budget = newGuardDutyFindingBudget(cfg)
 	}
+	da := cfg.DelegatedAdmin
+	ctx, admission := ensureDelegatedAdmission(ctx, da, da.memberCap(cfg.MaxFindings, defaultGuardDutyMaxFindings), identity.AccountID)
+	if admission != nil && tally != nil {
+		tally.delegatedEnabled = true
+	}
 	claimLimit, detectorCap := budget.snapshot()
 	criteria := guardDutyFindingCriteria(cfg, identity.AccountID, now)
+	fetchCap := detectorCap
+	if admission != nil {
+		criteria = guardDutyFindingCriteriaDelegated(cfg, identity.AccountID, da, now)
+		fetchCap = admission.totalCap(detectorCap)
+	}
 	sortCriteria := &guarddutytypes.SortCriteria{
 		AttributeName: aws.String("updatedAt"),
 		OrderBy:       guarddutytypes.OrderByDesc,
 	}
-	if detectorCap <= 0 {
+	if fetchCap <= 0 {
+		if admission != nil {
+			claimMore, denials, err := guardDutyDelegatedHasAdditionalFindings(ctx, client, detectorID, region, criteria, sortCriteria, cfg, admission, tally)
+			if err != nil {
+				return nil, nil, err
+			}
+			if claimMore {
+				denials = append(denials, guardDutyCapTruncatedDenial(detectorID, claimLimit))
+			}
+			return nil, denials, nil
+		}
 		hasMore, denials, err := guardDutyDetectorHasAdditionalFindings(ctx, client, detectorID, region, criteria, sortCriteria)
 		if err != nil {
 			return nil, nil, err
@@ -165,20 +191,82 @@ func guardDutyDetectorFindings(
 		identity:   identity,
 		cfg:        cfg,
 		sortBy:     sortCriteria,
-		cap:        detectorCap,
+		cap:        fetchCap,
+		claimCap:   detectorCap,
+		admission:  admission,
 		tally:      tally,
 	}
 	findings, denials, capped, err := reader.read(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	budget.consume(len(findings))
+	if admission != nil {
+		budget.consume(countClaimFindings(findings, identity.AccountID))
+	} else {
+		budget.consume(len(findings))
+	}
 	if capped {
 		// Even when min_severity filtering kept nothing, the cap cut the
 		// read: remaining findings were never evaluated.
 		denials = append(denials, guardDutyCapTruncatedDenial(detectorID, claimLimit))
 	}
 	return findings, denials, nil
+}
+
+// guardDutyDelegatedHasAdditionalFindings is the exhausted-budget
+// probe with delegated-admin collection on: it reads one page of IDs
+// through GetFindings so a claim finding raises the claim cap denial
+// while a member finding is counted on the tally (raising the
+// delegated truncation denial) instead of being misattributed.
+func guardDutyDelegatedHasAdditionalFindings(
+	ctx context.Context,
+	client *awsguardduty.Client,
+	detectorID, region string,
+	criteria *guarddutytypes.FindingCriteria,
+	sortCriteria *guarddutytypes.SortCriteria,
+	cfg GuardDutyFindingsConfig,
+	admission *delegatedAdmission,
+	tally *foreignAccountTally,
+) (bool, []optionalDenial, error) {
+	lister := &guardDutyFindingLister{criteria: criteria, sortCriteria: sortCriteria}
+	out, err := lister.list(ctx, client, detectorID, region, guardDutyListFindingsPageSize, nil)
+	if err != nil {
+		if code, denied := apiAccessDeniedCode(err); denied {
+			return false, []optionalDenial{newPermissionDenial("ListFindings", detectorID, "guardduty-findings-unavailable", code)}, nil
+		}
+		return false, nil, fmt.Errorf("guardduty list findings: %w", err)
+	}
+	ids := nonBlankFindingIDs(out.FindingIds)
+	if len(ids) == 0 {
+		return strings.TrimSpace(aws.ToString(out.NextToken)) != "", nil, nil
+	}
+	got, err := client.GetFindings(ctx, &awsguardduty.GetFindingsInput{
+		DetectorId: aws.String(detectorID),
+		FindingIds: ids,
+	})
+	if err != nil {
+		if code, denied := apiAccessDeniedCode(err); denied {
+			return false, []optionalDenial{newPermissionDenial("GetFindings", detectorID, "guardduty-findings-unavailable", code)}, nil
+		}
+		return false, nil, fmt.Errorf("guardduty get findings: %w", err)
+	}
+	claimMore := false
+	for _, item := range got.Findings {
+		if sample := guardDutySampleFlag(item); !cfg.IncludeSampleFindings && sample != nil && *sample {
+			continue
+		}
+		switch admission.classify(aws.ToString(item.AccountId)) {
+		case daClaim:
+			claimMore = true
+		case daMember:
+			tally.dropMemberCap()
+		case daExcess:
+			tally.dropExcessAccount()
+		case daForeign:
+			tally.skip()
+		}
+	}
+	return claimMore, nil, nil
 }
 
 func guardDutyCapTruncatedDenial(detectorID string, limit int) optionalDenial {

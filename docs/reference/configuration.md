@@ -44,6 +44,10 @@ before it reads anything, which is what you'd hope for.
 | `inspector2.findings.exploit_available` | No | Optional boolean filter (`true` -> `YES`, `false` -> `NO`) on the finding `exploitAvailable` attribute for raw `cloud_security_finding` emission. A non-boolean value fails closed, and a finding without the attribute is excluded when the filter is set. Also accepted as `inspector2_exploit_available` or `source.inspector2_exploit_available`. Always applied locally, never sent in `ListFindings` `FilterCriteria`: it filters each emission stream's results, and `max_finding_pages` bounds each stream, so a matching finding on a page past that bound is never seen and the stream raises its truncation warning. Posture rollups and account totals are unaffected. An explicit `null` fails closed |
 | `inspector2.findings.max_finding_pages` | No | Safety cap on `ListFindings` pages streamed per region (`>= 1`). Default `1000` (100,000 findings at 100 per page). It bounds the vulnerability posture read and, separately, each emission stream. In posture-cycle mode the cap is one claim-wide page budget shared by every shard, not a fresh allowance per region or shard; a denied `ListCoverage` region's fallback fold is the one exception and keeps its own per-region allowance. A posture read that hits it marks the region's posture facts `scan_status: "TRUNCATED"` and `truncated: true`; an emission stream that hits it raises a warning and never marks posture truncated |
 | `inspector2.findings.max_coverage_pages` | No | Safety cap on `ListCoverage` pages streamed per region (`>= 1`). Default `1000`; hitting the limit marks affected posture facts `scan_status: "TRUNCATED"` and `truncated: true` |
+| `delegated_admin.enabled` | No | Boolean, default `false`. The opt-in below, shared by the three finding services; off keeps finding collection bit-for-bit claim-account only. Each `delegated_admin` key reads from `delegated_admin.findings.<key>`, `delegated_admin.<key>`, `source.delegated_admin_<key>`, or the flat `delegated_admin_<key>` (camelCase spellings such as `delegatedAdminEnabled` also work). One spelling per key, no explicit `null`, and any unknown `delegated_admin*` key fails the config closed |
+| `delegated_admin.member_account_ids` | No | Member-account allowlist of 12-digit AWS account IDs (deduplicated; an invalid entry fails closed). Empty or unset with the opt-in on admits any AWS-returned member account up to `max_member_accounts`; a non-empty list admits only those accounts |
+| `delegated_admin.max_member_accounts` | No | Distinct member accounts admitted per service per claim (`1..250`). Default `25`. Findings from accounts past the bound are dropped, counted, and warned (see [Delegated administrator accounts](#delegated-administrator-accounts)) |
+| `delegated_admin.max_findings_per_member_account` | No | Per-member finding cap (`>= 0`). Unset gives every member the service's own `max_findings` (GuardDuty 200 / Security Hub 200 with the per-product cap inside each account / Inspector v2 500). An explicit `0` admits no member findings; it never means unlimited |
 | `trustedadvisor.max_checks` | No | Maximum Trusted Advisor recommendations collected per claim (`>= 1`). Default `500` |
 | `trustedadvisor.max_resources` | No | Maximum `cloud_trusted_advisor_resource` facts collected across all recommendations per claim (`>= 0`, `0` skips `ListRecommendationResources` while preserving `cloud_trusted_advisor_check`). Default `2000` |
 | `trustedadvisor.max_resources_per_check` | No | Per-recommendation resource cap (`>= 0`, `0` disables resource listing while preserving checks). Default `200` |
@@ -59,10 +63,11 @@ silently collecting less than you asked for.
 
 ## Delegated administrator accounts
 
-A claim reads one account. For GuardDuty, Security Hub, and Inspector v2
-that means the scope account's own findings, even when the account is the
-delegated administrator and AWS would happily return member-account
-findings through the same API.
+A claim reads one account. By default, for GuardDuty, Security Hub, and
+Inspector v2 that means the scope account's own findings, even when the
+account is the delegated administrator and AWS would happily return
+member-account findings through the same API. The opt-in at the end of
+this section is the one exception.
 
 The collector asks AWS for the claim account only (a Security Hub
 `AwsAccountId` filter, a GuardDuty `accountId` criterion, an Inspector v2
@@ -93,10 +98,73 @@ What this means in practice:
   findings are not affected.
 - A member account's findings come only from that member's own
   activation. A member with no activation is not covered.
-- Delegated-administrator, organization-wide collection is not
-  supported. Treat it as a follow-up, not a setting you can turn on.
 - `affected_resources` is unchanged: a finding in the claim account can
   still point at a resource that lives in another account.
+
+### Opting in: `delegated_admin.enabled`
+
+Setting `delegated_admin.enabled: true` on a claim whose account is
+the delegated administrator for GuardDuty, Security Hub, or Inspector
+v2 lets those three finding loaders — and only those — also emit
+member-account `cloud_security_finding` rows. It is off by default,
+and off means bit-for-bit the claim-account behavior above. AWS's own
+delegated-administrator registration is the authorization: the
+collector adds no IAM actions and no organization reads, and each
+member finding keeps its own canonical 12-digit `account_id` (never
+re-stamped with the claim account, never carrying a delegated-admin
+marker). `scope_id` stays the claim scope, so core attributes the
+finding to the member account and the contribution to this scope.
+That needs an Eshu core reducer that admits delegated-admin findings
+and explicitly lists this delegated-admin account ID in
+`ESHU_AWS_DELEGATED_ADMIN_ACCOUNTS`. Enabling `delegated_admin.enabled`
+in the collector alone has no end-to-end effect until the core reducer
+sets `ESHU_AWS_DELEGATED_ADMIN_ACCOUNTS` to include the delegated-admin
+account ID; otherwise core quarantines member findings visibly as
+`input_invalid` on `account_id` (never silently dropped).
+
+What changes when it is on:
+
+- GuardDuty and Security Hub ask AWS for the claim account plus the
+  allowlisted members server side (no account filter, so admission is
+  client side, when the allowlist is empty — or, on Security Hub, when
+  the server-side list would exceed twenty accounts in total: the
+  twenty includes the claim account, so up to nineteen non-claim
+  allowlisted accounts use the server filter and twenty or more omit
+  it). Inspector v2 emission
+  streams never send a multi-value account criterion — AWS does not
+  document how values in one criterion field combine — so a
+  multi-account delegated read omits it and admits client side.
+- Caps become per-account with no shared pool: the claim account
+  keeps its exact `max_findings` semantics and every admitted member
+  spends only its own cap, so member volume cannot crowd out the
+  admin account's findings. Accounts past `max_member_accounts` and
+  findings past a member's cap are dropped and counted
+  (`cap_dropped_member_findings`, `excess_account_dropped` on the
+  per-service-region `delegated-admin member findings admitted` log
+  record, which also reports `admitted_member_findings` and
+  `admitted_member_accounts` — counts only, never member IDs).
+- Completeness fails loud: any per-member cap hit or excess account
+  surfaces a `loader_failed` `aws_warning` with effect
+  `delegated-admin-findings-truncated`, so a generation that dropped
+  part of a member's findings never presents to core as a clean
+  complete snapshot of that member. An API access denial instead
+  emits the service's own `*-findings-unavailable` permission-denied
+  warning, as it does with delegated collection off.
+- Inspector v2 vulnerability posture, Trusted Advisor, control-plane
+  resources, warnings, and service attempts stay claim-account
+  scoped. Member findings are skipped before they fold into posture
+  (admitted members without counting as skipped foreign findings);
+  only member posture rows that arrive as posture observations (for
+  example from `ListCoverage`) are dropped and counted as
+  `skipped_foreign_account_postures`. The GuardDuty archived-findings
+  count stays on the claim account (member findings carry no
+  `archived_count`).
+
+Blast radius: one activation can now emit up to its own cap plus
+`max_member_accounts` member caps of finding facts per service, so
+size `limits.maxRecordsPerClaim` for the organization you enable, and
+prefer an explicit `member_account_ids` allowlist over admitting
+every account AWS returns.
 
 ## SSM host inventory
 

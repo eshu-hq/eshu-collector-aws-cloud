@@ -30,6 +30,10 @@ type GuardDutyFindingsConfig struct {
 	MinSeverity           *float64
 	LookbackDays          int
 	IncludeSampleFindings bool
+	// DelegatedAdmin is the shared default-off delegated-administrator
+	// opt-in (see delegated_admin_config.go), mirrored from Config by
+	// ParseConfig and the loader configuration.
+	DelegatedAdmin DelegatedAdminFindingsConfig
 }
 
 func defaultGuardDutyFindingsConfig() GuardDutyFindingsConfig {

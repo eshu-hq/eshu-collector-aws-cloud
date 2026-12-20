@@ -71,6 +71,15 @@ type foreignAccountTally struct {
 	// reads of this attempt, so its coverage is degraded, never a clean
 	// succeeded read.
 	findingsDisabled bool
+	// Delegated-admin admission counts for this attempt (zero when the
+	// opt-in is off): member findings kept, member findings dropped to
+	// a per-member cap, findings dropped because their account was past
+	// the distinct-member bound, and the admitted member set.
+	delegatedEnabled         bool
+	admittedMemberFindings   int
+	capDroppedMemberFindings int
+	excessAccountDropped     int
+	admittedMembers          map[string]struct{}
 }
 
 type foreignTallyContextKey struct{}
@@ -133,6 +142,61 @@ func (t *foreignAccountTally) postureCount() int {
 	return t.skippedPostures
 }
 
+// noteAdmittedMember counts one kept member finding and its account.
+func (t *foreignAccountTally) noteAdmittedMember(account string) {
+	if t == nil {
+		return
+	}
+	t.delegatedEnabled = true
+	t.admittedMemberFindings++
+	if t.admittedMembers == nil {
+		t.admittedMembers = make(map[string]struct{})
+	}
+	t.admittedMembers[strings.TrimSpace(account)] = struct{}{}
+}
+
+func (t *foreignAccountTally) dropMemberCap() {
+	if t != nil {
+		t.delegatedEnabled = true
+		t.capDroppedMemberFindings++
+	}
+}
+
+func (t *foreignAccountTally) dropExcessAccount() {
+	if t != nil {
+		t.delegatedEnabled = true
+		t.excessAccountDropped++
+	}
+}
+
+func (t *foreignAccountTally) admittedMemberCount() int {
+	if t == nil {
+		return 0
+	}
+	return t.admittedMemberFindings
+}
+
+func (t *foreignAccountTally) admittedMemberAccountsCount() int {
+	if t == nil {
+		return 0
+	}
+	return len(t.admittedMembers)
+}
+
+func (t *foreignAccountTally) capDroppedCount() int {
+	if t == nil {
+		return 0
+	}
+	return t.capDroppedMemberFindings
+}
+
+func (t *foreignAccountTally) excessCount() int {
+	if t == nil {
+		return 0
+	}
+	return t.excessAccountDropped
+}
+
 // findingAccountIsForeign reports whether a finding names an account other
 // than the claim account. A blank finding account is not foreign: the mappers
 // fall back to the claim account for it.
@@ -176,6 +240,22 @@ func dropForeignAccountPostures(
 	return kept
 }
 
+// logDelegatedAdmission emits the one admission record per
+// service-region for a delegated-admin read: counts only, never member
+// account IDs or finding identities.
+func logDelegatedAdmission(ctx context.Context, service, region, accountID string, tally *foreignAccountTally) {
+	loggerFromContext(ctx).LogAttrs(ctx, slog.LevelInfo, "delegated-admin member findings admitted",
+		slog.String("account_id", accountID),
+		slog.String("region", region),
+		slog.String("service", service),
+		slog.Int("admitted_member_findings", tally.admittedMemberCount()),
+		slog.Int("admitted_member_accounts", tally.admittedMemberAccountsCount()),
+		slog.Int("cap_dropped_member_findings", tally.capDroppedCount()),
+		slog.Int("excess_account_dropped", tally.excessCount()),
+		slog.Int("skipped_foreign_account", tally.count()),
+	)
+}
+
 // recordForeignAccountSkips adds the recorded read's tally to the Outcome and
 // logs the one skip record for the service-region. A read whose loader never
 // took a tally (a service that does not filter by account) records nothing.
@@ -185,7 +265,14 @@ func (o *Outcome) recordForeignAccountSkips(ctx context.Context, accountID, serv
 	}
 	o.SkippedForeignFindings += tally.count()
 	o.SkippedForeignPostures += tally.postureCount()
+	o.AdmittedMemberFindings += tally.admittedMemberCount()
+	o.AdmittedMemberAccounts += tally.admittedMemberAccountsCount()
+	o.DroppedMemberFindingsCap += tally.capDroppedCount()
+	o.DroppedExcessAccountFindings += tally.excessCount()
 	logForeignAccountSkips(ctx, service, region, accountID, tally)
+	if tally.delegatedEnabled {
+		logDelegatedAdmission(ctx, service, region, accountID, tally)
+	}
 }
 
 // logFanOutForeignAccountSkips reports observations the fan-out guard rejected
@@ -213,6 +300,44 @@ func securityHubAccountFilter(accountID string) []securityhubtypes.StringFilter 
 	}}
 }
 
+// securityHubAccountFilters restricts GetFindings to the given accounts
+// server side, or returns nil (unfiltered, client-side admission) when
+// the list is empty or past the filter limit delegated collection
+// sends, so an oversized allowlist never makes AWS reject the read.
+func securityHubAccountFilters(accounts []string, filtered bool) []securityhubtypes.StringFilter {
+	if !filtered || len(accounts) == 0 || len(accounts) > 20 {
+		return nil
+	}
+	filters := make([]securityhubtypes.StringFilter, 0, len(accounts))
+	for _, acct := range accounts {
+		filters = append(filters, securityhubtypes.StringFilter{
+			Comparison: securityhubtypes.StringFilterComparisonEquals,
+			Value:      aws.String(acct),
+		})
+	}
+	return filters
+}
+
+// inspector2AccountFilters is securityHubAccountFilters for Inspector
+// v2 FilterCriteria on the emission streams only. Unlike Security Hub
+// and GuardDuty, Inspector v2 does not document how several values
+// within one criterion field combine, so a multi-account delegated
+// read sends no AwsAccountId criterion and admits client side; only a
+// single server account is ever filtered server side.
+func inspector2AccountFilters(accounts []string, filtered bool) []inspectortypes.StringFilter {
+	if !filtered || len(accounts) != 1 {
+		return nil
+	}
+	filters := make([]inspectortypes.StringFilter, 0, len(accounts))
+	for _, acct := range accounts {
+		filters = append(filters, inspectortypes.StringFilter{
+			Comparison: inspectortypes.StringComparisonEquals,
+			Value:      aws.String(acct),
+		})
+	}
+	return filters
+}
+
 // guardDutyAccountCondition restricts ListFindings to the claim account.
 func guardDutyAccountCondition(accountID string) guarddutytypes.Condition {
 	return guarddutytypes.Condition{Equals: []string{strings.TrimSpace(accountID)}}
@@ -236,6 +361,50 @@ func inspector2SkipForeignFinding(
 	}
 	if arn := strings.TrimSpace(aws.ToString(item.FindingArn)); arn != "" {
 		tally.skipFinding(inspector2FindingDigestKey(arn))
+	}
+	return true
+}
+
+// inspector2SkipEmissionFinding is the emission-stream admission check
+// with delegated-admin collection on: allowlisted (or any, with an
+// empty allowlist) member findings pass to the per-account merge, and
+// only a non-allowlisted account counts as skipped_foreign_account.
+func inspector2SkipEmissionFinding(
+	item inspectortypes.Finding,
+	identity VerifiedIdentity,
+	admission *delegatedAdmission,
+	tally *foreignAccountTally,
+) bool {
+	account := inspector2FindingAccount(item, identity)
+	if admission.allowlisted(account) {
+		return false
+	}
+	if arn := strings.TrimSpace(aws.ToString(item.FindingArn)); arn != "" {
+		tally.skipFinding(inspector2FindingDigestKey(arn))
+	}
+	return true
+}
+
+// inspector2SkipPostureFinding keeps the posture fold claim-account
+// scoped with delegated-admin collection on: every non-claim finding
+// is skipped for folding, but an admitted member is not counted as
+// skipped_foreign_account (posture is out of delegated scope by
+// design, not dropped as foreign evidence).
+func inspector2SkipPostureFinding(
+	item inspectortypes.Finding,
+	identity VerifiedIdentity,
+	claimAccount string,
+	admission *delegatedAdmission,
+	tally *foreignAccountTally,
+) bool {
+	account := inspector2FindingAccount(item, identity)
+	if !findingAccountIsForeign(account, claimAccount) {
+		return false
+	}
+	if admission == nil || !admission.allowlisted(account) {
+		if arn := strings.TrimSpace(aws.ToString(item.FindingArn)); arn != "" {
+			tally.skipFinding(inspector2FindingDigestKey(arn))
+		}
 	}
 	return true
 }

@@ -53,6 +53,9 @@ type SecurityHubFindingsConfig struct {
 	MinSeverity           string
 	LookbackDays          int
 	Products              []string
+	// DelegatedAdmin is the shared default-off delegated-administrator
+	// opt-in (see delegated_admin_config.go).
+	DelegatedAdmin DelegatedAdminFindingsConfig
 }
 
 func defaultSecurityHubFindingsConfig() SecurityHubFindingsConfig {

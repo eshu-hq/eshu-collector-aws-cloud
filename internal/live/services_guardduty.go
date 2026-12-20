@@ -153,6 +153,7 @@ func listGuardDutyWithBudget(ctx context.Context, cfg aws.Config, identity Verif
 		row.TypedOnly = true
 		records = append(records, row)
 	}
+	denials = appendDelegatedTruncationDenial(denials, "ListFindings", "region:"+region, tally)
 	claim.commit(budget)
 	return records, optionalReadDeniedFromSlice(denials)
 }
