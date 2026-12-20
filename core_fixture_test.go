@@ -9,6 +9,7 @@ import (
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
 	"github.com/eshu-hq/eshu-sdk/collector/conformance"
+	"github.com/eshu-hq/eshu-sdk/factschema/fixturepack"
 )
 
 // harnessView returns the shipped manifest with the wire protocol the pinned
@@ -39,17 +40,13 @@ func coreFixtureRequest(t *testing.T, manifest conformance.Manifest, fixtures []
 		},
 	}
 	for _, kind := range wave0CoreKinds {
-		// The aws_ssm_host pair has no fixture-pack schema yet: its payloads
-		// are validated against the vendored core copy, and it carries no
-		// trusted payloadSchemaRef because the manifest declares none.
-		schema, fromPack := coreKindSchema(t, kind)
-		schemaRef := ""
-		if fromPack {
-			schemaRef = kind
+		schema, ok := fixturepack.SchemaFor(kind)
+		if !ok {
+			t.Fatalf("pinned fixture pack has no %s schema", kind)
 		}
 		request.PayloadSchemas[kind] = schema
 		request.CoreFacts.Facts = append(request.CoreFacts.Facts, conformance.CoreFactAuthorization{
-			Kind: kind, PayloadSchemaRef: schemaRef,
+			Kind: kind, PayloadSchemaRef: kind,
 			ReducerPhases: []string{"aws_cloud_runtime_drift"},
 			Emissions:     []conformance.CoreFactEmission{{CollectorKind: CollectorKind, SchemaVersions: []string{"1.0.0"}}},
 		})

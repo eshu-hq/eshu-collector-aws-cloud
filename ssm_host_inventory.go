@@ -4,46 +4,44 @@
 package collector
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/factschema"
+	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
 )
 
 // SSM host inventory fact kinds (eshu-hq/eshu#9557, typed contracts
 // eshu-hq/eshu#9556, accepted record #9302). These are observations, not
 // package findings: no vulnerability verdict, no supply-chain impact, no
-// PURL, and no image digest. Field spelling mirrors the #9556 contracts
-// exactly; reconcile against sdk/go/factschema/aws/v1 when the collector
-// SDK release ships those kinds (then these builders encode through it).
+// PURL, and no image digest. Payloads encode through eshu-sdk/factschema.
 const (
 	// AWSKindSSMHostApplication is one allowlisted AWS:Application row for
 	// one EC2 managed node in one dated capture.
-	AWSKindSSMHostApplication = "aws_ssm_host_application"
+	AWSKindSSMHostApplication = factschema.FactKindSSMHostApplication
 	// AWSKindSSMHostPlatform is the platform observation for one EC2
 	// managed node, with inventory or DescribeInstanceInformation
 	// provenance.
-	AWSKindSSMHostPlatform = "aws_ssm_host_platform"
+	AWSKindSSMHostPlatform = factschema.FactKindSSMHostPlatform
 )
 
 const (
 	// SSMHostInventoryTypeApplication is the only inventory source type
 	// this collector admits for application observations.
-	SSMHostInventoryTypeApplication = "AWS:Application"
+	SSMHostInventoryTypeApplication = awsv1.SSMInventoryTypeApplication
 	// SSMHostEC2ResourceType is the required observed resource type: the
 	// EC2 instance type. Non-EC2 identities are excluded from these kinds.
 	SSMHostEC2ResourceType = "AWS::EC2::Instance"
 	// SSMHostPlatformSourceInventory names inventory-sourced platform
 	// evidence, which carries the inventory capture time.
-	SSMHostPlatformSourceInventory = "ssm_inventory"
+	SSMHostPlatformSourceInventory = awsv1.SSMHostPlatformSourceInventory
 	// SSMHostPlatformSourceDescribeInstanceInformation names platform
 	// evidence from DescribeInstanceInformation, which has no inventory
 	// capture time: the collector must never invent one for it.
-	SSMHostPlatformSourceDescribeInstanceInformation = "describe_instance_information"
+	SSMHostPlatformSourceDescribeInstanceInformation = awsv1.SSMHostPlatformSourceDescribeInstanceInformation
 )
 
 // SSMHostApplicationObservation is one allowlisted AWS:Application row for
@@ -93,46 +91,65 @@ type SSMHostPlatformObservation struct {
 	SourceRecordID  string
 }
 
-// ssmHostApplicationCanonicalRow is the fixed-order canonical encoding of
-// exactly the six allowlisted row fields, in #9556 struct order. Nil
-// decodes to "" so absent and present-but-empty hash identically.
-type ssmHostApplicationCanonicalRow struct {
-	Name         string `json:"name"`
-	Version      string `json:"version"`
-	Release      string `json:"release"`
-	Epoch        string `json:"epoch"`
-	PackageID    string `json:"package_id"`
-	Architecture string `json:"architecture"`
+// ssmTrimmedStringPtr preserves presence (a non-nil pointer to "" stays a
+// non-nil pointer to "") while trimming surrounding whitespace so stable keys
+// and encoded payloads always carry identical normalized values.
+func ssmTrimmedStringPtr(value *string) *string {
+	if value == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(*value)
+	return &trimmed
 }
 
-// derefSSMObservationString trims: the stable key must hash the same
-// identity the payload carries, and the payload trims every value it
-// admits. Untrimmed key material would give whitespace variants different
-// keys with identical payloads.
-func derefSSMObservationString(s *string) string {
-	if s == nil {
-		return ""
+func ssmHostApplicationContract(obs SSMHostApplicationObservation) awsv1.SSMHostApplication {
+	app := awsv1.SSMHostApplication{
+		Partition:     strings.TrimSpace(obs.Partition),
+		AccountID:     strings.TrimSpace(obs.AccountID),
+		Region:        strings.TrimSpace(obs.Region),
+		InstanceID:    strings.TrimSpace(obs.InstanceID),
+		ResourceType:  strings.TrimSpace(obs.ResourceType),
+		SourceType:    strings.TrimSpace(obs.SourceType),
+		SchemaVersion: strings.TrimSpace(obs.SchemaVersion),
+		CaptureTime:   strings.TrimSpace(obs.CaptureTime),
+		Name:          ssmTrimmedStringPtr(obs.Name),
+		Version:       ssmTrimmedStringPtr(obs.Version),
+		Release:       ssmTrimmedStringPtr(obs.Release),
+		Epoch:         ssmTrimmedStringPtr(obs.Epoch),
+		PackageID:     ssmTrimmedStringPtr(obs.PackageID),
+		Architecture:  ssmTrimmedStringPtr(obs.Architecture),
 	}
-	return strings.TrimSpace(*s)
+	if collectorInstanceID := strings.TrimSpace(obs.Boundary.CollectorInstanceID); collectorInstanceID != "" {
+		app.CollectorInstanceID = &collectorInstanceID
+	}
+	return app
+}
+
+func ssmHostPlatformContract(obs SSMHostPlatformObservation) awsv1.SSMHostPlatform {
+	platform := awsv1.SSMHostPlatform{
+		Partition:       strings.TrimSpace(obs.Partition),
+		AccountID:       strings.TrimSpace(obs.AccountID),
+		Region:          strings.TrimSpace(obs.Region),
+		InstanceID:      strings.TrimSpace(obs.InstanceID),
+		ResourceType:    strings.TrimSpace(obs.ResourceType),
+		PlatformType:    ssmTrimmedStringPtr(obs.PlatformType),
+		PlatformName:    ssmTrimmedStringPtr(obs.PlatformName),
+		PlatformVersion: ssmTrimmedStringPtr(obs.PlatformVersion),
+		SourceType:      strings.TrimSpace(obs.SourceType),
+		CaptureTime:     ssmTrimmedStringPtr(obs.CaptureTime),
+		ObservationTime: strings.TrimSpace(obs.ObservationTime),
+	}
+	if collectorInstanceID := strings.TrimSpace(obs.Boundary.CollectorInstanceID); collectorInstanceID != "" {
+		platform.CollectorInstanceID = &collectorInstanceID
+	}
+	return platform
 }
 
 // SSMHostApplicationRowHash returns the hex SHA-256 of the canonical
 // allowlisted row: the row-identity third of the stable key. Hashing is
 // for identity, not a claim that the row is an OS package.
 func SSMHostApplicationRowHash(obs SSMHostApplicationObservation) string {
-	raw, err := json.Marshal(ssmHostApplicationCanonicalRow{
-		Name:         derefSSMObservationString(obs.Name),
-		Version:      derefSSMObservationString(obs.Version),
-		Release:      derefSSMObservationString(obs.Release),
-		Epoch:        derefSSMObservationString(obs.Epoch),
-		PackageID:    derefSSMObservationString(obs.PackageID),
-		Architecture: derefSSMObservationString(obs.Architecture),
-	})
-	if err != nil {
-		panic(fmt.Sprintf("ssm host inventory: marshal canonical application row: %v", err))
-	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
+	return awsv1.CanonicalSSMHostApplicationRow(ssmHostApplicationContract(obs))
 }
 
 // SSMHostApplicationStableKey returns the stable key for one application
@@ -140,29 +157,14 @@ func SSMHostApplicationRowHash(obs SSMHostApplicationObservation) string {
 // Identical rows in a capture deduplicate on this key; another capture is
 // a new observation because the capture time differs.
 func SSMHostApplicationStableKey(obs SSMHostApplicationObservation) string {
-	return strings.Join([]string{
-		AWSKindSSMHostApplication,
-		strings.TrimSpace(obs.Partition),
-		strings.TrimSpace(obs.AccountID),
-		strings.TrimSpace(obs.Region),
-		strings.TrimSpace(obs.InstanceID),
-		strings.TrimSpace(obs.CaptureTime),
-		SSMHostApplicationRowHash(obs),
-	}, "/")
+	return awsv1.SSMHostApplicationStableKey(ssmHostApplicationContract(obs))
 }
 
 // SSMHostPlatformStableKey returns the stable key for one platform
 // observation: host tuple plus source type. A complete newer generation
 // updates the platform observation on this key.
 func SSMHostPlatformStableKey(obs SSMHostPlatformObservation) string {
-	return strings.Join([]string{
-		AWSKindSSMHostPlatform,
-		strings.TrimSpace(obs.Partition),
-		strings.TrimSpace(obs.AccountID),
-		strings.TrimSpace(obs.Region),
-		strings.TrimSpace(obs.InstanceID),
-		strings.TrimSpace(obs.SourceType),
-	}, "/")
+	return awsv1.SSMHostPlatformStableKey(ssmHostPlatformContract(obs))
 }
 
 func validateSSMHostTuple(partition, accountID, region, instanceID, resourceType string) error {
@@ -180,13 +182,6 @@ func validateSSMHostTuple(partition, accountID, region, instanceID, resourceType
 		return fmt.Errorf("ssm host observation requires resource type %q", SSMHostEC2ResourceType)
 	}
 	return nil
-}
-
-func ssmOptionalField(value *string) (string, bool) {
-	if value == nil {
-		return "", false
-	}
-	return strings.TrimSpace(*value), true
 }
 
 // NewSSMHostApplicationFact builds one typed aws_ssm_host_application fact.
@@ -215,29 +210,22 @@ func NewSSMHostApplicationFact(obs SSMHostApplicationObservation) (sdk.Fact, err
 	if err := checkSourceURI(uri); err != nil {
 		return sdk.Fact{}, err
 	}
-	payload := map[string]any{
-		"partition":             strings.TrimSpace(obs.Partition),
-		"account_id":            strings.TrimSpace(obs.AccountID),
-		"region":                strings.TrimSpace(obs.Region),
-		"instance_id":           strings.TrimSpace(obs.InstanceID),
-		"resource_type":         strings.TrimSpace(obs.ResourceType),
-		"source_type":           strings.TrimSpace(obs.SourceType),
-		"schema_version":        strings.TrimSpace(obs.SchemaVersion),
-		"capture_time":          strings.TrimSpace(obs.CaptureTime),
-		"collector_instance_id": strings.TrimSpace(obs.Boundary.CollectorInstanceID),
+	app := ssmHostApplicationContract(obs)
+	payload, err := factschema.EncodeSSMHostApplication(app)
+	if err != nil {
+		return sdk.Fact{}, fmt.Errorf("encode aws_ssm_host_application payload: %w", err)
 	}
-	for key, value := range map[string]*string{
-		"name": obs.Name, "version": obs.Version, "release": obs.Release,
-		"epoch": obs.Epoch, "package_id": obs.PackageID, "architecture": obs.Architecture,
-	} {
-		if text, ok := ssmOptionalField(value); ok {
-			payload[key] = text
-		}
+	if _, err := factschema.DecodeSSMHostApplication(factschema.Envelope{
+		FactKind:      AWSKindSSMHostApplication,
+		SchemaVersion: "1.0.0",
+		Payload:       payload,
+	}); err != nil {
+		return sdk.Fact{}, fmt.Errorf("validate aws_ssm_host_application payload: %w", err)
 	}
 	if err := sdk.ValidateShareSafeKeys(payload); err != nil {
 		return sdk.Fact{}, fmt.Errorf("ssm host application payload contains sensitive key: %w", err)
 	}
-	stableKey := SSMHostApplicationStableKey(obs)
+	stableKey := awsv1.SSMHostApplicationStableKey(app)
 	observedAt := obs.Boundary.ObservedAt.UTC()
 	if observedAt.IsZero() {
 		observedAt = time.Now().UTC()
@@ -317,30 +305,22 @@ func NewSSMHostPlatformFact(obs SSMHostPlatformObservation) (sdk.Fact, error) {
 	if err := checkSourceURI(uri); err != nil {
 		return sdk.Fact{}, err
 	}
-	payload := map[string]any{
-		"partition":             strings.TrimSpace(obs.Partition),
-		"account_id":            strings.TrimSpace(obs.AccountID),
-		"region":                strings.TrimSpace(obs.Region),
-		"instance_id":           strings.TrimSpace(obs.InstanceID),
-		"resource_type":         strings.TrimSpace(obs.ResourceType),
-		"source_type":           source,
-		"observation_time":      strings.TrimSpace(obs.ObservationTime),
-		"collector_instance_id": strings.TrimSpace(obs.Boundary.CollectorInstanceID),
+	platform := ssmHostPlatformContract(obs)
+	payload, err := factschema.EncodeSSMHostPlatform(platform)
+	if err != nil {
+		return sdk.Fact{}, fmt.Errorf("encode aws_ssm_host_platform payload: %w", err)
 	}
-	if obs.CaptureTime != nil {
-		payload["capture_time"] = strings.TrimSpace(*obs.CaptureTime)
-	}
-	for key, value := range map[string]*string{
-		"platform_type": obs.PlatformType, "platform_name": obs.PlatformName, "platform_version": obs.PlatformVersion,
-	} {
-		if text, ok := ssmOptionalField(value); ok {
-			payload[key] = text
-		}
+	if _, err := factschema.DecodeSSMHostPlatform(factschema.Envelope{
+		FactKind:      AWSKindSSMHostPlatform,
+		SchemaVersion: "1.0.0",
+		Payload:       payload,
+	}); err != nil {
+		return sdk.Fact{}, fmt.Errorf("validate aws_ssm_host_platform payload: %w", err)
 	}
 	if err := sdk.ValidateShareSafeKeys(payload); err != nil {
 		return sdk.Fact{}, fmt.Errorf("ssm host platform payload contains sensitive key: %w", err)
 	}
-	stableKey := SSMHostPlatformStableKey(obs)
+	stableKey := awsv1.SSMHostPlatformStableKey(platform)
 	observedAt := obs.Boundary.ObservedAt.UTC()
 	if observedAt.IsZero() {
 		observedAt = time.Now().UTC()

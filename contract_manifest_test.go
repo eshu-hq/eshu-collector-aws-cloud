@@ -36,10 +36,6 @@ var wave0CoreKinds = []string{
 	CloudKindResourceVulnerabilityPosture,
 	CloudKindTrustedAdvisorCheck,
 	CloudKindTrustedAdvisorResource,
-	// The aws_ssm_host pair (eshu-hq/eshu-collector-aws-cloud#107) is
-	// declared without a manifest payloadSchemaRef: the pinned fixture pack
-	// ships no schema for it, so its payloads are validated against the
-	// vendored core copy in testdata/schema (ssm_host_schema_test.go).
 	AWSKindCloudTrailActivitySummary,
 	AWSKindSSMHostApplication,
 	AWSKindSSMHostPlatform,
@@ -71,12 +67,20 @@ func TestWave0ContractManifestParity(t *testing.T) {
 	manifest := loadManifest(t)
 	manifestVersions := make(map[string][]string, len(manifest.Spec.EmittedFacts))
 	manifestConfidence := make(map[string][]string, len(manifest.Spec.EmittedFacts))
+	manifestSchemaRef := make(map[string]string, len(manifest.Spec.EmittedFacts))
 	for _, family := range manifest.Spec.EmittedFacts {
 		if _, dup := manifestVersions[family.Kind]; dup {
 			t.Fatalf("manifest declares %q twice", family.Kind)
 		}
 		manifestVersions[family.Kind] = family.SchemaVersions
 		manifestConfidence[family.Kind] = family.SourceConfidence
+		manifestSchemaRef[family.Kind] = family.PayloadSchemaRef
+	}
+
+	for _, kind := range wave0CoreKinds {
+		if got := manifestSchemaRef[kind]; got != kind {
+			t.Errorf("manifest %q payloadSchemaRef = %q, want %q", kind, got, kind)
+		}
 	}
 
 	for _, kind := range append(append([]string(nil), wave0CoreKinds...), wave0TransitionalKinds...) {

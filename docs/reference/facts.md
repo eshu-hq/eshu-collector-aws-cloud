@@ -36,12 +36,8 @@ completes (see [PORT_PLAN.md](../../PORT_PLAN.md)).
 `aws_tag_observation` isn't declared. The manifest notes it
 has no SDK schema yet, so don't go looking for it in output.
 
-The two `aws_ssm_host_*` kinds are declared without a
-`payloadSchemaRef`. The pinned `eshu-sdk` fixture pack ships no
-schema for them yet, so this repo validates their payloads against
-a vendored copy of core's v1 schemas
-([testdata/schema](../../testdata/schema/README.md)). They are
-emitted only by the opt-in `ssm_host_inventory` service; see
+The two `aws_ssm_host_*` kinds are emitted only by the opt-in
+`ssm_host_inventory` service; see
 [configuration](configuration.md#ssm-host-inventory).
 
 Which services feed these kinds, and how denials degrade, is

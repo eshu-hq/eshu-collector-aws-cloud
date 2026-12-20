@@ -11,6 +11,7 @@ import (
 	"time"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/factschema"
 )
 
 func ssmHostTestBoundary() Boundary {
@@ -101,8 +102,8 @@ func TestNewSSMHostApplicationFact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fact.Kind != AWSKindSSMHostApplication || fact.SchemaVersion != "1.0.0" ||
-		fact.SourceConfidence != sdk.SourceConfidenceReported {
+	if fact.Kind != AWSKindSSMHostApplication || AWSKindSSMHostApplication != factschema.FactKindSSMHostApplication ||
+		fact.SchemaVersion != "1.0.0" || fact.SourceConfidence != sdk.SourceConfidenceReported {
 		t.Fatalf("fact identity changed: %#v", fact)
 	}
 	if fact.StableKey != SSMHostApplicationStableKey(ssmHostTestApplication()) {
@@ -131,6 +132,16 @@ func TestNewSSMHostApplicationFact(t *testing.T) {
 	}
 	if err := sdk.ValidateShareSafeKeys(fact.Payload); err != nil {
 		t.Fatalf("share-safe check failed: %v", err)
+	}
+	decoded, err := factschema.DecodeSSMHostApplication(factschema.Envelope{
+		FactKind: fact.Kind, SchemaVersion: fact.SchemaVersion, Payload: fact.Payload,
+	})
+	if err != nil {
+		t.Fatalf("DecodeSSMHostApplication() error = %v", err)
+	}
+	if decoded.InstanceID != "i-00000000000000001" || decoded.CaptureTime != "2026-10-29T22:31:19Z" ||
+		decoded.Name == nil || *decoded.Name != "example-agent" {
+		t.Fatalf("decoded application = %+v", decoded)
 	}
 }
 
@@ -194,8 +205,18 @@ func TestNewSSMHostPlatformFact(t *testing.T) {
 	if err != nil {
 		t.Fatalf("inventory platform rejected: %v", err)
 	}
-	if inventory.Kind != AWSKindSSMHostPlatform || inventory.Payload["capture_time"] != "2026-10-29T22:31:19Z" {
+	if inventory.Kind != AWSKindSSMHostPlatform || AWSKindSSMHostPlatform != factschema.FactKindSSMHostPlatform ||
+		inventory.Payload["capture_time"] != "2026-10-29T22:31:19Z" {
 		t.Fatalf("inventory platform payload changed: %#v", inventory.Payload)
+	}
+	decodedInv, err := factschema.DecodeSSMHostPlatform(factschema.Envelope{
+		FactKind: inventory.Kind, SchemaVersion: inventory.SchemaVersion, Payload: inventory.Payload,
+	})
+	if err != nil {
+		t.Fatalf("DecodeSSMHostPlatform(inventory) error = %v", err)
+	}
+	if decodedInv.CaptureTime == nil || *decodedInv.CaptureTime != "2026-10-29T22:31:19Z" {
+		t.Fatalf("decoded inventory platform = %+v", decodedInv)
 	}
 	dii, err := NewSSMHostPlatformFact(mk("describe_instance_information", ""))
 	if err != nil {
@@ -206,6 +227,15 @@ func TestNewSSMHostPlatformFact(t *testing.T) {
 	}
 	if dii.Payload["observation_time"] != obsTime {
 		t.Fatalf("DII observation time missing: %#v", dii.Payload)
+	}
+	decodedDII, err := factschema.DecodeSSMHostPlatform(factschema.Envelope{
+		FactKind: dii.Kind, SchemaVersion: dii.SchemaVersion, Payload: dii.Payload,
+	})
+	if err != nil {
+		t.Fatalf("DecodeSSMHostPlatform(dii) error = %v", err)
+	}
+	if decodedDII.CaptureTime != nil || decodedDII.ObservationTime != obsTime {
+		t.Fatalf("decoded DII platform = %+v", decodedDII)
 	}
 	if SSMHostPlatformStableKey(mk("ssm_inventory", "2026-10-29T22:31:19Z")) !=
 		"aws_ssm_host_platform/aws/000000000001/us-east-1/i-00000000000000001/ssm_inventory" {
