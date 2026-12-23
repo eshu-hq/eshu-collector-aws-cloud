@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	smithycbor "github.com/aws/smithy-go/encoding/cbor"
 )
 
 // wave1SSMStubDescriptionText and wave1SSMStubPatternText stand in for the
@@ -28,9 +29,13 @@ const (
 	wave1SSMStubPolicyText      = "wave1-policy-json-must-not-emit"
 )
 
-// wave1SSMStubBulkTarget is the JSON-protocol target the pinned SDK sends for
-// Resource Groups Tagging API GetResources calls.
-const wave1SSMStubBulkTarget = "ResourceGroupsTaggingAPI_20170126.GetResources"
+// wave1SSMStubBulkPath and wave1SSMStubBulkProtocol pin the Smithy RPC v2 CBOR
+// operation path and protocol header the pinned SDK sends for Resource Groups
+// Tagging API GetResources calls.
+const (
+	wave1SSMStubBulkPath     = "/service/ResourceGroupsTaggingAPI_20170126/operation/GetResources"
+	wave1SSMStubBulkProtocol = "rpc-v2-cbor"
+)
 
 // wave1SSMStubCalls counts stubbed API hits per server. ListTags must stay
 // zero in every stub-driven test: the bulk lane performs zero
@@ -48,7 +53,7 @@ type wave1SSMStubOpt func(*wave1SSMStubBulkShape)
 
 // wave1SSMStubBulkShape scripts GetResources responses. Pages are served in
 // order against the PaginationToken sequence "", "wave1-bulk-page-1", ...;
-// status non-zero fails every bulk page with the given JSON-protocol error.
+// status non-zero fails every bulk page with the given RPC v2 CBOR error.
 type wave1SSMStubBulkShape struct {
 	pages      [][]map[string]any
 	status     int
@@ -65,7 +70,7 @@ func withSSMStubBulkPages(pages ...[]map[string]any) wave1SSMStubOpt {
 }
 
 // withSSMStubBulkError fails every GetResources page with the given
-// JSON-protocol error shape (throttle and denial gates).
+// RPC v2 CBOR error shape (throttle and denial gates).
 func withSSMStubBulkError(status int, errorType, errorValue string) wave1SSMStubOpt {
 	return func(shape *wave1SSMStubBulkShape) {
 		shape.status = status
@@ -146,6 +151,63 @@ func wave1SSMStubConfig(t *testing.T, fixture wave1SSMFixture, opts ...wave1SSMS
 				t.Errorf("write stub response: %v", err)
 			}
 		}
+		if r.URL.Path == wave1SSMStubBulkPath {
+			calls.GetResources.Add(1)
+			if proto := r.Header.Get("Smithy-Protocol"); proto != wave1SSMStubBulkProtocol {
+				t.Errorf("bulk Smithy-Protocol = %q, want %q", proto, wave1SSMStubBulkProtocol)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Errorf("read stub request: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			filters, perPage, paginationToken, err := decodeSSMStubBulkRequest(body)
+			if err != nil {
+				t.Errorf("decode stub request: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			// The S-F shim proved the ssm:parameter filter at 100/page:
+			// the stub pins both so a production drift fails loudly.
+			if !reflect.DeepEqual(filters, []string{"ssm:parameter"}) {
+				t.Errorf("bulk ResourceTypeFilters = %#v, want [ssm:parameter]", filters)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if perPage == nil || *perPage != 100 {
+				t.Errorf("bulk ResourcesPerPage = %#v, want 100", perPage)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if shape.status != 0 {
+				serveCBOR(t, w, shape.status, smithycbor.Map{
+					"__type":  smithycbor.String(shape.errorType),
+					"Message": smithycbor.String(shape.errorValue),
+				})
+				return
+			}
+			index := 0
+			if token := aws.ToString(paginationToken); token != "" {
+				var parsed int
+				if _, err := fmt.Sscanf(token, "wave1-bulk-page-%d", &parsed); err != nil || parsed < 1 || parsed >= len(shape.pages) {
+					t.Errorf("unexpected bulk PaginationToken %q", token)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				index = parsed
+			}
+			response := smithycbor.Map{
+				"ResourceTagMappingList": encodeSSMStubBulkMappings(t, shape.pages[index]),
+			}
+			if index+1 < len(shape.pages) {
+				response["PaginationToken"] = smithycbor.String(fmt.Sprintf("wave1-bulk-page-%d", index+1))
+			}
+			serveCBOR(t, w, http.StatusOK, response)
+			return
+		}
 		switch r.Header.Get("X-Amz-Target") {
 		case "AmazonSSM.DescribeParameters":
 			calls.Describe.Add(1)
@@ -158,58 +220,8 @@ func wave1SSMStubConfig(t *testing.T, fixture wave1SSMFixture, opts ...wave1SSMS
 			calls.ListTags.Add(1)
 			t.Errorf("bulk lane must not call ListTagsForResource")
 			w.WriteHeader(http.StatusBadRequest)
-		case wave1SSMStubBulkTarget:
-			calls.GetResources.Add(1)
-			body, err := io.ReadAll(r.Body)
-			if err != nil {
-				t.Errorf("read stub request: %v", err)
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			var input struct {
-				ResourceTypeFilters []string
-				ResourcesPerPage    *int32
-				PaginationToken     *string
-			}
-			if err := json.Unmarshal(body, &input); err != nil {
-				t.Errorf("decode stub request: %v", err)
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			// The S-F shim proved the ssm:parameter filter at 100/page:
-			// the stub pins both so a production drift fails loudly.
-			if !reflect.DeepEqual(input.ResourceTypeFilters, []string{"ssm:parameter"}) {
-				t.Errorf("bulk ResourceTypeFilters = %#v, want [ssm:parameter]", input.ResourceTypeFilters)
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			if input.ResourcesPerPage == nil || *input.ResourcesPerPage != 100 {
-				t.Errorf("bulk ResourcesPerPage = %#v, want 100", input.ResourcesPerPage)
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			if shape.status != 0 {
-				w.WriteHeader(shape.status)
-				serve(encode(map[string]any{"__type": shape.errorType, "message": shape.errorValue}))
-				return
-			}
-			index := 0
-			if token := aws.ToString(input.PaginationToken); token != "" {
-				var parsed int
-				if _, err := fmt.Sscanf(token, "wave1-bulk-page-%d", &parsed); err != nil || parsed < 1 || parsed >= len(shape.pages) {
-					t.Errorf("unexpected bulk PaginationToken %q", token)
-					w.WriteHeader(http.StatusBadRequest)
-					return
-				}
-				index = parsed
-			}
-			response := map[string]any{"ResourceTagMappingList": shape.pages[index]}
-			if index+1 < len(shape.pages) {
-				response["PaginationToken"] = fmt.Sprintf("wave1-bulk-page-%d", index+1)
-			}
-			serve(encode(response))
 		default:
-			t.Errorf("unexpected target %q", r.Header.Get("X-Amz-Target"))
+			t.Errorf("unexpected target %q (path %q)", r.Header.Get("X-Amz-Target"), r.URL.Path)
 			w.WriteHeader(http.StatusBadRequest)
 		}
 	}))
@@ -252,4 +264,85 @@ func wave1SSMStubMapping(arn string, tags map[string]string) map[string]any {
 		list = append(list, map[string]any{"Key": key, "Value": value})
 	}
 	return map[string]any{"ResourceARN": arn, "Tags": list}
+}
+
+func serveCBOR(t *testing.T, w http.ResponseWriter, status int, value smithycbor.Value) {
+	t.Helper()
+	w.Header().Set("Content-Type", "application/cbor")
+	w.Header().Set("Smithy-Protocol", wave1SSMStubBulkProtocol)
+	w.WriteHeader(status)
+	if _, err := w.Write(smithycbor.Encode(value)); err != nil {
+		t.Errorf("write cbor stub response: %v", err)
+	}
+}
+
+func decodeSSMStubBulkRequest(body []byte) ([]string, *int32, *string, error) {
+	decoded, err := smithycbor.Decode(body)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	fields, ok := decoded.(smithycbor.Map)
+	if !ok {
+		return nil, nil, nil, fmt.Errorf("cbor root is %T, want Map", decoded)
+	}
+	var filters []string
+	if raw, ok := fields["ResourceTypeFilters"]; ok {
+		items, ok := raw.(smithycbor.List)
+		if !ok {
+			return nil, nil, nil, fmt.Errorf("ResourceTypeFilters is %T, want List", raw)
+		}
+		filters = make([]string, 0, len(items))
+		for _, item := range items {
+			s, ok := item.(smithycbor.String)
+			if !ok {
+				return nil, nil, nil, fmt.Errorf("ResourceTypeFilters entry is %T, want String", item)
+			}
+			filters = append(filters, string(s))
+		}
+	}
+	var perPage *int32
+	if raw, ok := fields["ResourcesPerPage"]; ok {
+		v, err := smithycbor.AsInt32(raw)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("ResourcesPerPage: %w", err)
+		}
+		perPage = &v
+	}
+	var token *string
+	if raw, ok := fields["PaginationToken"]; ok {
+		s, ok := raw.(smithycbor.String)
+		if !ok {
+			return nil, nil, nil, fmt.Errorf("PaginationToken is %T, want String", raw)
+		}
+		str := string(s)
+		token = &str
+	}
+	return filters, perPage, token, nil
+}
+
+func encodeSSMStubBulkMappings(t *testing.T, mappings []map[string]any) smithycbor.List {
+	t.Helper()
+	out := make(smithycbor.List, 0, len(mappings))
+	for _, m := range mappings {
+		entry := smithycbor.Map{}
+		if arn, ok := m["ResourceARN"].(string); ok {
+			entry["ResourceARN"] = smithycbor.String(arn)
+		}
+		if rawTags, ok := m["Tags"].([]map[string]any); ok {
+			tags := make(smithycbor.List, 0, len(rawTags))
+			for _, tag := range rawTags {
+				tagMap := smithycbor.Map{}
+				if k, ok := tag["Key"].(string); ok {
+					tagMap["Key"] = smithycbor.String(k)
+				}
+				if v, ok := tag["Value"].(string); ok {
+					tagMap["Value"] = smithycbor.String(v)
+				}
+				tags = append(tags, tagMap)
+			}
+			entry["Tags"] = tags
+		}
+		out = append(out, entry)
+	}
+	return out
 }
