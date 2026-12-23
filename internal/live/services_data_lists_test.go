@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	smithycbor "github.com/aws/smithy-go/encoding/cbor"
 )
 
 // stubAWSConfig serves canned AWS responses without network access. The
@@ -193,16 +194,27 @@ func TestListSSMListsParameters(t *testing.T) {
 	t.Parallel()
 
 	cfg := stubAWSConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == wave1SSMStubBulkPath {
+			if proto := r.Header.Get("Smithy-Protocol"); proto != wave1SSMStubBulkProtocol {
+				t.Errorf("bulk Smithy-Protocol = %q, want %q", proto, wave1SSMStubBulkProtocol)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			serveCBOR(t, w, http.StatusOK, smithycbor.Map{
+				"ResourceTagMappingList": encodeSSMStubBulkMappings(t, []map[string]any{
+					wave1SSMStubMapping("arn:aws:ssm:us-east-1:123456789012:parameter/app/config", map[string]string{"env": "wave1"}),
+				}),
+			})
+			return
+		}
 		switch target := r.Header.Get("X-Amz-Target"); {
 		case strings.HasSuffix(target, "DescribeParameters"):
 			serveJSON(t, `{"Parameters": [{"Name": "/app/config"}]}`)(w, r)
-		case strings.HasSuffix(target, "GetResources"):
-			serveJSON(t, `{"ResourceTagMappingList": [{"ResourceARN": "arn:aws:ssm:us-east-1:123456789012:parameter/app/config", "Tags": [{"Key": "env", "Value": "wave1"}]}]}`)(w, r)
 		case strings.HasSuffix(target, "ListTagsForResource"):
 			t.Errorf("bulk lane must not call ListTagsForResource")
 			w.WriteHeader(http.StatusBadRequest)
 		default:
-			t.Errorf("unexpected SSM target %q", target)
+			t.Errorf("unexpected SSM target %q (path %q)", target, r.URL.Path)
 			w.WriteHeader(http.StatusBadRequest)
 		}
 	}))
