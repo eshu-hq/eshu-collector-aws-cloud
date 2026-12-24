@@ -16,6 +16,8 @@ import (
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/live"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/health"
+	"github.com/eshu-hq/eshu-sdk/collector/stdio"
 )
 
 type sdkRequest struct {
@@ -69,14 +71,14 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) err
 	if *maxPageBytes > 0 {
 		limits.MaxPageBytes = *maxPageBytes
 	}
-	// The health monitor is the operator signal behind health.go: every
+	// The health monitor is the operator signal behind the SDK health monitor: every
 	// outcome below is observed, and the snapshot line on stderr carries
 	// liveness, freshness, failure, and retry state. Adopters graduate this
 	// to their logs/metrics/status endpoint; the shape stays the same.
 	// The monitor reports the effective limits for the mode in use, and
 	// collection runs under a wall-time bound in both modes: breaching it
 	// fails the run instead of emitting late evidence.
-	monitor := collector.NewMonitor()
+	monitor := health.NewMonitor(collector.DefaultResourceUse())
 	var result sdk.Result
 	var outcomeDigest string
 	var err error
@@ -123,9 +125,9 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) err
 	}
 	monitor.SetResource(limits)
 	if err != nil {
-		monitor.ObserveFailure(firstLine(err.Error()))
-		health, resource := monitor.Snapshot()
-		logHealth(stderr, health, resource)
+		monitor.ObserveFailure(stdio.FirstLine(err.Error()))
+		snapshot, resource := monitor.Snapshot()
+		logHealth(stderr, snapshot, resource)
 		return err
 	}
 	// Only Complete/Partial with a recorded digest move LastSuccessAt.
@@ -136,12 +138,12 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) err
 	// snapshot-fact scan.
 	digest := healthDigest(outcomeDigest, result, page)
 	if result.State == sdk.ResultTerminal {
-		monitor.ObserveFailure(terminalCause(result))
+		monitor.ObserveFailure(stdio.TerminalCause(result))
 	} else if digest != "" {
 		monitor.ObserveSuccess(digest, time.Now().UTC())
 	}
-	health, resource := monitor.Snapshot()
-	logHealth(stderr, health, resource)
+	snapshot, resource := monitor.Snapshot()
+	logHealth(stderr, snapshot, resource)
 	encoder := json.NewEncoder(stdout)
 	encoder.SetIndent("", "  ")
 	if page != nil {
@@ -150,28 +152,10 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) err
 	return encoder.Encode(result)
 }
 
-// terminalCause propagates the terminal failure class for operator
-// visibility instead of a static string.
-func terminalCause(result sdk.Result) string {
-	for _, status := range result.Statuses {
-		if strings.TrimSpace(status.FailureClass) != "" {
-			return firstLine(status.FailureClass)
-		}
-	}
-	return "claim-terminal"
-}
-
-func firstLine(message string) string {
-	if i := strings.IndexByte(message, '\n'); i >= 0 {
-		return message[:i]
-	}
-	return message
-}
-
-func logHealth(stderr io.Writer, health collector.Health, resource collector.ResourceUse) {
+func logHealth(stderr io.Writer, snapshot health.Health, resource collector.ResourceUse) {
 	// Error and digest strings here never carry credentials: collection
 	// errors never echo URIs or payloads, and digests are opaque hashes.
-	line, err := json.Marshal(map[string]any{"health": health, "resource": resource})
+	line, err := json.Marshal(map[string]any{"health": snapshot, "resource": resource})
 	if err != nil {
 		return
 	}
@@ -209,7 +193,7 @@ func collectLocalFlags(inputPath, sourceURI, previousDigest string, limits colle
 // collectWithTimeout bounds one local-flags claim's wall time: a
 // collection that outruns ClaimTimeoutSeconds fails the run instead of
 // emitting late evidence. Single-shot mode performs no retries; adopters
-// adding a retry loop bound it with Monitor.ObserveRetryNevertheless.
+// adding a retry loop bound it with Monitor.ObserveRetryAttempt.
 func collectWithTimeout(inputPath, sourceURI, previousDigest string, limits collector.ResourceUse) (sdk.Result, error) {
 	return runWithTimeout(func() (sdk.Result, error) {
 		return collectLocalFlags(inputPath, sourceURI, previousDigest, limits)
@@ -241,21 +225,12 @@ type stdioPlan struct {
 func parseSDKStdio(stdin io.Reader) (stdioPlan, error) {
 	plan := stdioPlan{limits: collector.DefaultResourceUse()}
 	var request sdkRequest
-	decoder := json.NewDecoder(stdin)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&request); err != nil {
-		return stdioPlan{}, fmt.Errorf("decode SDK request: %w", err)
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		if err == nil {
-			return stdioPlan{}, fmt.Errorf("decode SDK request: trailing JSON value")
-		}
-		return stdioPlan{}, fmt.Errorf("decode SDK request trailer: %w", err)
+	if err := stdio.DecodeRequest(stdin, &request); err != nil {
+		return stdioPlan{}, err
 	}
 	protocol := strings.TrimSpace(request.ProtocolVersion)
-	if protocol != sdk.ProtocolVersionV1Alpha1 && protocol != collector.ProtocolVersionV1Alpha3 {
-		return stdioPlan{}, fmt.Errorf("protocol_version %q is unsupported", request.ProtocolVersion)
+	if err := stdio.RequireProtocol(request.ProtocolVersion, sdk.ProtocolVersionV1Alpha1, collector.ProtocolVersionV1Alpha3); err != nil {
+		return stdioPlan{}, err
 	}
 	// A resume cursor travels only on v1alpha3 continuation calls; a
 	// cursor on any other protocol is a version skew and fails closed at

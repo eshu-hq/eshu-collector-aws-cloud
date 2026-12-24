@@ -5,10 +5,13 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	sdkseed "github.com/eshu-hq/eshu-sdk/collector/seed"
 
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 )
@@ -100,5 +103,52 @@ func TestRunSeedRequiresDest(t *testing.T) {
 	var stdout, stderr strings.Builder
 	if err := run([]string{"seed"}, nil, &stdout, &stderr); err == nil {
 		t.Fatal("seed without --dest succeeded")
+	}
+}
+
+// failingWriter fails every write, standing in for a closed stdout.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("stdout closed") }
+
+// TestRunSeedSentinels pins the SDK error sentinels runSeed surfaces so a
+// future wrapper can map them to exit codes with errors.Is.
+func TestRunSeedSentinels(t *testing.T) {
+	const goodRef = "ghcr.io/eshu-hq/eshu-collector-aws-cloud@sha256:871f126d60c9e63679705d62c01ca078206fd0a2a35650d01756c01eed19c2d0"
+	cases := []struct {
+		name string
+		args []string
+		want error
+	}{
+		{"missing dest", []string{}, sdkseed.ErrUsage},
+		{"unexpected argument", []string{"--dest", t.TempDir(), "extra"}, sdkseed.ErrUsage},
+		{"unknown flag", []string{"--nope"}, sdkseed.ErrUsage},
+		{"bad image ref", []string{"--dest", t.TempDir(), "--image-ref", "not-a-digest"}, sdkseed.ErrInvalidImageRef},
+	}
+	for _, tc := range cases {
+		err := runSeed(tc.args, &bytes.Buffer{}, func(string) string { return "" })
+		if !errors.Is(err, tc.want) {
+			t.Errorf("%s: error = %v, want %v", tc.name, err, tc.want)
+		}
+		if err != nil && strings.Contains(err.Error(), "not-a-digest") {
+			t.Errorf("%s: error echoes the image reference: %v", tc.name, err)
+		}
+	}
+	// A valid reference stamps the embedded manifest through the SDK.
+	if _, err := sdkseed.StampImageRef([]byte("spec:\n  artifacts: []\n"), goodRef); !errors.Is(err, sdkseed.ErrManifestImage) {
+		t.Fatalf("StampImageRef without an artifact image error = %v, want ErrManifestImage", err)
+	}
+}
+
+// TestRunSeedReportsStdoutWriteFailure proves a failing stdout surfaces as an
+// error after the install, not as a silent success.
+func TestRunSeedReportsStdoutWriteFailure(t *testing.T) {
+	dest := t.TempDir()
+	err := runSeed([]string{"--dest", dest}, failingWriter{}, func(string) string { return "" })
+	if err == nil {
+		t.Fatal("runSeed with a failing stdout succeeded")
+	}
+	if _, statErr := os.Stat(filepath.Join(dest, "manifest.yaml")); statErr != nil {
+		t.Fatalf("install did not complete before the report write: %v", statErr)
 	}
 }

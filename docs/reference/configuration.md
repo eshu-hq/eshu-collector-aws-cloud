@@ -271,7 +271,7 @@ and returns a partial result: the services it finished keep their
 facts, and the rest carry `loader_failed` warnings. It fails only when
 nothing was read. See [Retry and throttling](#retry-and-throttling) for
 the reserve and the warnings. Defaults live in `DefaultResourceUse`
-(`health.go`).
+(`resource_use.go`).
 
 A claim whose facts pass `maxRecordsPerClaim` fails and commits nothing.
 The Inspector v2 vulnerability posture read does not cause that: its rows are
@@ -621,7 +621,7 @@ honored from the AWS SDK v2 configuration:
 |---|---|---|---|---|
 | `ESHU_AWS_REDACTION_KEY` | When `ecs` is in `allowed_services` | none | `cmd/collector/live.go` | Redaction key material for ECS container environment values (`source.redactionKeyEnv` must be set to `ESHU_AWS_REDACTION_KEY`; fails closed if unset or blank). |
 | `ESHU_AWS_CLOUDTRAIL_LOOKUP_ENABLED` | No | `false` | `internal/live/cloudtrail_lookup_config.go` | Global opt-in for bounded finding-anchored `cloudtrail:LookupEvents` enrichment. Must be paired with `cloudtrail_lookup.enabled: true` in claim config (non-boolean values fail closed). |
-| `COLLECTOR_IMAGE_REF` | No | none | `cmd/collector/seed.go` | Fallback digest-pinned image reference (`name@sha256:<64 lowercase hex>`) for `collector seed --dest DIR` when `--image-ref` is omitted. |
+| `COLLECTOR_IMAGE_REF` | No | none | `cmd/collector/seed_run.go` | Fallback digest-pinned image reference (`name@sha256:<64 lowercase hex>`) for `collector seed --dest DIR` when `--image-ref` is omitted. |
 | `AWS_MAX_ATTEMPTS` | No | `10` | `internal/live/awsconfig.go`, `internal/live/retry.go` | Total attempts per AWS API call (`1..20`; `0` counts as unset). Overridden by `retry.max_attempts`; out-of-range values fail closed. |
 | `AWS_RETRY_MODE` | No | `adaptive` | `internal/live/awsconfig.go`, `internal/live/retry.go` | AWS SDK retry mode (`adaptive` or `standard`). Set `standard` to disable adaptive pacing. |
 | `AWS_EC2_METADATA_DISABLED` | No | `false` | AWS SDK v2 default config loader | Standard AWS SDK flag; set `true` to skip EC2 IMDS probes when credentials come from IRSA, container credentials, or environment variables. |

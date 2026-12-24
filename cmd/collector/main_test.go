@@ -63,9 +63,9 @@ func TestTerminalObservedAsFailure(t *testing.T) {
 	if health["consecutive_failures"] != 1.0 {
 		t.Fatalf("consecutive_failures = %v, want 1", health["consecutive_failures"])
 	}
-	// time.Time always marshals, so "unset" reads as the zero timestamp.
-	if health["last_success_at"] != "0001-01-01T00:00:00Z" {
-		t.Fatalf("last_success_at = %v after terminal, want zero", health["last_success_at"])
+	// The SDK monitor tags last_success_at omitzero, so "unset" is an absent key.
+	if _, present := health["last_success_at"]; present {
+		t.Fatalf("last_success_at = %v after terminal, want it omitted", health["last_success_at"])
 	}
 	if health["last_error"] != "record-budget-exceeded" {
 		t.Fatalf("last_error = %v, want the terminal failure class", health["last_error"])
@@ -91,7 +91,7 @@ func TestUnchangedMovesNothing(t *testing.T) {
 		t.Fatalf("run() error = %v", err)
 	}
 	secondHealth := stderrHealth(t, secondErr.String())
-	if secondHealth["last_success_at"] != "0001-01-01T00:00:00Z" {
+	if _, present := secondHealth["last_success_at"]; present {
 		t.Fatalf("unchanged run advanced last_success_at: %v", secondHealth)
 	}
 	if failures, ok := secondHealth["consecutive_failures"]; ok && failures != 0.0 {
@@ -211,5 +211,47 @@ func TestStdioPathCollectsRequest(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), `"claim_timeout_seconds":60`) {
 		t.Fatalf("health snapshot missing the request timeout: %q", stderr.String())
+	}
+}
+
+// TestParseSDKStdioUsesSharedDecodeContract pins the SDK stdio decode and
+// protocol gate parseSDKStdio delegates to: error prefixes, the untrimmed
+// protocol value in the message, unknown-field rejection, the single-value
+// rule, and trimmed acceptance of both v1alpha1 and v1alpha3.
+func TestParseSDKStdioUsesSharedDecodeContract(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		input   string
+		wantMsg string
+	}{
+		{"unknown field", `{"protocol_version":"collector-sdk/v1alpha1","surprise":1}`, "decode SDK request:"},
+		{"trailing value", `{"protocol_version":"collector-sdk/v1alpha1"} {}`, "decode SDK request: trailing JSON value"},
+		{"trailing garbage", `{"protocol_version":"collector-sdk/v1alpha1"} [`, "decode SDK request trailer:"},
+		{"unsupported protocol", `{"protocol_version":" nope "}`, `protocol_version " nope " is unsupported`},
+	}
+	for _, tc := range cases {
+		_, err := parseSDKStdio(strings.NewReader(tc.input))
+		if err == nil || !strings.Contains(err.Error(), tc.wantMsg) {
+			t.Errorf("%s: error = %v, want it to contain %q", tc.name, err, tc.wantMsg)
+		}
+	}
+
+	for _, tc := range []struct {
+		raw  string
+		want string
+	}{
+		{"  collector-sdk/v1alpha1  ", sdk.ProtocolVersionV1Alpha1},
+		{"  collector-sdk/v1alpha3  ", collector.ProtocolVersionV1Alpha3},
+	} {
+		input := `{"protocol_version":"` + tc.raw + `","config":{"source":{"input":"../../testdata/complete.json"}}}`
+		plan, err := parseSDKStdio(strings.NewReader(input))
+		if err != nil {
+			t.Fatalf("parseSDKStdio(%q) error = %v, want nil", tc.raw, err)
+		}
+		if plan.protocol != tc.want {
+			t.Errorf("parseSDKStdio(%q).protocol = %q, want %q", tc.raw, plan.protocol, tc.want)
+		}
 	}
 }
