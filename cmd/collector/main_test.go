@@ -63,9 +63,9 @@ func TestTerminalObservedAsFailure(t *testing.T) {
 	if health["consecutive_failures"] != 1.0 {
 		t.Fatalf("consecutive_failures = %v, want 1", health["consecutive_failures"])
 	}
-	// time.Time always marshals, so "unset" reads as the zero timestamp.
-	if health["last_success_at"] != "0001-01-01T00:00:00Z" {
-		t.Fatalf("last_success_at = %v after terminal, want zero", health["last_success_at"])
+	// The SDK monitor tags last_success_at omitzero, so "unset" is an absent key.
+	if _, present := health["last_success_at"]; present {
+		t.Fatalf("last_success_at = %v after terminal, want it omitted", health["last_success_at"])
 	}
 	if health["last_error"] != "record-budget-exceeded" {
 		t.Fatalf("last_error = %v, want the terminal failure class", health["last_error"])
@@ -91,7 +91,7 @@ func TestUnchangedMovesNothing(t *testing.T) {
 		t.Fatalf("run() error = %v", err)
 	}
 	secondHealth := stderrHealth(t, secondErr.String())
-	if secondHealth["last_success_at"] != "0001-01-01T00:00:00Z" {
+	if _, present := secondHealth["last_success_at"]; present {
 		t.Fatalf("unchanged run advanced last_success_at: %v", secondHealth)
 	}
 	if failures, ok := secondHealth["consecutive_failures"]; ok && failures != 0.0 {

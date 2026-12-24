@@ -53,7 +53,7 @@ Scope facts this design rests on, all read from this tree at `c89e8d3`:
 - Defaults that pin the arithmetic: per-page bound `DefaultMaxPageBytes`
   = 4 MiB stdout cap minus 64 KiB envelope headroom = 4,128,768 bytes;
   claim wall bound 300 s; `TotalFacts` declared on every page
-  (`health.go`, `paging.go`).
+  (`resource_use.go`, `paging.go`).
 
 ## Decision
 
