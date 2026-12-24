@@ -100,5 +100,5 @@ fixtures only and never call live AWS.
 ## Contributing, security, license
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull
-request. There's no SECURITY.md or LICENSE file in this repo. Source
-files carry `SPDX-License-Identifier: MIT`.
+request. The license is MIT; see [LICENSE](LICENSE). Source files also carry
+`SPDX-License-Identifier: MIT`. Report security problems privately through [GitHub Private Vulnerability Reporting](https://github.com/eshu-hq/eshu/security/advisories/new); see the [organization security policy](https://github.com/eshu-hq/.github/blob/main/SECURITY.md). Do not open a public issue for a vulnerability.
