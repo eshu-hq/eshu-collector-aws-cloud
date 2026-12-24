@@ -13,6 +13,4 @@ Standing reminder: if you change `manifest.yaml`, update
 to move together.
 
 Run `make ci` before you tag; see
-[contributing](../contributing/README.md). Port state lives
-in [PORT_PLAN.md](../../PORT_PLAN.md) and
-[NOT_PORTED.md](../../NOT_PORTED.md).
+[CONTRIBUTING.md](../../CONTRIBUTING.md).

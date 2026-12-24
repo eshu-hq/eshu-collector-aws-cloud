@@ -7,17 +7,12 @@ import (
 	"testing"
 )
 
-// Wave 0 acceptance: manifest.yaml and Contract() declare the same emitted
-// fact families. The arbiter order (eshu-hq/eshu#9296, Wave 0 item 1) gates
-// everything on reconciling the manifest against Contract(); this test locks
-// the reconciliation so either side drifting reopens the gate.
+// TestWave0ContractManifestParity locks reconciliation between manifest.yaml
+// and Contract() so both declare the exact same emitted fact families.
 //
-// The core-owned AWS kinds below are the Wave 0 emission contract (base kinds,
-// warnings, and specialty kinds seamed in this lane). aws_tag_observation stays out: it has no SDK encoder and no
-// checked-in schema (schema-less registry-only kind), so Wave 2 decides
-// between a seam and retirement-census first. The three transitional scaffold
-// families ride alongside until the AWS logic port deletes them
-// (PORT_PLAN.md).
+// The core-owned AWS kinds below are the live emission contract.
+// aws_tag_observation stays undeclared because it has no checked-in SDK
+// schema. The three local file-mode kinds ride alongside for fixture runs.
 var wave0CoreKinds = []string{
 	AWSKindResource,
 	AWSKindRelationship,

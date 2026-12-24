@@ -148,10 +148,9 @@ func TestDiff(t *testing.T) {
 // service runtimebind directories from the live tree, independent of any
 // hardcoded list or the registry.
 //
-// NOTE(port): runtimebind packages are class-(c) (blocked on
-// awsruntime.Register, which needs core telemetry/collector), so the ported
-// tree has no runtimebind directories. This pins that documented absence:
-// the reader still works, it finds the empty set. See NOT_PORTED.md.
+// NOTE(port): runtimebind packages are not used in this standalone tree,
+// so the tree has no runtimebind directories. This pins that absence:
+// the reader still works and finds the empty set.
 func TestRuntimebindServiceDirs(t *testing.T) {
 	servicesDir := liveServicesDir(t)
 	dirs, err := guardset.RuntimebindServiceDirs(servicesDir)

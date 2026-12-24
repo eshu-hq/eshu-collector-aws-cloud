@@ -612,6 +612,26 @@ cloudtrail_lookup:
 
 When either flag is `false`, the collector makes zero `cloudtrail:LookupEvents` calls and emits no `aws_cloudtrail_activity_summary` facts. When both are `true`, the collector enriches non-sample GuardDuty findings using a shared `1.0 req/s` (burst 1) per-`(account_id, region)` limiter and hard caps (max 20 unique anchors per account-region, `[first_seen-1h, last_seen+1h]` capped at 24h, max 5 pages and 50 events per anchor, max 10 ARN-only `resource_arns`, max 256-rune `user_agent`). Raw `CloudTrailEvent`, `requestParameters`, `responseElements`, `additionalEventData`, and `errorMessage` are never emitted. `AccessDenied`, throttling, transient errors, and claim deadline expiry degrade to `aws_warning` facts without failing the claim, while context cancellation fails the claim.
 
+## Environment variables
+
+Every environment variable read directly by the collector binary or
+honored from the AWS SDK v2 configuration:
+
+| Variable | Required | Default | Where read | Purpose |
+|---|---|---|---|---|
+| `ESHU_AWS_REDACTION_KEY` | When `ecs` is in `allowed_services` | none | `cmd/collector/live.go` | Redaction key material for ECS container environment values (`source.redactionKeyEnv` must be set to `ESHU_AWS_REDACTION_KEY`; fails closed if unset or blank). |
+| `ESHU_AWS_CLOUDTRAIL_LOOKUP_ENABLED` | No | `false` | `internal/live/cloudtrail_lookup_config.go` | Global opt-in for bounded finding-anchored `cloudtrail:LookupEvents` enrichment. Must be paired with `cloudtrail_lookup.enabled: true` in claim config (non-boolean values fail closed). |
+| `COLLECTOR_IMAGE_REF` | No | none | `cmd/collector/seed.go` | Fallback digest-pinned image reference (`name@sha256:<64 lowercase hex>`) for `collector seed --dest DIR` when `--image-ref` is omitted. |
+| `AWS_MAX_ATTEMPTS` | No | `10` | `internal/live/awsconfig.go`, `internal/live/retry.go` | Total attempts per AWS API call (`1..20`; `0` counts as unset). Overridden by `retry.max_attempts`; out-of-range values fail closed. |
+| `AWS_RETRY_MODE` | No | `adaptive` | `internal/live/awsconfig.go`, `internal/live/retry.go` | AWS SDK retry mode (`adaptive` or `standard`). Set `standard` to disable adaptive pacing. |
+| `AWS_EC2_METADATA_DISABLED` | No | `false` | AWS SDK v2 default config loader | Standard AWS SDK flag; set `true` to skip EC2 IMDS probes when credentials come from IRSA, container credentials, or environment variables. |
+
+Standard AWS SDK v2 ambient credential variables (`AWS_REGION`,
+`AWS_ROLE_ARN`, `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_PROFILE`,
+`AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`) are resolved through
+the default AWS credential chain.
+
 ## A minimal live config
 
 Skipping the host envelope, the config block for one account, one

@@ -327,8 +327,8 @@ func emitFirstPage(result sdk.Result, pages [][]sdk.Fact) (sdk.Result, *ResultPa
 	result.Facts = pages[0]
 	// Statuses ride every page, not just the final one: the host validates
 	// each page as a standalone result, so a partial first page without its
-	// warning status fails the whole claim (eshu-hq/eshu#8852 production
-	// proof). Reassembly sums per-page statuses by design.
+	// warning status fails the whole claim. Reassembly sums per-page statuses
+	// by design.
 	return result, &ResultPage{Cursor: cursor, More: true, PageIndex: 0, TotalFacts: total}, nil
 }
 
