@@ -7,9 +7,8 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-# EKS nodes are linux/amd64; pin GOARCH so builds on any host (e.g. arm64
-# dev boxes) produce a runnable binary. An unpinned build shipped an arm64
-# image that failed with "exec format error" on ops-qa (#8852).
+# Cluster nodes are linux/amd64; pin GOARCH so builds on any host (e.g. arm64
+# dev boxes) produce a runnable binary instead of failing with "exec format error".
 RUN CGO_ENABLED=0 GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o /out/collector ./cmd/collector
 
 # Base digests: Go base (1.26.12) resolved 2026-12-10 against the registry index digest

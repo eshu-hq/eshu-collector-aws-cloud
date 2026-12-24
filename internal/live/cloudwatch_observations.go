@@ -41,10 +41,10 @@ func cloudWatchLogsLogGroupRecord(group cloudwatchlogstypes.LogGroup, region str
 			// No bearer_token_authentication_enabled: the in-tree
 			// logGroupObservation carries that bool, but the SDK
 			// share-safe guard rejects the token substring and the host
-			// intake would reject the fact too, failing every claim
-			// (eshu-hq/eshu#8852 production proof). One-field exception
-			// to the mirrors-in-tree-fields rule; restore via the SDK
-			// allowlist follow-up, not by re-adding the key here.
+			// intake would reject the fact too, failing every claim.
+			// One-field exception to the mirrors-in-tree-fields rule;
+			// restore via the SDK allowlist follow-up, not by re-adding
+			// the key here.
 		},
 		CorrelationAnchors: []string{arn, name},
 		SourceRecordID:     resourceID,

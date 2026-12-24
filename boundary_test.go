@@ -15,8 +15,8 @@ import (
 // TestImportBoundaryRejectsCoreAndCrossCollectorImports is the CI gate that
 // keeps a standalone collector repository standalone: no Eshu internal
 // implementation imports and no cross-collector implementation imports. Only
-// the published SDK modules, the AWS SDK v2 read surface the live-source
-// claim path lists (PORT_PLAN.md: awsruntime + service scanners), and the
+// the published SDK modules, the AWS SDK v2 read surface used by the
+// live-source claim path (internal/live and AWS runtime helpers), and the
 // standard library and yaml are allowed. The self-import prefix is derived
 // from go.mod so renaming the module can never desync this allowlist.
 func TestImportBoundaryRejectsCoreAndCrossCollectorImports(t *testing.T) {

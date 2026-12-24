@@ -8,14 +8,12 @@ import (
 	"testing"
 )
 
-// Row-home census for drive 8852 (eshu-hq/eshu#8852). Every (service, kind)
-// pair the satellite collectors can list must have a typed home (a prove
-// func below), a legacy parity citation, or a pinned waiver. PR-D (deletion
-// of the transitional snapshot/record kinds) is gated on this census having
-// zero unwaived gaps. This file is a manually-maintained pinned inventory
-// (verified 68/68 at this head): lister diffs must extend it by process.
-// The gate pins the inventory against silent shrinkage or drift; it does
-// not enumerate call sites.
+// Row-home census for live collectors. Every (service, kind) pair the
+// standalone collectors can list must have a typed home (a prove func below),
+// a legacy parity citation, or a pinned waiver. This file is a
+// manually-maintained pinned inventory (68/68): lister diffs must extend it
+// by process. The gate pins the inventory against silent shrinkage or drift;
+// it does not enumerate call sites.
 
 // censusProved maps a listed row to the test proving its typed home through
 // the production builder. Non-nil prove is compile-enforced: referencing a
@@ -68,11 +66,9 @@ var censusProved = []struct {
 }
 
 // censusWaived pins listed rows with intentionally no satellite typed home.
-// This set is closed: adding a waiver needs a linked issue or peer-lane
-// reference, and TestRowCensusWaiversClosed fails on any other change.
-// The cloudfront/sns waivers lifted when the peer lanes were retired
-// abandoned: the arbiter waived no-takeover for the custodial successor
-// homes (drive/8852-peer-homes), which moved to censusProved above.
+// This set is closed: adding a waiver needs explicit justification, and
+// TestRowCensusWaiversClosed fails on any other change. CloudFront and SNS
+// rows moved to censusProved above once their typed homes landed.
 var censusWaived = map[string]string{}
 
 // censusLegacy cites the pre-existing parity test covering each older typed
@@ -117,8 +113,8 @@ var censusLegacy = []struct {
 }
 
 // censusTotalPairs is the distinct (service, kind) inventory from the
-// record() call-site census (drive 8852). Extend one of the three lists
-// when a lister adds a row; the count pins the inventory.
+// record() call-site census. Extend one of the three lists when a lister
+// adds a row; the count pins the inventory.
 const censusTotalPairs = 68
 
 func TestRowCensusHomes(t *testing.T) {

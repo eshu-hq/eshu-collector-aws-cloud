@@ -416,13 +416,11 @@ func TestListIAMOIDCProvidersDenialAccumulatesAcrossProviders(t *testing.T) {
 	}
 }
 
-// TestHomeCloudWatchLogsLogGroupEnvelopeAdmits is the production regression
-// for eshu-hq/eshu#8852: a DescribeLogGroups row carrying the bearer-token
-// authentication flag must envelope into an admissible aws_resource fact.
-// The lane record builder alone never runs the SDK share-safe guard, so a
-// record-level test stays green while every live claim exits 1 with
-// launch_failure (proven in ops-qa: the full-scope replay fails on
-// attributes.bearer_token_authentication_enabled).
+// TestHomeCloudWatchLogsLogGroupEnvelopeAdmits verifies that a
+// DescribeLogGroups row carrying the bearer-token authentication flag
+// envelopes into an admissible aws_resource fact. The record builder alone
+// never runs the SDK share-safe guard, so a record-level test stays green
+// while live claims fail on attributes.bearer_token_authentication_enabled.
 func TestHomeCloudWatchLogsLogGroupEnvelopeAdmits(t *testing.T) {
 	group := cloudwatchlogstypes.LogGroup{
 		Arn:                              aws.String("arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/orders:*"),

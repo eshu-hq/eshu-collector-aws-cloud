@@ -176,12 +176,11 @@ func TestPageCursorRejectsGarbage(t *testing.T) {
 	}
 }
 
-// TestPaginatePartialPagesValidateStandalone is the production regression
-// for eshu-hq/eshu#8852: the host validates every v1alpha3 page as a
-// standalone result, so a multi-page partial claim whose non-final pages
-// carry no status fails closed on page zero with invalid_result
-// (terminal, zero facts admitted). Every emitted page must therefore pass
-// the pinned SDK validator on its own.
+// TestPaginatePartialPagesValidateStandalone verifies that every v1alpha3
+// page validates as a standalone result: a multi-page partial claim whose
+// non-final pages carry no status fails closed on page zero with
+// invalid_result (terminal, zero facts admitted). Every emitted page must
+// therefore pass the pinned SDK validator on its own.
 func TestPaginatePartialPagesValidateStandalone(t *testing.T) {
 	t.Parallel()
 

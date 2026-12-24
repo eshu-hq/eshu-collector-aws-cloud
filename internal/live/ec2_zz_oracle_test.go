@@ -12,7 +12,7 @@ import (
 )
 
 // TestZZEC2OracleAnchorAndEdgeParity is the independent byte-level oracle for
-// the Lane-0 EC2 scope (PORT_PLAN.md ordering step 4): every EC2 resource and
+// the EC2 scanner scope: every EC2 resource and
 // relationship the satellite derives from the shared wave-1 fixture must carry
 // the exact correlation anchors (order-sensitive), source record IDs, and
 // edge tuples the in-tree scanner emits for the same rows.

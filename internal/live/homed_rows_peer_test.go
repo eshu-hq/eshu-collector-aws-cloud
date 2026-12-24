@@ -12,12 +12,10 @@ import (
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 )
 
-// Homed rows for the custodial successor to the retired cloudfront/sns peer
-// lanes (eshu-hq/eshu#8852, arbiter-waived no-takeover): typed CloudFront
-// distribution homes, typed SNS topic homes with GetTopicAttributes
-// enrichment, and SNS delivers-to edges. The census pairs in
-// row_census_test.go prove these rows; the envelope tests below prove they
-// pass the SDK share-safe guard that blocked #53/#54.
+// Homed rows for CloudFront and SNS: typed CloudFront distribution homes,
+// typed SNS topic homes with GetTopicAttributes enrichment, and SNS
+// delivers-to edges. The census pairs in row_census_test.go prove these rows;
+// the envelope tests below prove they pass the SDK share-safe guard.
 func TestHomeCloudFrontDistribution(t *testing.T) {
 	distribution := cloudfronttypes.DistributionSummary{
 		ARN:                  aws.String("arn:aws:cloudfront::123456789012:distribution/E1234"),

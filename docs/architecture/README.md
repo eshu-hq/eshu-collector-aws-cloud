@@ -9,9 +9,7 @@ the host commits the facts for core to store and answer
 over. Keeping AWS reads in their own collector lets core
 stay source-neutral, and lets this code ship and be pinned
 on its own. The collector writes nothing to Eshu storage
-itself (status: standalone collector, version `0.1.0`; the
-manifest still declares three temporary placeholder fact
-kinds while the AWS port finishes).
+itself.
 
 Diagrams live in [diagrams](../diagrams/README.md). The
 [top-level README](../../README.md) keeps one overview
@@ -26,8 +24,8 @@ diagram.
   ([manifest.yaml](../../manifest.yaml)).
 - Go `1.26.12` pinned in `go.mod` (module
   `github.com/eshu-hq/eshu-collector-aws-cloud`); SDK pins
-  `eshu-sdk/collector v0.1.0-rc.4` and
-  `eshu-sdk/factschema v0.1.0-rc.7`.
+  `eshu-sdk/collector v0.2.0-rc.4` and
+  `eshu-sdk/factschema v0.1.0-rc.30`.
 - No endpoint, queue, or datastore handle. See
   [boundaries](../concepts/boundaries.md).
 
@@ -40,3 +38,6 @@ diagram.
 - [eshu-extension-host](https://github.com/eshu-hq/eshu-extension-host):
   the standalone host that can run component collectors like
   this one.
+- [Collector Authoring Guide](https://github.com/eshu-hq/eshu/blob/main/docs/public/guides/collector-authoring.md)
+  and [Community Extension Authoring](https://github.com/eshu-hq/eshu/blob/main/docs/public/extend/community-extension-authoring.md):
+  canonical Eshu collector protocol and extension authoring docs.

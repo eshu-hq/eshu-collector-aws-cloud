@@ -130,9 +130,8 @@ builders:
 Re-execution on 2026-10-30 returned all 24 keys byte-identical to the frozen
 satellite constants. No production change was needed: the EKS live path
 already emitted the full in-tree fact set, and this pack locks it. Two
-deliberate satellite deviations are out of fixture scope (both documented in
-`internal/service/eks/NOT_PORTED.md`): an IAM list denial degrades to an
-issuer-only provider plus warning where the in-tree scan fails, and
+deliberate satellite deviations are out of fixture scope: an IAM list denial
+degrades to an issuer-only provider plus warning where the in-tree scan fails, and
 same-account ARN scoping rejects cross-account provider ARNs the in-tree
 matcher would consider.
 
@@ -257,9 +256,8 @@ are covered end to end, not just the builders:
 
 (Full keys are frozen in the test; prefixes above are abbreviated.)
 Re-execution on 2026-10-30 returned all 16 keys byte-identical to the frozen
-satellite constants. Deliberate satellite deviations are out of fixture scope
-(both documented in `internal/service/lambda/NOT_PORTED.md`): environment
-values, tags, and alias descriptions stay excluded where the in-tree scan
+satellite constants. Deliberate satellite deviations are out of fixture scope:
+environment values, tags, and alias descriptions stay excluded where the in-tree scan
 emits them; GetFunction identity mismatches and unsafe image/KMS references
 fail where the in-tree mapper trusts the API; and a mapping-list denial
 degrades to partial plus warning where the in-tree scan fails.
@@ -313,8 +311,7 @@ Re-execution on 2026-10-30 returned all 8 keys byte-identical to the frozen
 satellite constants, including the four image-reference keys (proving the
 satellite's image identity hash equals `facts.StableID` for this identity
 shape) and the untagged empty-tag fallback on both sides. One deliberate
-satellite deviation is out of fixture scope (documented in
-`internal/service/ecr/NOT_PORTED.md`): raw lifecycle policy text stays
+satellite deviation is out of fixture scope: raw lifecycle policy text stays
 excluded where the in-tree scan emits it (locked by
 `TestECRLifecyclePolicyMetadataOmitsPolicyText`); stable keys hash identity
 only, so the omission cannot move a key, and
@@ -363,9 +360,8 @@ and the alias-key edge are covered end to end, not just the builders:
 Derivation on 2026-10-31 returned all 5 keys byte-identical to the frozen
 satellite constants, including the ARN-less name fallback and the padded tag
 key trim (proving the satellite's tag normalization equals the in-tree
-mapper's). The one deliberate satellite deviation is out of fixture scope
-(documented in `internal/service/ssm/NOT_PORTED.md`): a row with neither ARN
-nor name fails where the in-tree mapper trusts the API. Raw descriptions,
+mapper's). The one deliberate satellite deviation is out of fixture scope:
+a row with neither ARN nor name fails where the in-tree mapper trusts the API. Raw descriptions,
 allowed patterns, and policy JSON stay excluded on both sides by construction
 (presence booleans and type/status pairs only, locked by
 `TestWave1SSMParameterAttributeEquality`).
@@ -435,9 +431,8 @@ constants. A hand-copy error on key 17 was caught by the parity test itself
 going red; the corrected tail was verified by mechanical re-extraction of the
 throwaway run output, and every frozen constant was then re-verified present
 in the parity test by script.
-Deliberate satellite deviations are out of fixture scope (all documented in
-`internal/service/kms/NOT_PORTED.md`): key-policy statements stay underived
-where the in-tree scan emits them; alias ARNs outside the claimed identity
+Deliberate satellite deviations are out of fixture scope: key-policy statements
+stay underived where the in-tree scan emits them; alias ARNs outside the claimed identity
 and grants without IDs fail where the in-tree mapper trusts the API. Tags,
 rotation status, policy revision names, and the joined alias/grant counts
 are in fixture scope and locked by `TestWave1KMSAttributeEquality`.

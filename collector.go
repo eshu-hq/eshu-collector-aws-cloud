@@ -31,26 +31,16 @@ const (
 )
 
 const (
-	// FactKindSnapshot summarizes one source report as source evidence.
-	// TRANSITIONAL (PORT_PLAN.md): the placeholder pipeline still emits
-	// this while the AWS logic port lands; the port removes it.
+	// FactKindSnapshot summarizes one local file-mode report as source evidence.
 	FactKindSnapshot = "collector-aws-cloud.snapshot"
-	// FactKindRecord records one source record as source evidence.
-	// TRANSITIONAL (PORT_PLAN.md): removed by the AWS logic port.
+	// FactKindRecord records one local file-mode record as source evidence.
 	FactKindRecord = "collector-aws-cloud.record"
-	// FactKindWarning records degraded-evidence warnings.
-	// TRANSITIONAL (PORT_PLAN.md): removed by the AWS logic port.
+	// FactKindWarning records local file-mode degraded-evidence warnings.
 	FactKindWarning = "collector-aws-cloud.warning"
 )
 
-// AWS fact kinds this collector emits or plans to emit at schema 1.0.0.
-// They mirror the in-tree AWS family declarations
-// (go/internal/facts/cloud): nine base kinds plus the EC2, S3, RDS posture
-// and external-principal-grant families. Confidence is reported: the
-// in-tree AWS envelopes record facts returned by the AWS APIs as
-// facts.SourceConfidenceReported. Resource, relationship, and image reference
-// are declared in Contract() and manifest.yaml; the other ten follow their
-// typed emitter ports and trusted host grant context (#8909).
+// AWS fact kinds this collector emits at schema 1.0.0 with reported
+// confidence. Every declared kind matches manifest.yaml and Contract().
 const (
 	AWSKindResource                       = "aws_resource"
 	AWSKindRelationship                   = "aws_relationship"
@@ -73,8 +63,7 @@ const (
 	AWSKindCloudTrailActivitySummary      = factschema.FactKindAWSCloudTrailActivitySummary
 )
 
-// AWSKinds lists the core-owned AWS fact kinds for the logic port. Resource,
-// relationship, and image reference are declared alongside transitional kinds.
+// AWSKinds lists the core-owned AWS fact kinds defined by this package.
 var AWSKinds = []string{
 	AWSKindResource,
 	AWSKindRelationship,

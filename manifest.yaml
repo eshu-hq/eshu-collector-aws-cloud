@@ -146,12 +146,9 @@ spec:
         - 1.0.0
       sourceConfidence:
         - reported
-    # TRANSITIONAL placeholder families: emitted by the scaffold pipeline
-    # until the AWS logic port lands (PORT_PLAN.md). The port removes these
-    # and declares the thirteen bare AWS kinds (schema 1.0.0, reported)
-    # after typed emission and trusted host grant context are ready (#8909).
-    # The standalone SDK accepts these kinds through trusted CoreFacts;
-    # fixture-only synthetic context does not grant production authority.
+    # File-mode local fixture fact families emitted when running against a
+    # recorded JSON report (source.input / --input). Live AWS claims emit the
+    # core-owned AWS fact kinds declared above.
     - kind: collector-aws-cloud.snapshot
       schemaVersions:
         - 1.0.0

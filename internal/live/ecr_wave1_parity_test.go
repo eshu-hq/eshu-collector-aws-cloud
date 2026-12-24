@@ -161,8 +161,8 @@ func TestWave1ECRPayloadBranches(t *testing.T) {
 // rows in testdata/wave1-ecr-parity.json. The policy maps carry no
 // policy_text by design: raw policy bodies can hold user-supplied values, so
 // the satellite omits them where the in-tree scan emits them (locked by
-// TestECRLifecyclePolicyMetadataOmitsPolicyText and documented in
-// PORT_PLAN.md); the branches test above proves the omission end to end.
+// TestECRLifecyclePolicyMetadataOmitsPolicyText); the branches test above
+// proves the omission end to end.
 func TestWave1ECRAttributeEquality(t *testing.T) {
 	t.Parallel()
 

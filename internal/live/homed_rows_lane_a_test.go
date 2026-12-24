@@ -173,11 +173,11 @@ func TestHomeApigatewayRestAPI(t *testing.T) {
 	}
 }
 
-// TestHomeApigatewayRestAPIEnvelopeAdmits is the production regression for
-// eshu-hq/eshu#8852: a rest API carrying an API key source must envelope
-// into an admissible aws_resource fact. api_key_source trips the SDK
-// share-safe guard's api_key substring, failing every claim that carries a
-// rest API (same class as the CWL bearer_token_authentication_enabled abort).
+// TestHomeApigatewayRestAPIEnvelopeAdmits verifies that a REST API carrying
+// an API key source envelopes into an admissible aws_resource fact.
+// api_key_source trips the SDK share-safe guard's api_key substring, failing
+// every claim that carries a REST API (same class as the CWL
+// bearer_token_authentication_enabled abort).
 func TestHomeApigatewayRestAPIEnvelopeAdmits(t *testing.T) {
 	api := awsapigatewaytypes.RestApi{
 		Id:           aws.String("a1b2c3"),

@@ -1,16 +1,12 @@
 # eshu-collector-aws-cloud
 
-Status: standalone collector, version `0.1.0`. The manifest still
-declares three temporary placeholder fact kinds while the AWS port
-finishes (see [PORT_PLAN.md](PORT_PLAN.md)).
-
-In a nutshell: this is an Eshu collector that reads one AWS account
-and reports what exists there. Resources, links between them, and
-security-relevant settings, turned into facts for Eshu core to store
-and connect later. It reads metadata only, makes no writes to AWS,
-and never looks at data contents. Keeping the AWS reads in their own
-collector lets core stay source-neutral, and lets this code ship and
-be pinned on its own.
+`eshu-collector-aws-cloud` is the standalone Eshu collector that reads
+control-plane metadata from one AWS account at a time across 30
+supported services and emits versioned fact families for Eshu core. It
+reads metadata only, makes no writes to AWS, and never inspects data
+contents (objects, messages, secret values, or parameter values).
+Keeping AWS reads in a standalone component lets Eshu core stay
+source-neutral and lets this collector ship and be pinned on its own.
 
 ```mermaid
 flowchart LR
@@ -21,84 +17,131 @@ flowchart LR
   H --> E[Eshu core<br/>stores the facts]
 ```
 
-In words: the host sends one claim request, the collector reads AWS,
-writes one result to stdout, and exits. The host commits the facts.
-The collector writes nothing to Eshu storage itself, and it never
-starts itself on a schedule.
+The host sends one claim request on stdin, the collector verifies
+account identity with STS, reads AWS, writes one JSON result (or one
+`v1alpha3` page) to stdout, and exits. The host commits the facts. The
+collector holds no Eshu database, graph, or queue handles and never
+schedules itself.
 
-## When you'd use it, and when you wouldn't
+## Quickstart (local fixture mode)
 
-Use it when Eshu should learn from live AWS APIs for one account at
-a time, under host-issued claims. Access is bounded by three
-allowlists: one account, named regions, named services.
-
-Don't use it for data contents (objects, messages, secret values),
-for writes to AWS (it makes none), or to query answers back. Core
-does the answering. This just reports what it saw.
-
-## How Eshu runs it
-
-Four lines cover it. The host starts the image entry point,
-`/usr/local/bin/collector --sdk-stdio`, once per claim. It writes
-one JSON request to stdin (`collector-sdk/v1alpha1` or `v1alpha3`)
-with the claim and the config. The collector reads AWS and writes
-one JSON result, or one page of it, to stdout. The host commits the
-facts, and re-invokes with a cursor if more pages remain.
-
-You can run the fixture mode locally without a host:
+Run the collector locally against the bundled fixture without an AWS
+account or Eshu host:
 
 ```bash
 go run ./cmd/collector --input testdata/complete.json
 ```
 
+This prints a `collector health: {...}` JSON line to stderr and a
+complete `collector-sdk/v1alpha1` result document to stdout, then exits
+`0`. See [docs/getting-started/README.md](docs/getting-started/README.md)
+for `--sdk-stdio` host invocation and live-mode setup.
+
+## When to use it
+
+Use it when Eshu should learn from live AWS APIs for one account at a
+time under host-issued claims. Access is bounded by three required
+allowlists: one 12-digit AWS account, named regions, and named services.
+
+Do not use it for data-plane contents (S3 objects, SQS/SNS payloads,
+secret or parameter values), AWS writes or mutations (it makes none), or
+querying answers back (Eshu core handles queries).
+
+## Permissions (least-privilege IAM)
+
+The collector uses the ambient AWS credential chain (IRSA, ECS/EKS task
+role, EC2 instance profile, or environment credentials) with optional
+same-account `sts:AssumeRole`. Static credentials in config are rejected.
+
+See the complete least-privilege read-only IAM policy and
+service-by-service action matrix in
+[docs/reference/iam-readonly-policy.md](docs/reference/iam-readonly-policy.md).
+Grant only the read actions for the services you list in
+`allowed_services`.
+
+## Environment variables
+
+Every environment variable read directly by the collector binary or
+honored from the AWS SDK v2 configuration:
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `ESHU_AWS_REDACTION_KEY` | When `ecs` is in `allowed_services` | none | Redaction key material for ECS container environment values (`source.redactionKeyEnv` must be set to `ESHU_AWS_REDACTION_KEY`; fails closed if unset or blank). |
+| `ESHU_AWS_CLOUDTRAIL_LOOKUP_ENABLED` | No | `false` | Global opt-in for bounded finding-anchored `cloudtrail:LookupEvents` enrichment; requires `cloudtrail_lookup.enabled: true` in claim config (non-boolean values fail closed). |
+| `COLLECTOR_IMAGE_REF` | No | none | Fallback digest-pinned image ref (`name@sha256:<64 hex>`) for `collector seed --dest DIR` when `--image-ref` is omitted. |
+| `AWS_MAX_ATTEMPTS` | No | `10` | Total attempts per AWS API call (`1..20`; `0` counts as unset). Overridden by `retry.max_attempts`; out-of-range values fail closed. |
+| `AWS_RETRY_MODE` | No | `adaptive` | AWS SDK retry mode (`adaptive` or `standard`). Set `standard` to disable adaptive pacing. |
+| `AWS_EC2_METADATA_DISABLED` | No | `false` | Standard AWS SDK flag; set `true` to skip EC2 IMDS probes when credentials come from IRSA, container credentials, or environment variables. |
+
+Standard AWS SDK v2 ambient credential variables (`AWS_REGION`,
+`AWS_ROLE_ARN`, `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_PROFILE`,
+`AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`, etc.) are resolved
+through the default AWS credential chain. See
+[docs/reference/configuration.md](docs/reference/configuration.md#environment-variables)
+for full details.
+
+## How Eshu runs it
+
+The host starts the container entry point,
+`/usr/local/bin/collector --sdk-stdio`, once per claim and writes one
+JSON request (`collector-sdk/v1alpha1` or `v1alpha3`) to stdin with the
+claim and config. The collector reads AWS and writes one JSON result (or
+one bounded page on `v1alpha3`) to stdout. The host commits the facts
+and re-invokes with the continuation cursor if more pages remain.
+
 ## Documentation
 
 | Doc | What's in it |
 |---|---|
-| [docs/README.md](docs/README.md) | Documentation index: start here |
-| [docs/getting-started/README.md](docs/getting-started/README.md) | Run fixture mode locally, then see how the host runs it |
-| [docs/guides/](docs/guides/README.md) | Operate, troubleshoot, seed, and release |
-| [docs/concepts/](docs/concepts/README.md) | The claim contract and boundaries |
-| [docs/reference/configuration.md](docs/reference/configuration.md) | Config fields, credentials, allowlists, and limits |
-| [docs/reference/facts.md](docs/reference/facts.md) | Every emitted fact kind, mirroring the manifest |
+| [docs/README.md](docs/README.md) | Documentation map |
+| [docs/getting-started/README.md](docs/getting-started/README.md) | Local fixture mode and host `--sdk-stdio` execution |
+| [docs/reference/iam-readonly-policy.md](docs/reference/iam-readonly-policy.md) | Least-privilege IAM read-only policy for all 30 services |
+| [docs/reference/configuration.md](docs/reference/configuration.md) | Config fields, env vars, credentials, allowlists, and limits |
+| [docs/reference/facts.md](docs/reference/facts.md) | Every emitted fact kind, mirroring `manifest.yaml` |
+| [docs/concepts/README.md](docs/concepts/README.md) | The claim contract, denial handling, and security boundaries |
+| [docs/guides/operate.md](docs/guides/operate.md) | Container build, health lines, structured logs, and rotation |
+| [docs/guides/troubleshoot.md](docs/guides/troubleshoot.md) | Common claim, STS, timeout, and partial-result failures |
+| [docs/guides/seed.md](docs/guides/seed.md) | Seeding the binary/manifest and producer grants |
+| [docs/guides/release.md](docs/guides/release.md) | Versioning, tagging, and digest pinning |
 | [docs/architecture/README.md](docs/architecture/README.md) | Where this collector sits in Eshu |
-| [docs/diagrams/README.md](docs/diagrams/README.md) | Every diagram, with captions and text versions |
-| [docs/decisions/README.md](docs/decisions/README.md) | Architecture decision records |
-| [docs/contributing/README.md](docs/contributing/README.md) | Local gates before a pull request |
-| [config.example.yaml](config.example.yaml) | Annotated config shape |
-| [manifest.yaml](manifest.yaml) | Declared facts and the runtime contract |
-| [PORT_PLAN.md](PORT_PLAN.md) and [NOT_PORTED.md](NOT_PORTED.md) | The AWS port plan, and what isn't ported yet |
+| [docs/diagrams/README.md](docs/diagrams/README.md) | Architecture and claim-lifecycle diagrams with text versions |
+| [docs/decisions/ADR-0001-collect-once-paged-emission.md](docs/decisions/ADR-0001-collect-once-paged-emission.md) | ADR-0001: collect-once paged emission for large walks |
+| [config.example.yaml](config.example.yaml) | Annotated configuration example |
+| [manifest.yaml](manifest.yaml) | Declared fact kinds and runtime contract |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Local gates and CI lanes |
 
-Terms, briefly: a claim is one unit of work with a time budget, a
-fact is one stored observation with a kind like `aws_resource`, and
-the host is the Eshu process that starts this collector.
+## Related repos and canonical docs
 
-## Related repos
-
-- [eshu](https://github.com/eshu-hq/eshu): core. It issues claims,
-  stores the facts, and answers questions over them. The manifest
-  declares compatibility with core `>=0.0.5 <0.2.0`.
+- [eshu](https://github.com/eshu-hq/eshu): Eshu core (claims, storage,
+  reducer, query surface). Manifest declares compatibility with core
+  `>=0.0.5 <0.2.0`.
+- [Collector Authoring Guide](https://github.com/eshu-hq/eshu/blob/main/docs/public/guides/collector-authoring.md)
+  and [Community Extension Authoring](https://github.com/eshu-hq/eshu/blob/main/docs/public/extend/community-extension-authoring.md):
+  canonical Eshu collector protocol and extension authoring docs.
 - [eshu-sdk](https://github.com/eshu-hq/eshu-sdk): the collector
-  contract this binary speaks. `go.mod` pins `eshu-sdk/collector
-  v0.2.0-rc.4` and `eshu-sdk/factschema v0.1.0-rc.30`.
+  contract this binary speaks (`eshu-sdk/collector v0.2.0-rc.4`,
+  `eshu-sdk/factschema v0.1.0-rc.30` in `go.mod`).
 - [eshu-extension-host](https://github.com/eshu-hq/eshu-extension-host):
-  the standalone host that can run component collectors like this
-  one.
+  standalone host for running component collectors.
 - [eshu-deploy](https://github.com/eshu-hq/eshu-deploy): Helm charts and
   Compose examples for deploying Eshu and its collectors.
 - [Collector and Reducer Readiness](https://github.com/eshu-hq/eshu/blob/main/docs/public/reference/collector-reducer-readiness.md),
-  [Start Here](https://github.com/eshu-hq/eshu/blob/main/docs/public/start-here.md), and the 31-repo
-  [Repository Map](https://github.com/eshu-hq/eshu/blob/main/REPOSITORIES.md).
+  [Start Here](https://github.com/eshu-hq/eshu/blob/main/docs/public/start-here.md),
+  and the [Repository Map](https://github.com/eshu-hq/eshu/blob/main/REPOSITORIES.md).
 
 ## Development
 
-Go `1.26.12` (pinned in `go.mod`). Run `make ci` for vet, lint,
-format, tidy, the line cap, build, test, and race. Tests run on
+Go `1.26.12` (pinned in `go.mod`). Run `make ci` for vet, lint, format,
+tidy, the 500-line `.go` cap, build, test, and race. Tests run on
 fixtures only and never call live AWS.
 
-## Contributing, security, license
+## Contributing, security, and license
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull
-request. The license is MIT; see [LICENSE](LICENSE). Source files also carry
-`SPDX-License-Identifier: MIT`. Report security problems privately through [GitHub Private Vulnerability Reporting](https://github.com/eshu-hq/eshu/security/advisories/new); see the [organization security policy](https://github.com/eshu-hq/.github/blob/main/SECURITY.md). Do not open a public issue for a vulnerability.
+See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. The
+license is MIT; see [LICENSE](LICENSE). Source files also carry
+`SPDX-License-Identifier: MIT`.
+
+Report security problems privately through [GitHub Private Vulnerability
+Reporting](https://github.com/eshu-hq/eshu/security/advisories/new); see the
+[organization security policy](https://github.com/eshu-hq/.github/blob/main/SECURITY.md).
+Do not open a public issue for a vulnerability.

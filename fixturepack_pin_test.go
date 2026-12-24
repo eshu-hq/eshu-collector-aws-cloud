@@ -14,10 +14,9 @@ import (
 	"github.com/eshu-hq/eshu-sdk/factschema/fixturepack"
 )
 
-// namespacedKind is this collector's namespaced fact kind validated against
-// a pinned core payload shape. It exercises the payload-schema path without
-// claiming a core-owned kind; the AWS logic port (PORT_PLAN.md) wires the
-// real core-owned AWS kinds with their checked-in schemas.
+// namespacedKind is a collector-namespaced fact kind validated against a
+// pinned core payload shape to exercise the payload-schema path independently
+// of core-owned kind authorization.
 const namespacedKind = "collector-aws-cloud.aws_resource"
 
 // TestPinnedFixturePackPassesConformance proves this repo pins the
@@ -92,9 +91,8 @@ func pinnedRequest(t *testing.T, payload map[string]any, schemas map[string]json
 	return request
 }
 
-// TestTrustedCoreKindConformance checks the portable fixture path before the
-// AWS scanner port. Only a host-supplied authorization context may admit a
-// bare core kind; this synthetic context does not grant production authority.
+// TestTrustedCoreKindConformance verifies that a host-supplied authorization
+// context admits a bare core kind and that a grantless fixture fails closed.
 func TestTrustedCoreKindConformance(t *testing.T) {
 	t.Parallel()
 	schema, ok := fixturepack.SchemaFor("aws_resource")

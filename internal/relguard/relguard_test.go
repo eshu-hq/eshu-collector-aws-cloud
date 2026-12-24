@@ -398,8 +398,7 @@ func TestLiveScannerTreeHasNoGraphJoinDefects(t *testing.T) {
 	// scanner.go is class-(c) (blocked on facts.Envelope), so the ported
 	// tree has no nested scanner packages to observe. The top-level walk is
 	// still proven real input by the resolved > 0 assertion above; the
-	// nested arm reactivates mechanically when scanners port. See
-	// internal/service/catalog/app_registry/NOT_PORTED.md.
+	// nested arm reactivates mechanically when nested scanner packages exist.
 	// The fleet mixes static literals and data-dependent helpers; both must be
 	// present for the two-layer guard to be meaningful. This asserts the walk is
 	// actually exercising real input rather than silently passing.

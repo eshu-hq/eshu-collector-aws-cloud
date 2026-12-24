@@ -55,9 +55,8 @@ func apigatewayRestAPIRecord(api awsapigatewaytypes.RestApi, region string) coll
 			// No api_key_source: the in-tree restAPIObservation carries
 			// that string, but the SDK share-safe guard rejects the
 			// api_key substring and the host intake would reject the fact
-			// too, failing every claim that carries a rest API
-			// (eshu-hq/eshu#8852 production proof, same class as the CWL
-			// bearer flag). One-field exception to the
+			// too, failing every claim that carries a rest API (same class
+			// as the CWL bearer flag). One-field exception to the
 			// mirrors-in-tree-fields rule; restore via the SDK allowlist
 			// follow-up, not by re-adding the key here.
 			"disable_execute_api_endpoint": api.DisableExecuteApiEndpoint,

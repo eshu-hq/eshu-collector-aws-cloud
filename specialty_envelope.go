@@ -14,19 +14,14 @@ import (
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
 )
 
-// This file is the Wave 0 specialty envelope seam (eshu-hq/eshu#9296): the
-// satellite-side builder surface for the nine blocked in-tree envelopes
-// listed in NOT_PORTED.md (envelope.go, dns_envelope.go,
-// ec2_posture_envelope.go, iam_permission_envelope.go,
-// resource_policy_permission_envelope.go, posture_envelope.go,
-// s3_posture_envelope.go, s3_external_principal_grant_envelope.go,
-// security_group_rule_envelope.go).
+// This file defines the specialty envelope builders for the AWS fact families
+// that carry dedicated payload schemas (DNS records, EC2 posture, IAM
+// permissions, resource policy permissions, RDS posture, S3 posture, S3
+// external principal grants, and security group rules).
 //
-// Each specialty kind below emits through the same factschema encoders the
-// in-tree builders use, with the same fact-type string and stable-key
-// identity the in-tree facts.StableID derives, so a shared fixture yields
-// byte-identical stable keys on both sides. Scanner reads that feed these
-// builders land per kind in later waves; this seam carries no live reads.
+// Each specialty kind emits through the shared factschema encoders with
+// deterministic stable-key identity so identical AWS observations yield
+// identical stable keys across runs.
 
 // specialtyStableKey derives the durable fact identity for one specialty
 // observation. It reproduces the in-tree facts.StableID bytes exactly: the
