@@ -20,5 +20,10 @@ make race   # race suite
 If you change `manifest.yaml`, update
 [facts](../reference/facts.md) in the same change.
 
-There's no SECURITY.md or LICENSE file in this repo. Source
-files carry `SPDX-License-Identifier: MIT`.
+The license is MIT; see [LICENSE](../../LICENSE). Source files also
+carry `SPDX-License-Identifier: MIT`. Report security problems
+privately through [GitHub Private Vulnerability
+Reporting](https://github.com/eshu-hq/eshu/security/advisories/new); see
+the [organization security
+policy](https://github.com/eshu-hq/.github/blob/main/SECURITY.md). Do
+not open a public issue for a vulnerability.
