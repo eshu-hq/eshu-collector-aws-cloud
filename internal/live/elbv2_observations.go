@@ -4,6 +4,7 @@
 package live
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -440,7 +441,7 @@ func elbv2SourceIPValues(condition awselbv2types.RuleCondition) []string {
 func elbv2HealthCheckMap(group awselbv2types.TargetGroup) map[string]any {
 	matcher := ""
 	if group.Matcher != nil {
-		matcher = elbv2FirstNonEmpty(aws.ToString(group.Matcher.HttpCode), aws.ToString(group.Matcher.GrpcCode))
+		matcher = firstNonBlankString(aws.ToString(group.Matcher.HttpCode), aws.ToString(group.Matcher.GrpcCode))
 	}
 	return map[string]any{
 		"enabled":             aws.ToBool(group.HealthCheckEnabled),
@@ -459,18 +460,7 @@ func elbv2CloneStrings(input []string) []string {
 	if len(input) == 0 {
 		return nil
 	}
-	output := make([]string, len(input))
-	copy(output, input)
-	return output
-}
-
-func elbv2FirstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if trimmed := strings.TrimSpace(value); trimmed != "" {
-			return trimmed
-		}
-	}
-	return ""
+	return slices.Clone(input)
 }
 
 func elbv2TimeOrNil(input *time.Time) any {

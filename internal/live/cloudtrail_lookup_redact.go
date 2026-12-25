@@ -61,10 +61,10 @@ func redactCloudTrailEvent(raw cttypes.Event, fallbackRegion string, req Activit
 	if req.AnchorKind == awsv1.CloudTrailAnchorKindPrincipalARN && !matchesPrincipalARNAnchor(req.AnchorValue, parsed.UserIdentity) {
 		return awsv1.CloudTrailActivityEvent{}, false, true
 	}
-	eventID := firstNonEmptyStr(aws.ToString(raw.EventId), parsed.EventID)
-	eventSource := firstNonEmptyStr(aws.ToString(raw.EventSource), parsed.EventSource)
-	eventName := firstNonEmptyStr(aws.ToString(raw.EventName), parsed.EventName)
-	awsRegion := firstNonEmptyStr(parsed.AWSRegion, fallbackRegion)
+	eventID := firstNonBlankString(aws.ToString(raw.EventId), parsed.EventID)
+	eventSource := firstNonBlankString(aws.ToString(raw.EventSource), parsed.EventSource)
+	eventName := firstNonBlankString(aws.ToString(raw.EventName), parsed.EventName)
+	awsRegion := firstNonBlankString(parsed.AWSRegion, fallbackRegion)
 	eventTime := resolveEventTime(raw.EventTime, parsed.EventTime)
 	if eventID == "" || eventTime == "" || eventSource == "" || eventName == "" || awsRegion == "" {
 		return awsv1.CloudTrailActivityEvent{}, false, false
@@ -77,7 +77,7 @@ func redactCloudTrailEvent(raw cttypes.Event, fallbackRegion string, req Activit
 		principalID = optionalStr(parsed.UserIdentity.PrincipalID)
 		accessKeyID = strings.TrimSpace(parsed.UserIdentity.AccessKeyID)
 	}
-	accessKeyID = firstNonEmptyStr(aws.ToString(raw.AccessKeyId), accessKeyID)
+	accessKeyID = firstNonBlankString(aws.ToString(raw.AccessKeyId), accessKeyID)
 	return awsv1.CloudTrailActivityEvent{
 		EventID: eventID, EventTime: eventTime, EventSource: eventSource, EventName: eventName, AWSRegion: awsRegion,
 		SourceIPAddress:  optionalStr(parsed.SourceIPAddress),
@@ -182,13 +182,4 @@ func optionalTruncatedRunes(raw string, maxRunes int) *string {
 		trimmed = string(runes[:maxRunes])
 	}
 	return &trimmed
-}
-
-func firstNonEmptyStr(values ...string) string {
-	for _, v := range values {
-		if trimmed := strings.TrimSpace(v); trimmed != "" {
-			return trimmed
-		}
-	}
-	return ""
 }

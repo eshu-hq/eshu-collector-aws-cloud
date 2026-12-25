@@ -195,8 +195,8 @@ func TestCoverageElbv2HealthCheckMap(t *testing.T) {
 }
 
 func TestCoverageElbv2FirstNonEmptyAndTime(t *testing.T) {
-	coverageDeepEqual(t, "first non-empty", elbv2FirstNonEmpty("", "  ", "a", "b"), "a")
-	coverageDeepEqual(t, "all blank", elbv2FirstNonEmpty("", "   "), "")
+	coverageDeepEqual(t, "first non-empty", firstNonBlankString("", "  ", "a", "b"), "a")
+	coverageDeepEqual(t, "all blank", firstNonBlankString("", "   "), "")
 	coverageDeepEqual(t, "nil time", elbv2TimeOrNil(nil), nil)
 	coverageDeepEqual(t, "zero time", elbv2TimeOrNil(&time.Time{}), nil)
 	stamp := time.Date(2024, 5, 1, 12, 0, 0, 0, time.FixedZone("PST", -8*3600))

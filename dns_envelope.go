@@ -5,6 +5,7 @@ package collector
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
@@ -152,7 +153,5 @@ func cloneDNSStrings(input []string) []string {
 	if len(input) == 0 {
 		return nil
 	}
-	output := make([]string, len(input))
-	copy(output, input)
-	return output
+	return slices.Clone(input)
 }

@@ -45,9 +45,9 @@ func readECRLifecyclePolicy(ctx context.Context, client ecrPolicyReader, reposit
 // the policy JSON body, which can carry user-supplied tag values.
 func ecrLifecyclePolicyRecord(repository ecrtypes.Repository, output *awsecr.GetLifecyclePolicyOutput, region string) collector.Record {
 	arn := strings.TrimSpace(aws.ToString(repository.RepositoryArn))
-	name := firstECRIdentity(aws.ToString(output.RepositoryName), aws.ToString(repository.RepositoryName))
-	registryID := firstECRIdentity(aws.ToString(output.RegistryId), aws.ToString(repository.RegistryId))
-	resourceID := firstECRIdentity(arn, name) + "#lifecycle-policy"
+	name := firstNonBlankString(aws.ToString(output.RepositoryName), aws.ToString(repository.RepositoryName))
+	registryID := firstNonBlankString(aws.ToString(output.RegistryId), aws.ToString(repository.RegistryId))
+	resourceID := firstNonBlankString(arn, name) + "#lifecycle-policy"
 	var evaluated any
 	if output.LastEvaluatedAt != nil && !output.LastEvaluatedAt.IsZero() {
 		evaluated = output.LastEvaluatedAt.UTC()

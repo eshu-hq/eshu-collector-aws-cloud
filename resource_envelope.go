@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -190,11 +191,7 @@ func cloneResourceTags(input map[string]string) map[string]string {
 	if len(input) == 0 {
 		return nil
 	}
-	output := make(map[string]string, len(input))
-	for key, value := range input {
-		output[key] = value
-	}
-	return output
+	return maps.Clone(input)
 }
 
 func resourceStringPointer(value string) *string { return &value }

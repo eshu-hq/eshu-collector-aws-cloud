@@ -3,7 +3,10 @@
 
 package elb
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // isARN reports whether value has the canonical AWS ARN prefix.
 func isARN(value string) bool {
@@ -16,7 +19,5 @@ func cloneStrings(input []string) []string {
 	if len(input) == 0 {
 		return nil
 	}
-	output := make([]string, len(input))
-	copy(output, input)
-	return output
+	return slices.Clone(input)
 }
