@@ -4,6 +4,7 @@
 package appsync
 
 import (
+	"maps"
 	"strings"
 	"time"
 )
@@ -42,11 +43,7 @@ func cloneStringMap(values map[string]string) map[string]string {
 	if len(values) == 0 {
 		return nil
 	}
-	output := make(map[string]string, len(values))
-	for key, value := range values {
-		output[key] = value
-	}
-	return output
+	return maps.Clone(values)
 }
 
 // timeOrNil returns the RFC3339 timestamp string for non-zero times, or nil so

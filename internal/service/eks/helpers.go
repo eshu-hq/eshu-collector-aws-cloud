@@ -4,6 +4,7 @@
 package eks
 
 import (
+	"slices"
 	"strings"
 	"time"
 )
@@ -21,9 +22,7 @@ func cloneStrings(input []string) []string {
 	if len(input) == 0 {
 		return nil
 	}
-	output := make([]string, len(input))
-	copy(output, input)
-	return output
+	return slices.Clone(input)
 }
 
 func timeOrNil(input time.Time) any {

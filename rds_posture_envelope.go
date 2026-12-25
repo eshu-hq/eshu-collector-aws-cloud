@@ -5,6 +5,8 @@ package collector
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
@@ -95,18 +97,12 @@ func cloneRDSSecurityParameters(input map[string]string) map[string]string {
 	if len(input) == 0 {
 		return nil
 	}
-	output := make(map[string]string, len(input))
-	for key, value := range input {
-		output[key] = value
-	}
-	return output
+	return maps.Clone(input)
 }
 
 func cloneRDSStrings(input []string) []string {
 	if len(input) == 0 {
 		return nil
 	}
-	output := make([]string, len(input))
-	copy(output, input)
-	return output
+	return slices.Clone(input)
 }

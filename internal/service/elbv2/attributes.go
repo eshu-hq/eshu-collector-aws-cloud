@@ -3,11 +3,11 @@
 
 package elbv2
 
+import "slices"
+
 func cloneStrings(input []string) []string {
 	if len(input) == 0 {
 		return nil
 	}
-	output := make([]string, len(input))
-	copy(output, input)
-	return output
+	return slices.Clone(input)
 }

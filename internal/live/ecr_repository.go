@@ -18,7 +18,7 @@ func ecrRepositoryRecord(repository ecrtypes.Repository, tags []ecrtypes.Tag, re
 	name := aws.ToString(repository.RepositoryName)
 	uri := strings.TrimSpace(aws.ToString(repository.RepositoryUri))
 	result := record(arn, "ecr", region, name, "repository")
-	id := firstECRIdentity(arn, uri, name)
+	id := firstNonBlankString(arn, uri, name)
 	attrs := map[string]any{
 		"created_at":           nil,
 		"encryption_type":      "",
@@ -40,18 +40,9 @@ func ecrRepositoryRecord(repository ecrtypes.Repository, tags []ecrtypes.Tag, re
 	result.Resource = &collector.LiveResource{
 		Region: region, ServiceKind: "ecr", ResourceType: "aws_ecr_repository",
 		ResourceID: id, ARN: arn, Name: name, Tags: ecrTags(tags), Attributes: attrs,
-		CorrelationAnchors: []string{arn, uri, name}, SourceRecordID: firstECRIdentity(arn, name),
+		CorrelationAnchors: []string{arn, uri, name}, SourceRecordID: firstNonBlankString(arn, name),
 	}
 	return result
-}
-
-func firstECRIdentity(values ...string) string {
-	for _, value := range values {
-		if trimmed := strings.TrimSpace(value); trimmed != "" {
-			return trimmed
-		}
-	}
-	return ""
 }
 
 func ecrTags(tags []ecrtypes.Tag) map[string]string {
