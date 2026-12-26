@@ -61,7 +61,7 @@ type PagedResult struct {
 
 // PageBoundForStdout derives the explicit per-call page byte bound from the
 // host's stdout limit: the limit minus fixed envelope headroom. It delegates
-// to the SDK so satellite and host agree on the bound without sharing code.
+// to the SDK so satellite and host agree on the bound by sharing code.
 func PageBoundForStdout(stdoutLimitBytes int64) (int64, error) {
 	return sdk.PageBoundForStdout(stdoutLimitBytes)
 }
