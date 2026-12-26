@@ -46,7 +46,7 @@ dropped), and `skipped_foreign_account_postures` (Inspector v2 posture
 rows whose resource belongs to another account; always `0` for the other
 two services). Inspector v2 writes this line after its posture read, which
 comes after every other read of the claim. See
-[delegated administrators](../reference/configuration.md#delegated-administrator-accounts).
+[delegated administrators](../reference/configuration-scanners.md#delegated-administrator-accounts).
 A non-zero count on a scope you did not expect to be a delegated
 administrator is worth a look. A `fan-out rejected foreign-account
 observations` warning is different: every loader filters first, so that
@@ -78,7 +78,7 @@ vulnerability posture read adds one `posture read` line with `duration_ms`,
 plus the posture-cycle fields (`cycle_type`, `cycle_slice_rows`,
 `cycle_shard_rows`, `cycle_claims`, `cycle_age_seconds`, `cycle_complete`). A
 `truncated` outcome names why it stopped; see
-[Inspector v2 reads](../reference/configuration.md#inspector-v2-reads). One
+[Inspector v2 reads](../reference/configuration-scanners.md#inspector-v2-reads). One
 claim-level `posture cycle` line per claim reports `claims_in_cycle`,
 `cycle_age_seconds`, `oldest_row_age_seconds`, `shards_done` of
 `shards_total`, where the next claim resumes (`next_region`, `next_type`),
@@ -112,7 +112,7 @@ host counts by verdict, and entry, page, and byte totals. It carries no
 instance ID and no inventory row. A region with no targets writes
 `ssm host inventory skipped: no targets configured for region` and makes
 no SSM call. See
-[SSM host inventory](../reference/configuration.md#ssm-host-inventory).
+[SSM host inventory](../reference/configuration-scanners.md#ssm-host-inventory).
 
 The manifest declares a metrics prefix
 (`eshu_dp_aws_cloud_collector_`), but let's be clear: this

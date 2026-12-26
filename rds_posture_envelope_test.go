@@ -14,7 +14,7 @@ import (
 // fixture database (testdata/wave0-specialty-parity.json, rds_posture
 // section), executed through the in-tree NewRDSInstancePostureEnvelope.
 // Re-derivation recipe (oracle commit, builder, fixture hash):
-// testdata/stable-key-provenance.md.
+// docs/internal/stable-key-provenance.md.
 const frozenRDSInstancePostureKey = "99c0f021f1f7c26cd2598a915047ead7c55b72245cdee807b67f75d71c537d6d"
 
 func rdsPostureParityObservation(t *testing.T) RDSPostureObservation {

@@ -18,7 +18,7 @@ import (
 // rule (testdata/wave0-specialty-parity.json, sg_rule section), executed
 // through the in-tree NewSecurityGroupRuleEnvelope. Re-derivation recipe
 // (oracle commit, builder, fixture hash):
-// testdata/stable-key-provenance.md.
+// docs/internal/stable-key-provenance.md.
 const frozenSecurityGroupRuleKey = "c4c4e0196ba9f6f2e22f4b67ee67affe0cb5b6839cfdeababa301cff33d80626"
 
 type wave0Fixture struct {

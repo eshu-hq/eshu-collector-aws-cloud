@@ -18,7 +18,7 @@ import (
 // path (stubbed EKS/IAM APIs, real OIDC matching, membership edges) and
 // converts records to facts exactly as CollectReport does. Oracle keys come
 // from the in-tree scan; the re-derivation recipe is in
-// testdata/stable-key-provenance.md.
+// docs/internal/stable-key-provenance.md.
 func TestWave1EKSParityAgainstInTreeOracle(t *testing.T) {
 	t.Parallel()
 

@@ -96,7 +96,7 @@ config:
 #  # inspector2, enabling this also emits member-account findings through
 #  # those three loaders only, under per-member caps (posture and every
 #  # other service stay claim-account only). Unknown delegated_admin keys
-#  # fail the config. See docs/reference/configuration.md.
+#  # fail the config. See docs/reference/configuration-scanners.md#delegated-administrator-accounts.
 #  delegated_admin:
 #    enabled: false
 #    member_account_ids:
@@ -117,7 +117,7 @@ config:
 #  # Required when allowed_services includes ssm_host_inventory. Every field
 #  # is required and none has a default; there is no fleet discovery. The
 #  # block may also sit inside the target_scopes object. See
-#  # docs/reference/configuration.md#ssm-host-inventory.
+#  # docs/reference/configuration-scanners.md#ssm-host-inventory.
 #  ssm_host_inventory:
 #    targets:
 #      us-east-1:
