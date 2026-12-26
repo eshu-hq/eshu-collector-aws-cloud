@@ -9,7 +9,7 @@
 #
 #   go test ./internal/collector/awscloud/service/ec2/ -run 'TestZZWave1Oracle' -count=1 -v
 #
-# Byte-identical to the first run recorded in testdata/stable-key-provenance.md.
+# Byte-identical to the first run recorded in docs/internal/stable-key-provenance.md.
 # Any reader with eshu-repo access can reproduce these lines with that command
 # and diff against this file. TestWave1EC2OracleOutputMatchesFrozenKeys
 # (internal/live/ec2_wave1_oracle_test.go) pins every line below to the frozen

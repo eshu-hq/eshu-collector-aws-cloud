@@ -39,7 +39,7 @@ SDK schema.
 
 The two `aws_ssm_host_*` kinds are emitted only by the opt-in
 `ssm_host_inventory` service; see
-[configuration](configuration.md#ssm-host-inventory).
+[scanner configuration](configuration-scanners.md#ssm-host-inventory).
 
 Which services feed these kinds, and how denials degrade, is
 in [contracts](../concepts/contracts.md). Grants for the

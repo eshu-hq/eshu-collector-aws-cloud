@@ -21,7 +21,7 @@ import (
 // derives for the shared fixture (testdata/wave1-route53-parity.json) has a
 // satellite twin with the identical stable key. Oracle keys come from the
 // in-tree scan; the re-derivation recipe is in
-// testdata/stable-key-provenance.md, the vendored oracle output is
+// docs/internal/stable-key-provenance.md, the vendored oracle output is
 // testdata/wave1-route53-oracle.txt, and
 // TestWave1Route53OracleOutputMatchesFrozenKeys pins the 7 lines below to
 // it. The hosted-zone resource envelope is out of scope: the satellite keeps

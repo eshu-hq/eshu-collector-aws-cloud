@@ -14,7 +14,7 @@ import (
 // fixture instance (testdata/wave0-specialty-parity.json, ec2_posture
 // section), executed through the in-tree NewEC2InstancePostureEnvelope.
 // Re-derivation recipe (oracle commit, builder, fixture hash):
-// testdata/stable-key-provenance.md.
+// docs/internal/stable-key-provenance.md.
 const frozenEC2InstancePostureKey = "1d55bc572f6f73fa02e8c9ae08da14dec300825d4a8c52dbbcfe8bc894a86786"
 
 func ec2PostureParityObservation(t *testing.T) EC2InstancePostureObservation {

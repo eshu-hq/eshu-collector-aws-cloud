@@ -16,7 +16,7 @@ import (
 // fixture statement (testdata/wave0-specialty-parity.json, resource_policy
 // section), executed through the in-tree
 // NewResourcePolicyPermissionEnvelope. Re-derivation recipe (oracle commit,
-// builder, fixture hash): testdata/stable-key-provenance.md.
+// builder, fixture hash): docs/internal/stable-key-provenance.md.
 const frozenResourcePolicyPermissionKey = "6c5e4d83954ab445f141894167859aea185d9d46e930072f0912355aa4ba820c"
 
 func resourcePolicyParityObservation(t *testing.T) ResourcePolicyPermissionObservation {

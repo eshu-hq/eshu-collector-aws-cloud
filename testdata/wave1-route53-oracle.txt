@@ -12,7 +12,7 @@
 # filtered by supportedRecord. The satellite freezes the 6 DNS keys in
 # internal/live/route53_wave1_parity_test.go; the zone resource key is
 # frozen here only (the satellite keeps the zone as a transitional record).
-# Re-derivation recipe: testdata/stable-key-provenance.md.
+# Re-derivation recipe: docs/internal/stable-key-provenance.md.
 ORACLE 0 kind=aws_resource key=767795649e31f526d373dae899fa2c66e7cd20b36f3bf66cba92daf4802ca300
 ORACLE 1 kind=aws_dns_record key=5c04a10b2f648315742f148c3a7e491fed16fb950e482f6ead1f83794ab309cb
 ORACLE 2 kind=aws_dns_record key=f7e7608a0814cb20b905af0ddc81489181b275b9c22cd1ad39cd97628c31ef3d

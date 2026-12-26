@@ -1,5 +1,7 @@
 # Stable-key parity provenance (Wave 0 specialty seam)
 
+> Archived from `testdata/stable-key-provenance.md`. The `description` fields inside `testdata/wave1-*-parity.json` retain the historical path so their pinned SHA-256 hashes below stay unchanged.
+
 Each frozen stable key in the per-kind `*_test.go` files is re-derivable
 without network access: check out the pinned in-tree commit below and run the
 listed oracle command over the listed fixture bytes. All eight keys were

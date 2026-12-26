@@ -31,7 +31,7 @@ A few failures come up again and again:
 - Only Inspector v2 vulnerability posture is cut (a `posture-truncated`
   warning). Everything else was collected: posture is read last. Fewer
   regions per claim gives it more time. See
-  [Inspector v2 reads](../reference/configuration.md#inspector-v2-reads).
+  [Inspector v2 reads](../reference/configuration-scanners.md#inspector-v2-reads).
 - `ssm_host_inventory` is on but no host shows up. Read the
   `ssm host inventory poll` log line and the `aws_warning` facts for
   that service; each warning carries a `reason` and a `host_count`.
@@ -44,7 +44,7 @@ A few failures come up again and again:
   host emits its platform fact only together with an admitted
   application capture. Core also needs producer grants for both
   `aws_ssm_host_*` kinds. See
-  [SSM host inventory](../reference/configuration.md#ssm-host-inventory).
+  [SSM host inventory](../reference/configuration-scanners.md#ssm-host-inventory).
 - The host rejects pages. `limits.maxPageBytes` was raised
   without raising the host's stdout cap to match. They move
   together or not at all.
