@@ -345,7 +345,7 @@ func TestSecurityFindingMultiPageWalkAndReorderedAppendDigestStability(t *testin
 	if forwardDigest == "" || forwardDigest != reversedDigest {
 		t.Fatalf("typed digests differ: %q vs %q", forwardDigest, reversedDigest)
 	}
-	if gotF, gotR := collector.PageDigest(resForward.Facts), collector.PageDigest(resReversed.Facts); gotF != gotR {
+	if gotF, gotR := mustPageDigest(t, resForward.Facts), mustPageDigest(t, resReversed.Facts); gotF != gotR {
 		t.Fatalf("PageDigest mismatch: %q vs %q", gotF, gotR)
 	}
 	if gotF, gotR := collector.SnapshotContentDigest(resForward.Facts), collector.SnapshotContentDigest(resReversed.Facts); gotF != gotR {
@@ -376,7 +376,7 @@ func TestSecurityFindingMultiPageWalkAndReorderedAppendDigestStability(t *testin
 			t.Fatalf("unexpected page 0 meta: %+v", meta)
 		}
 		pages = append(pages, page0.Facts)
-		digests = append(digests, collector.PageDigest(page0.Facts))
+		digests = append(digests, mustPageDigest(t, page0.Facts))
 		cursor := meta.Cursor
 		for step := 1; step < 10; step++ {
 			out, nextMeta, err := collector.PaginateResult(resumeRes, collector.ProtocolVersionV1Alpha3, &collector.PageContinuation{Cursor: cursor}, pageBound)
@@ -387,7 +387,7 @@ func TestSecurityFindingMultiPageWalkAndReorderedAppendDigestStability(t *testin
 				t.Fatalf("unexpected page %d meta: %+v", step, nextMeta)
 			}
 			pages = append(pages, out.Facts)
-			digests = append(digests, collector.PageDigest(out.Facts))
+			digests = append(digests, mustPageDigest(t, out.Facts))
 			if !nextMeta.More {
 				return pages, digests
 			}
@@ -452,7 +452,7 @@ func TestSecurityFindingMultiPageWalkAndReorderedAppendDigestStability(t *testin
 			t.Fatalf("snapshot dir entries = %v, err=%v", entries, err)
 		}
 		pages := [][]sdk.Fact{page0.Facts}
-		digests := []string{collector.PageDigest(page0.Facts)}
+		digests := []string{mustPageDigest(t, page0.Facts)}
 		cursor := meta.Cursor
 		for step := 1; step < 10; step++ {
 			out, nextMeta, err := store.ResumeWalk(&collector.PageContinuation{Cursor: cursor}, pageBound)
@@ -460,7 +460,7 @@ func TestSecurityFindingMultiPageWalkAndReorderedAppendDigestStability(t *testin
 				t.Fatalf("ResumeWalk(%d) = %v", step, err)
 			}
 			pages = append(pages, out.Facts)
-			digests = append(digests, collector.PageDigest(out.Facts))
+			digests = append(digests, mustPageDigest(t, out.Facts))
 			if !nextMeta.More {
 				return pages, digests, entries[0].Name()
 			}

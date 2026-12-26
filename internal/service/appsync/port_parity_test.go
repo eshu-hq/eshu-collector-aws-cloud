@@ -26,43 +26,6 @@ func TestPortParity_CloneStringMap(t *testing.T) {
 	}
 }
 
-func TestPortParity_CloneStrings(t *testing.T) {
-	t.Parallel()
-	if got := cloneStrings(nil); got != nil {
-		t.Fatalf("cloneStrings(nil) = %#v, want nil", got)
-	}
-	if got := cloneStrings([]string{"  ", ""}); got != nil {
-		t.Fatalf("cloneStrings(blanks) = %#v, want nil", got)
-	}
-	got := cloneStrings([]string{" x ", "", "x"})
-	want := []string{"x", "x"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("cloneStrings() = %#v, want %#v (trimmed, duplicates kept)", got, want)
-	}
-}
-
-func TestPortParity_FirstNonEmpty(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name   string
-		values []string
-		want   string
-	}{
-		{"none", nil, ""},
-		{"blank only", []string{"", "  ", "\t"}, ""},
-		{"first wins trimmed", []string{"", "  a ", "b"}, "a"},
-		{"single", []string{"x"}, "x"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if got := firstNonEmpty(tc.values...); got != tc.want {
-				t.Fatalf("firstNonEmpty(%q) = %q, want %q", tc.values, got, tc.want)
-			}
-		})
-	}
-}
-
 func TestPortParity_TimeOrNil(t *testing.T) {
 	t.Parallel()
 	if got := timeOrNil(time.Time{}); got != nil {

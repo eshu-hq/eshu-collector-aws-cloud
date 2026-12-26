@@ -5,25 +5,7 @@ package apigateway
 
 import (
 	"strings"
-	"time"
 )
-
-func cloneStringMap(input map[string]string) map[string]string {
-	if len(input) == 0 {
-		return nil
-	}
-	output := make(map[string]string, len(input))
-	for key, value := range input {
-		trimmed := strings.TrimSpace(key)
-		if trimmed != "" {
-			output[trimmed] = value
-		}
-	}
-	if len(output) == 0 {
-		return nil
-	}
-	return output
-}
 
 func cloneStrings(input []string) []string {
 	if len(input) == 0 {
@@ -53,20 +35,4 @@ func boolOrNil(input *bool) any {
 		return nil
 	}
 	return *input
-}
-
-func timeOrNil(input time.Time) any {
-	if input.IsZero() {
-		return nil
-	}
-	return input.UTC()
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if trimmed := strings.TrimSpace(value); trimmed != "" {
-			return trimmed
-		}
-	}
-	return ""
 }

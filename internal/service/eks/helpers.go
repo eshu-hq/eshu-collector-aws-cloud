@@ -5,29 +5,11 @@ package eks
 
 import (
 	"slices"
-	"strings"
-	"time"
 )
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if trimmed := strings.TrimSpace(value); trimmed != "" {
-			return trimmed
-		}
-	}
-	return ""
-}
 
 func cloneStrings(input []string) []string {
 	if len(input) == 0 {
 		return nil
 	}
 	return slices.Clone(input)
-}
-
-func timeOrNil(input time.Time) any {
-	if input.IsZero() {
-		return nil
-	}
-	return input.UTC()
 }

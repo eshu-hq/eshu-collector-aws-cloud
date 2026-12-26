@@ -10,6 +10,7 @@ import (
 	"time"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/paging"
 )
 
 // sizedFact builds one record fact with a payload of about size bytes for
@@ -144,7 +145,7 @@ func TestPaginateFirstPageCarriesContinuation(t *testing.T) {
 			t.Fatalf("page fact %d = %q, want stable order %q", i, fact.StableKey, facts[i].StableKey)
 		}
 	}
-	if _, err := decodePageCursor(page.Cursor); err != nil {
+	if _, err := paging.DecodeCursor(page.Cursor); err != nil {
 		t.Fatalf("first page cursor decodes: %v", err)
 	}
 }

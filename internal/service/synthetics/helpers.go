@@ -24,19 +24,3 @@ func bucketNameFromArtifactLocation(location string) string {
 	}
 	return strings.TrimSpace(segment)
 }
-
-// arnForBucket synthesizes the partition-aware S3 bucket ARN for name, or
-// returns an already-formed ARN unchanged. S3 buckets have no API ARN, so the
-// scanner synthesizes one carrying the boundary partition (aws / aws-cn /
-// aws-us-gov) so the canary->bucket target matches the S3 scanner's published
-// bucket resource_id in every partition instead of dangling the graph edge.
-func arnForBucket(partition, name string) string {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return ""
-	}
-	if strings.HasPrefix(name, "arn:") {
-		return name
-	}
-	return "arn:" + partition + ":s3:::" + name
-}

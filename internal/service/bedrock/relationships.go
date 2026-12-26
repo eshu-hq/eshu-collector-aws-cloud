@@ -8,10 +8,11 @@ import (
 
 	awscloud "github.com/eshu-hq/eshu-collector-aws-cloud"
 	"github.com/eshu-hq/eshu-collector-aws-cloud/catalog"
+	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/service/shared"
 )
 
 func knowledgeBaseRelationships(kb KnowledgeBase) []awscloud.RelationshipObservation {
-	id := firstNonEmpty(kb.ARN, kb.ID, kb.Name)
+	id := shared.FirstNonEmpty(kb.ARN, kb.ID, kb.Name)
 	if id == "" {
 		return nil
 	}

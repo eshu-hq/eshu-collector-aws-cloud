@@ -185,12 +185,16 @@ func TestResumeWalkRejectsTamperedSnapshots(t *testing.T) {
 
 	t.Run("page out of range", func(t *testing.T) {
 		store, cursor, _ := newCommitted(t)
-		decoded, err := decodePageCursor(cursor)
+		decoded, ext, err := decodeSnapshotCursor(cursor)
 		if err != nil {
 			t.Fatal(err)
 		}
-		decoded.NextPage = 99
-		recut, err := encodePageCursor(decoded)
+		// Widen the stored boundary so the pinned re-split yields a single
+		// page: the cursor's resume index then points past the stored
+		// split. The validating encoder would never mint an out-of-range
+		// resume index, so the tamper rides in the walk pins instead.
+		ext.PageBound = 1 << 30
+		recut, err := encodeSnapshotCursor(decoded, ext)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -199,12 +203,12 @@ func TestResumeWalkRejectsTamperedSnapshots(t *testing.T) {
 
 	t.Run("generation mismatch", func(t *testing.T) {
 		store, cursor, _ := newCommitted(t)
-		decoded, err := decodePageCursor(cursor)
+		decoded, ext, err := decodeSnapshotCursor(cursor)
 		if err != nil {
 			t.Fatal(err)
 		}
 		decoded.GenerationID = "generation-other"
-		recut, err := encodePageCursor(decoded)
+		recut, err := encodeSnapshotCursor(decoded, ext)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -214,7 +218,7 @@ func TestResumeWalkRejectsTamperedSnapshots(t *testing.T) {
 		if err != nil || len(entries) != 1 {
 			t.Fatalf("want 1 snapshot file: %v %d", err, len(entries))
 		}
-		newName := snapshotFileName(decoded.InstanceID, decoded.GenerationID, decoded.Snapshot)
+		newName := snapshotFileName(ext.InstanceID, decoded.GenerationID, ext.Snapshot)
 		if err := os.Rename(filepath.Join(store.Dir(), entries[0].Name()), filepath.Join(store.Dir(), newName)); err != nil {
 			t.Fatal(err)
 		}

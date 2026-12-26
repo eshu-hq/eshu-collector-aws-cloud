@@ -5,13 +5,7 @@ package elb
 
 import (
 	"slices"
-	"strings"
 )
-
-// isARN reports whether value has the canonical AWS ARN prefix.
-func isARN(value string) bool {
-	return strings.HasPrefix(strings.TrimSpace(value), "arn:")
-}
 
 // cloneStrings returns a defensive copy of input, or nil when input is empty, so
 // attribute maps do not alias scanner-owned slices.

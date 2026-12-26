@@ -4,12 +4,27 @@
 package collector
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/paging"
 )
+
+// encodeRawCursor renders one resume token without SDK validation so tests
+// can mint tampered pins the validating encoder would never produce. It
+// mirrors the SDK's base64url-of-JSON transport exactly.
+func encodeRawCursor(t *testing.T, cursor paging.Cursor) string {
+	t.Helper()
+	raw, err := json.Marshal(cursor)
+	if err != nil {
+		t.Fatalf("marshal cursor: %v", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
 
 // TestResumeTimestampLengthDriftKeepsReassemblyWhole is the Class-1
 // regression for eshu-hq/eshu#11085 (post-repin recurrence, 4186
@@ -112,10 +127,10 @@ func TestResumeTimestampLengthDriftKeepsReassemblyWhole(t *testing.T) {
 	}
 }
 
-// TestResumeLegacyCursorFailsClosed proves a version-1 cursor (minted
-// before the page-zero split pinning) fails closed on resume instead of
-// re-splitting: an in-flight cursor across a satellite rollout retries
-// the claim from page zero, never tears the reassembly.
+// TestResumeLegacyCursorFailsClosed proves a pre-SDK cursor (minted before
+// the SDK cursor codec owned the token wire format) fails closed on resume
+// instead of re-splitting: an in-flight cursor across a satellite rollout
+// retries the claim from page zero, never tears the reassembly.
 func TestResumeLegacyCursorFailsClosed(t *testing.T) {
 	t.Parallel()
 
@@ -126,17 +141,12 @@ func TestResumeLegacyCursorFailsClosed(t *testing.T) {
 		t.Fatalf("FactWireBytes error = %v", err)
 	}
 	bound := int64(oneWire + oneWire/2)
-	legacy, err := encodePageCursor(pageCursor{
-		Version:         pageCursorVersion - 1,
-		NextPage:        1,
-		TotalFacts:      len(facts),
-		GenerationID:    "generation-1",
-		ObservedAtNanos: observedAt.UnixNano(),
-		Digest:          PageDigest(facts),
-	})
-	if err != nil {
-		t.Fatalf("encodePageCursor error = %v", err)
-	}
+	// The legacy wire shape the SDK codec replaced: unknown fields fail
+	// the strict decode closed.
+	legacyJSON := fmt.Sprintf(
+		`{"v":1,"next":1,"total":%d,"gen":"generation-1","obs":%d,"digest":"legacy","sizes":[1,1]}`,
+		len(facts), observedAt.UnixNano())
+	legacy := base64.RawURLEncoding.EncodeToString([]byte(legacyJSON))
 	if _, _, err := PaginateResult(pagedResult(facts, observedAt), ProtocolVersionV1Alpha3,
 		&PageContinuation{Cursor: legacy}, bound); err == nil {
 		t.Fatal("resume with legacy cursor error = nil, want failure")
@@ -163,15 +173,14 @@ func TestResumeTamperedPinFailsClosed(t *testing.T) {
 	if firstPage == nil || !firstPage.More {
 		t.Fatalf("first page = %+v, want a multi-page head", firstPage)
 	}
-	cursor, err := decodePageCursor(firstPage.Cursor)
+	cursor, err := paging.DecodeCursor(firstPage.Cursor)
 	if err != nil {
-		t.Fatalf("decodePageCursor error = %v", err)
+		t.Fatalf("DecodeCursor error = %v", err)
 	}
+	// Shrink the pinned split without touching the declared total: the
+	// validating encoder would never mint this, so it travels raw.
 	cursor.PageSizes = []int{1}
-	tampered, err := encodePageCursor(cursor)
-	if err != nil {
-		t.Fatalf("encodePageCursor error = %v", err)
-	}
+	tampered := encodeRawCursor(t, cursor)
 	if _, _, err := PaginateResult(pagedResult(facts, observedAt), ProtocolVersionV1Alpha3,
 		&PageContinuation{Cursor: tampered}, bound); err == nil {
 		t.Fatal("resume with tampered pin error = nil, want failure")

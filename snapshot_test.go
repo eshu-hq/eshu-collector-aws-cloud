@@ -239,9 +239,9 @@ func TestWalkSnapshotLossFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CommitWalk error = %v", err)
 	}
-	oldCursor, err := decodePageCursor(firstPage.Cursor)
+	_, oldExt, err := decodeSnapshotCursor(firstPage.Cursor)
 	if err != nil {
-		t.Fatalf("decodePageCursor error = %v", err)
+		t.Fatalf("decodeSnapshotCursor error = %v", err)
 	}
 
 	entries, err := os.ReadDir(store.Dir())
@@ -266,11 +266,11 @@ func TestWalkSnapshotLossFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second CommitWalk error = %v", err)
 	}
-	newCursor, err := decodePageCursor(secondPage.Cursor)
+	_, newExt, err := decodeSnapshotCursor(secondPage.Cursor)
 	if err != nil {
-		t.Fatalf("decodePageCursor error = %v", err)
+		t.Fatalf("decodeSnapshotCursor error = %v", err)
 	}
-	if newCursor.Snapshot == oldCursor.Snapshot {
+	if newExt.Snapshot == oldExt.Snapshot {
 		t.Fatal("new walk reuses the dead snapshot digest, want a new lineage")
 	}
 	served := walkAll(t, store, secondPage.Cursor, bound)
@@ -313,18 +313,18 @@ func TestWalkConcurrentPageZeroStaysSelfConsistent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CommitWalk B error = %v", err)
 	}
-	cursorA, err := decodePageCursor(pageA.Cursor)
+	_, extA, err := decodeSnapshotCursor(pageA.Cursor)
 	if err != nil {
-		t.Fatalf("decodePageCursor A error = %v", err)
+		t.Fatalf("decodeSnapshotCursor A error = %v", err)
 	}
-	cursorB, err := decodePageCursor(pageB.Cursor)
+	_, extB, err := decodeSnapshotCursor(pageB.Cursor)
 	if err != nil {
-		t.Fatalf("decodePageCursor B error = %v", err)
+		t.Fatalf("decodeSnapshotCursor B error = %v", err)
 	}
-	if cursorA.Snapshot == "" || cursorB.Snapshot == "" {
-		t.Fatalf("walk cursors bind snapshots %+v %+v, want both bound", cursorA, cursorB)
+	if extA.Snapshot == "" || extB.Snapshot == "" {
+		t.Fatalf("walk cursors bind snapshots %+v %+v, want both bound", extA, extB)
 	}
-	if cursorA.Snapshot == cursorB.Snapshot {
+	if extA.Snapshot == extB.Snapshot {
 		t.Fatal("racing page-zero walks share a snapshot digest, want distinct lineages")
 	}
 	// The superseded walk fails closed; the new walk serves its instant.
