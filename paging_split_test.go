@@ -9,6 +9,7 @@ import (
 	"time"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/paging"
 )
 
 // TestPageBoundForStdoutDerivesBound proves the per-page bound is the host
@@ -122,38 +123,46 @@ func TestSplitFactsRejectsEmptyAndNonPositive(t *testing.T) {
 }
 
 // TestPageCursorRoundTrip proves the opaque continuation token survives a
-// host round trip with its resume position, pinned generation, and content
-// digest intact.
+// host round trip with its resume position, pinned generation, content
+// digest, and collect-once walk pins intact. The token is minted by the SDK
+// cursor codec; the walk pins travel in Ext.
 func TestPageCursorRoundTrip(t *testing.T) {
 	t.Parallel()
 
 	observedAt := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
 	facts := []sdk.Fact{sizedFact("a", 10, observedAt), sizedFact("b", 10, observedAt)}
-	encoded, err := encodePageCursor(pageCursor{
-		Version:         pageCursorVersion,
-		NextPage:        2,
+	digest, err := PageDigest(facts)
+	if err != nil {
+		t.Fatalf("PageDigest error = %v", err)
+	}
+	encoded, err := encodeSnapshotCursor(paging.Cursor{
+		Version:         paging.CursorVersion,
+		NextPage:        1,
 		TotalFacts:      len(facts),
 		GenerationID:    "generation-1",
 		ObservedAtNanos: observedAt.UnixNano(),
-		Digest:          PageDigest(facts),
-		PageSizes:       []int{1, 1},
+		Digest:          digest,
+	}, snapshotCursorExt{
+		Snapshot:   "snap-digest",
+		PageBound:  1024,
+		InstanceID: "aws-cloud-primary",
 	})
 	if err != nil {
-		t.Fatalf("encodePageCursor error = %v", err)
+		t.Fatalf("encodeSnapshotCursor error = %v", err)
 	}
 	if strings.ContainsAny(encoded, "+/=") {
 		t.Fatalf("cursor %q is not URL-safe for JSON transport", encoded)
 	}
-	decoded, err := decodePageCursor(encoded)
+	decoded, ext, err := decodeSnapshotCursor(encoded)
 	if err != nil {
-		t.Fatalf("decodePageCursor error = %v", err)
+		t.Fatalf("decodeSnapshotCursor error = %v", err)
 	}
-	if decoded.NextPage != 2 || decoded.TotalFacts != 2 || decoded.GenerationID != "generation-1" ||
-		decoded.ObservedAtNanos != observedAt.UnixNano() || decoded.Digest != PageDigest(facts) {
+	if decoded.NextPage != 1 || decoded.TotalFacts != 2 || decoded.GenerationID != "generation-1" ||
+		decoded.ObservedAtNanos != observedAt.UnixNano() || decoded.Digest != digest {
 		t.Fatalf("decoded cursor = %+v, want fields preserved", decoded)
 	}
-	if len(decoded.PageSizes) != 2 || decoded.PageSizes[0] != 1 || decoded.PageSizes[1] != 1 {
-		t.Fatalf("decoded page sizes = %v, want the pinned page-zero split [1 1]", decoded.PageSizes)
+	if ext.Snapshot != "snap-digest" || ext.PageBound != 1024 || ext.InstanceID != "aws-cloud-primary" {
+		t.Fatalf("decoded ext = %+v, want the pinned walk snapshot", ext)
 	}
 }
 
@@ -163,16 +172,15 @@ func TestPageCursorRejectsGarbage(t *testing.T) {
 	t.Parallel()
 
 	for _, raw := range []string{"", "!!!", "bm90LWpzb24="} {
-		if _, err := decodePageCursor(raw); err == nil {
-			t.Fatalf("decodePageCursor(%q) error = nil, want failure", raw)
+		if _, err := paging.DecodeCursor(raw); err == nil {
+			t.Fatalf("DecodeCursor(%q) error = nil, want failure", raw)
+		}
+		if _, _, err := decodeSnapshotCursor(raw); err == nil {
+			t.Fatalf("decodeSnapshotCursor(%q) error = nil, want failure", raw)
 		}
 	}
-	encoded, err := encodePageCursor(pageCursor{Version: pageCursorVersion + 1, NextPage: 1})
-	if err != nil {
-		t.Fatalf("encodePageCursor error = %v", err)
-	}
-	if _, err := decodePageCursor(encoded); err == nil {
-		t.Fatal("decodePageCursor(wrong version) error = nil, want failure")
+	if _, err := paging.EncodeCursor(paging.Cursor{Version: paging.CursorVersion + 1, NextPage: 1}); err == nil {
+		t.Fatal("EncodeCursor(wrong version) error = nil, want failure")
 	}
 }
 

@@ -4,9 +4,7 @@
 package codeguru
 
 import (
-	"reflect"
 	"testing"
-	"time"
 )
 
 // This file pins the ported behavior of package codeguru against the in-tree
@@ -22,54 +20,5 @@ func TestPortParity_BoolOrNil(t *testing.T) {
 	truth := true
 	if got, want := boolOrNil(&truth), any(true); got != want {
 		t.Fatalf("boolOrNil(&true) = %#v, want %#v", got, want)
-	}
-}
-
-func TestPortParity_CloneStringMap(t *testing.T) {
-	t.Parallel()
-	if got := cloneStringMap(nil); got != nil {
-		t.Fatalf("cloneStringMap(nil) = %#v, want nil", got)
-	}
-	if got := cloneStringMap(map[string]string{"  ": "x"}); got != nil {
-		t.Fatalf("cloneStringMap(blank keys) = %#v, want nil", got)
-	}
-	got := cloneStringMap(map[string]string{" k ": " v "})
-	want := map[string]string{"k": " v "}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("cloneStringMap() = %#v, want %#v (keys trimmed, values kept)", got, want)
-	}
-}
-
-func TestPortParity_FirstNonEmpty(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name   string
-		values []string
-		want   string
-	}{
-		{"none", nil, ""},
-		{"blank only", []string{"", "  ", "\t"}, ""},
-		{"first wins trimmed", []string{"", "  a ", "b"}, "a"},
-		{"single", []string{"x"}, "x"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if got := firstNonEmpty(tc.values...); got != tc.want {
-				t.Fatalf("firstNonEmpty(%q) = %q, want %q", tc.values, got, tc.want)
-			}
-		})
-	}
-}
-
-func TestPortParity_TimeOrNil(t *testing.T) {
-	t.Parallel()
-	if got := timeOrNil(time.Time{}); got != nil {
-		t.Fatalf("timeOrNil(zero) = %#v, want nil", got)
-	}
-	in := time.Date(2026, 3, 4, 5, 6, 7, 0, time.FixedZone("X", 2*3600))
-	want := time.Date(2026, 3, 4, 3, 6, 7, 0, time.UTC)
-	if got, ok := timeOrNil(in).(time.Time); !ok || !got.Equal(want) {
-		t.Fatalf("timeOrNil() = %#v, want %v", timeOrNil(in), want)
 	}
 }

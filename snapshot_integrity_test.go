@@ -19,10 +19,11 @@ import (
 )
 
 // TestSnapshotContentDigestCoversPayload is review advisory (a): snapshot
-// integrity needs a content digest over the canonical wire bytes, not the
-// key-only PageDigest. Same keys with different payloads must digest
-// differently (PageDigest collides by design), and any payload tamper must
-// fail a resume closed.
+// integrity needs a content digest over the canonical wire bytes, not just
+// the cursor PageDigest. The cursor digest covers kind, stable key, and
+// payload but not observation metadata, so identical payloads under a moved
+// timestamp still digest identically; any wire change (including payload
+// tamper) must fail a resume closed.
 func TestSnapshotContentDigestCoversPayload(t *testing.T) {
 	t.Parallel()
 
@@ -30,8 +31,16 @@ func TestSnapshotContentDigestCoversPayload(t *testing.T) {
 	before := walkFixture(observed)
 	after := walkFixture(observed.Add(time.Minute))
 
-	if PageDigest(before) != PageDigest(after) {
-		t.Fatal("PageDigest differs across same-key payloads, want the key-only collision this test contrasts")
+	beforeDigest, err := PageDigest(before)
+	if err != nil {
+		t.Fatalf("PageDigest(before) error = %v", err)
+	}
+	afterDigest, err := PageDigest(after)
+	if err != nil {
+		t.Fatalf("PageDigest(after) error = %v", err)
+	}
+	if beforeDigest != afterDigest {
+		t.Fatal("PageDigest differs across identical payloads under a moved timestamp, want the metadata-blind collision this test contrasts")
 	}
 	if SnapshotContentDigest(before) == SnapshotContentDigest(after) {
 		t.Fatal("SnapshotContentDigest collides across payloads, want content coverage")
@@ -179,12 +188,12 @@ func TestWalkResumeServesStoredBoundary(t *testing.T) {
 	if firstPage == nil || !firstPage.More {
 		t.Fatalf("first page = %+v, want a multi-page head", firstPage)
 	}
-	cursor, err := decodePageCursor(firstPage.Cursor)
+	_, ext, err := decodeSnapshotCursor(firstPage.Cursor)
 	if err != nil {
-		t.Fatalf("decodePageCursor error = %v", err)
+		t.Fatalf("decodeSnapshotCursor error = %v", err)
 	}
-	if cursor.PageBound != stored {
-		t.Fatalf("cursor bound = %d, want stored %d", cursor.PageBound, stored)
+	if ext.PageBound != stored {
+		t.Fatalf("cursor bound = %d, want stored %d", ext.PageBound, stored)
 	}
 
 	pinned := walkAll(t, store, firstPage.Cursor, stored)

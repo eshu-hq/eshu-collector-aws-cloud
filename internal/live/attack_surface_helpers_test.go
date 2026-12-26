@@ -239,3 +239,14 @@ func findWarningFacts(facts []sdk.Fact) []sdk.Fact {
 	}
 	return out
 }
+
+// mustPageDigest renders the cursor page digest for facts, failing the test
+// on the marshal failure the digest reports.
+func mustPageDigest(t *testing.T, facts []sdk.Fact) string {
+	t.Helper()
+	digest, err := collector.PageDigest(facts)
+	if err != nil {
+		t.Fatalf("PageDigest error = %v", err)
+	}
+	return digest
+}

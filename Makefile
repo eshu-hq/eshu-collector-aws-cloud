@@ -1,7 +1,7 @@
 # Local parity for the CI lanes: `make ci` runs the lint, test, and race
 # commands the workflow runs. Coverage artifacts and SARIF upload stay in
 # CI; use `go tool cover` locally for the same numbers.
-GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
+GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.0
 
 .PHONY: ci vet lint fmt tidy cap build test race
 

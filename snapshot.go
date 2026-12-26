@@ -17,6 +17,7 @@ import (
 	"time"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/paging"
 )
 
 // FailureClassSnapshotBudgetExceeded is the terminal failure class when one
@@ -39,16 +40,18 @@ const DefaultSnapshotTTL = 2 * time.Hour
 // a terminal snapshot-budget-exceeded failure, never a partial persist.
 const MaxSnapshotBytes = int64(256 << 20)
 
-// snapshotFileVersion versions the on-disk snapshot document. A future
-// shape bumps it; older satellites fail closed on unknown versions.
-const snapshotFileVersion = 1
+// snapshotFileVersion versions the on-disk snapshot document. Version 2
+// covers the SDK paging adoption (payload-inclusive cursor digest,
+// SDK-owned cursor wire format); older satellites fail closed on unknown
+// versions.
+const snapshotFileVersion = 2
 
 // SnapshotContentDigest returns the stable identity of one generation's
 // fact stream over the canonical wire bytes: every fact's exact JSON in
 // emission order, length-framed so no payload can smuggle a separator.
-// Unlike the key-only PageDigest (which collides across same-key payload
-// churn by design), any payload change moves this digest, so a tampered
-// snapshot file fails its resume closed.
+// Unlike the cursor PageDigest (which covers kind, stable key, and payload
+// but not observation metadata), any wire change moves this digest, so a
+// tampered snapshot file fails its resume closed.
 func SnapshotContentDigest(facts []sdk.Fact) string {
 	ordered := canonicalFactOrder(facts)
 	writer := sha256.New()
@@ -167,6 +170,10 @@ func (s *SnapshotStore) CommitWalk(result sdk.Result, pageBound int64) (sdk.Resu
 	if instance == "" {
 		instance = "unknown-instance"
 	}
+	keyDigest, err := PageDigest(result.Facts)
+	if err != nil {
+		return sdk.Result{}, nil, err
+	}
 	digest := SnapshotContentDigest(result.Facts)
 	doc := snapshotDoc{
 		Version:      snapshotFileVersion,
@@ -174,7 +181,7 @@ func (s *SnapshotStore) CommitWalk(result sdk.Result, pageBound int64) (sdk.Resu
 		GenerationID: result.Generation.ID,
 		Total:        len(result.Facts),
 		Digest:       digest,
-		KeyDigest:    PageDigest(result.Facts),
+		KeyDigest:    keyDigest,
 		PageBound:    bound,
 		State:        string(result.State),
 		Claim:        result.Claim,
@@ -190,18 +197,18 @@ func (s *SnapshotStore) CommitWalk(result sdk.Result, pageBound int64) (sdk.Resu
 		result.Facts = pages[0]
 		return result, &ResultPage{PageIndex: 0, TotalFacts: total}, nil
 	}
-	cursor, err := encodePageCursor(pageCursor{
-		Version:         pageCursorVersion,
+	cursor, err := encodeSnapshotCursor(paging.Cursor{
 		NextPage:        1,
 		TotalFacts:      total,
 		GenerationID:    result.Generation.ID,
 		ObservedAtNanos: result.Generation.ObservedAt.UTC().UnixNano(),
 		FreshnessHint:   result.Generation.FreshnessHint,
 		TrustedDeletion: result.Generation.TrustedDeletion,
-		Digest:          PageDigest(result.Facts),
-		Snapshot:        digest,
-		PageBound:       bound,
-		InstanceID:      instance,
+		Digest:          keyDigest,
+	}, snapshotCursorExt{
+		Snapshot:   digest,
+		PageBound:  bound,
+		InstanceID: instance,
 	})
 	if err != nil {
 		return sdk.Result{}, nil, err
@@ -293,36 +300,40 @@ func (s *SnapshotStore) ResumeWalk(continuation *PageContinuation, ambientBound 
 	if continuation == nil || strings.TrimSpace(continuation.Cursor) == "" {
 		return sdk.Result{}, nil, retryZero("no resume cursor")
 	}
-	cursor, err := decodePageCursor(continuation.Cursor)
+	cursor, ext, err := decodeSnapshotCursor(continuation.Cursor)
 	if err != nil {
 		return sdk.Result{}, nil, err
 	}
-	if strings.TrimSpace(cursor.Snapshot) == "" || cursor.PageBound <= 0 || strings.TrimSpace(cursor.InstanceID) == "" {
+	if strings.TrimSpace(ext.Snapshot) == "" || ext.PageBound <= 0 || strings.TrimSpace(ext.InstanceID) == "" {
 		return sdk.Result{}, nil, retryZero("cursor predates snapshot binding")
 	}
-	path := filepath.Join(s.dir, snapshotFileName(cursor.InstanceID, cursor.GenerationID, cursor.Snapshot))
+	path := filepath.Join(s.dir, snapshotFileName(ext.InstanceID, cursor.GenerationID, ext.Snapshot))
 	info, err := os.Stat(path)
 	if err != nil {
-		return sdk.Result{}, nil, retryZero("snapshot %q is gone", cursor.Snapshot)
+		return sdk.Result{}, nil, retryZero("snapshot %q is gone", ext.Snapshot)
 	}
 	if info.ModTime().Add(s.ttl).Before(time.Now()) {
-		return sdk.Result{}, nil, retryZero("snapshot %q is older than the TTL", cursor.Snapshot)
+		return sdk.Result{}, nil, retryZero("snapshot %q is older than the TTL", ext.Snapshot)
 	}
 	raw, err := os.ReadFile(path) // #nosec G304 -- path is the store's own directory joined with cursor-bound names
 	if err != nil {
-		return sdk.Result{}, nil, retryZero("snapshot %q is gone", cursor.Snapshot)
+		return sdk.Result{}, nil, retryZero("snapshot %q is gone", ext.Snapshot)
 	}
 	var doc snapshotDoc
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return sdk.Result{}, nil, retryZero("snapshot %q is corrupt", cursor.Snapshot)
+		return sdk.Result{}, nil, retryZero("snapshot %q is corrupt", ext.Snapshot)
 	}
 	if doc.Version != snapshotFileVersion {
 		return sdk.Result{}, nil, retryZero("snapshot version %d is unsupported", doc.Version)
 	}
-	if doc.Digest != cursor.Snapshot || SnapshotContentDigest(doc.Facts) != cursor.Snapshot {
+	if doc.Digest != ext.Snapshot || SnapshotContentDigest(doc.Facts) != ext.Snapshot {
 		return sdk.Result{}, nil, retryZero("snapshot content moved")
 	}
-	if doc.KeyDigest != cursor.Digest || PageDigest(doc.Facts) != cursor.Digest {
+	docDigest, err := PageDigest(doc.Facts)
+	if err != nil {
+		return sdk.Result{}, nil, retryZero("snapshot key set moved")
+	}
+	if doc.KeyDigest != cursor.Digest || docDigest != cursor.Digest {
 		return sdk.Result{}, nil, retryZero("snapshot key set moved")
 	}
 	if doc.Total != cursor.TotalFacts || len(doc.Facts) != cursor.TotalFacts {
@@ -333,7 +344,7 @@ func (s *SnapshotStore) ResumeWalk(continuation *PageContinuation, ambientBound 
 	}
 	// The stored boundary serves: the resume call's ambient bound never
 	// re-splits a pinned walk.
-	pages, err := SplitFacts(canonicalFactOrder(doc.Facts), cursor.PageBound)
+	pages, err := SplitFacts(canonicalFactOrder(doc.Facts), ext.PageBound)
 	if err != nil {
 		return sdk.Result{}, nil, retryZero("stored boundary no longer pages the snapshot")
 	}
@@ -360,8 +371,7 @@ func (s *SnapshotStore) ResumeWalk(continuation *PageContinuation, ambientBound 
 	if index == len(pages)-1 {
 		return result, &ResultPage{PageIndex: index, TotalFacts: cursor.TotalFacts}, nil
 	}
-	next, err := encodePageCursor(pageCursor{
-		Version:         pageCursorVersion,
+	next, err := encodeSnapshotCursor(paging.Cursor{
 		NextPage:        index + 1,
 		TotalFacts:      cursor.TotalFacts,
 		GenerationID:    cursor.GenerationID,
@@ -369,10 +379,7 @@ func (s *SnapshotStore) ResumeWalk(continuation *PageContinuation, ambientBound 
 		FreshnessHint:   cursor.FreshnessHint,
 		TrustedDeletion: cursor.TrustedDeletion,
 		Digest:          cursor.Digest,
-		Snapshot:        cursor.Snapshot,
-		PageBound:       cursor.PageBound,
-		InstanceID:      cursor.InstanceID,
-	})
+	}, ext)
 	if err != nil {
 		return sdk.Result{}, nil, err
 	}

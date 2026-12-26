@@ -3,7 +3,11 @@
 
 package synthetics
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/service/shared"
+)
 
 // TestBucketNameFromArtifactLocation proves the bucket name is extracted from
 // the leading path segment of a Synthetics artifact location, stripping any
@@ -35,14 +39,14 @@ func TestBucketNameFromArtifactLocation(t *testing.T) {
 // TestArnForBucketIsPartitionAware proves the synthesized bucket ARN carries the
 // supplied partition and that an already-formed ARN passes through unchanged.
 func TestArnForBucketIsPartitionAware(t *testing.T) {
-	if got, want := arnForBucket("aws-cn", "cn-bucket"), "arn:aws-cn:s3:::cn-bucket"; got != want {
+	if got, want := shared.ARNForBucket("aws-cn", "cn-bucket"), "arn:aws-cn:s3:::cn-bucket"; got != want {
 		t.Fatalf("arnForBucket(China) = %q, want %q", got, want)
 	}
-	if got := arnForBucket("aws", ""); got != "" {
+	if got := shared.ARNForBucket("aws", ""); got != "" {
 		t.Fatalf("arnForBucket(empty) = %q, want empty", got)
 	}
 	preformed := "arn:aws:s3:::already"
-	if got := arnForBucket("aws", preformed); got != preformed {
+	if got := shared.ARNForBucket("aws", preformed); got != preformed {
 		t.Fatalf("arnForBucket(preformed) = %q, want %q", got, preformed)
 	}
 }

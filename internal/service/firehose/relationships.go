@@ -8,6 +8,7 @@ import (
 
 	awscloud "github.com/eshu-hq/eshu-collector-aws-cloud"
 	"github.com/eshu-hq/eshu-collector-aws-cloud/catalog"
+	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/service/shared"
 )
 
 // deliveryStreamRelationships builds every graph-join edge a single Firehose
@@ -20,7 +21,7 @@ import (
 // collapse to a single edge.
 func deliveryStreamRelationships(boundary awscloud.Boundary, stream DeliveryStream) []awscloud.RelationshipObservation {
 	streamARN := strings.TrimSpace(stream.ARN)
-	streamID := firstNonEmpty(streamARN, stream.Name)
+	streamID := shared.FirstNonEmpty(streamARN, stream.Name)
 	if streamID == "" {
 		return nil
 	}
@@ -53,7 +54,7 @@ func deliveryStreamRelationships(boundary awscloud.Boundary, stream DeliveryStre
 		// An S3-kind destination already emitted its primary bucket edge above;
 		// record it so a staging edge to the same bucket does not duplicate.
 		if destination.Kind == destinationKindS3 {
-			if bucketARN := strings.TrimSpace(destination.S3BucketARN); isARN(bucketARN) {
+			if bucketARN := strings.TrimSpace(destination.S3BucketARN); shared.IsARN(bucketARN) {
 				seenS3[bucketARN] = struct{}{}
 			}
 		}
@@ -81,7 +82,7 @@ func stagingS3Relationship(
 		return awscloud.RelationshipObservation{}, false
 	}
 	bucketARN := strings.TrimSpace(destination.S3BucketARN)
-	if !isARN(bucketARN) {
+	if !shared.IsARN(bucketARN) {
 		return awscloud.RelationshipObservation{}, false
 	}
 	if _, ok := seen[bucketARN]; ok {
@@ -112,7 +113,7 @@ func sourceKinesisStreamRelationship(
 	stream DeliveryStream,
 ) (awscloud.RelationshipObservation, bool) {
 	sourceARN := strings.TrimSpace(stream.SourceKinesisStreamARN)
-	if !isARN(sourceARN) {
+	if !shared.IsARN(sourceARN) {
 		return awscloud.RelationshipObservation{}, false
 	}
 	return awscloud.RelationshipObservation{
@@ -138,7 +139,7 @@ func encryptionKMSKeyRelationship(
 	stream DeliveryStream,
 ) (awscloud.RelationshipObservation, bool) {
 	keyARN := strings.TrimSpace(stream.EncryptionKMSKeyARN)
-	if !isARN(keyARN) {
+	if !shared.IsARN(keyARN) {
 		return awscloud.RelationshipObservation{}, false
 	}
 	return awscloud.RelationshipObservation{
@@ -165,7 +166,7 @@ func deliveryRoleRelationship(
 	seen map[string]struct{},
 ) (awscloud.RelationshipObservation, bool) {
 	roleARN := strings.TrimSpace(destination.RoleARN)
-	if !isARN(roleARN) {
+	if !shared.IsARN(roleARN) {
 		return awscloud.RelationshipObservation{}, false
 	}
 	if _, ok := seen[roleARN]; ok {
@@ -233,7 +234,7 @@ func transformLambdaRelationships(
 	var observations []awscloud.RelationshipObservation
 	for _, lambdaARN := range destination.TransformLambdaARNs {
 		lambdaARN = strings.TrimSpace(lambdaARN)
-		if !isARN(lambdaARN) {
+		if !shared.IsARN(lambdaARN) {
 			continue
 		}
 		if _, ok := seen[lambdaARN]; ok {
@@ -276,7 +277,7 @@ func destinationTargetRelationship(
 	switch destination.Kind {
 	case destinationKindS3:
 		bucketARN := strings.TrimSpace(destination.S3BucketARN)
-		if !isARN(bucketARN) {
+		if !shared.IsARN(bucketARN) {
 			return awscloud.RelationshipObservation{}, false
 		}
 		base.RelationshipType = catalog.RelationshipFirehoseStreamDeliversToS3Bucket
@@ -297,7 +298,7 @@ func destinationTargetRelationship(
 		return base, true
 	case destinationKindOpenSearch:
 		domainARN := strings.TrimSpace(destination.OpenSearchDomainARN)
-		if !isARN(domainARN) {
+		if !shared.IsARN(domainARN) {
 			return awscloud.RelationshipObservation{}, false
 		}
 		base.RelationshipType = catalog.RelationshipFirehoseStreamDeliversToOpenSearchDomain
