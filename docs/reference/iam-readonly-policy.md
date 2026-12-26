@@ -255,6 +255,6 @@ give or withhold. Without it, enabling the opt-in changes nothing AWS
 returns. With it, the read-only role can read member findings (metadata
 summaries only, the same redaction as claim-account findings), so scope the
 opt-in with `delegated_admin.member_account_ids` and the per-member caps
-described in the [configuration reference](configuration.md#delegated-administrator-accounts).
+described in the [scanner configuration reference](configuration-scanners.md#delegated-administrator-accounts).
 Inspector v2 posture, Trusted Advisor, and every other service keep
 reading the claim account only.

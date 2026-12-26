@@ -2,8 +2,12 @@
 
 `eshu-collector-aws-cloud` is the standalone Eshu collector that reads
 control-plane metadata from one AWS account at a time across 30
-supported services and emits versioned fact families for Eshu core. It
-reads metadata only, makes no writes to AWS, and never inspects data
+supported services and emits versioned fact families for Eshu core. In
+Eshu's context graph, it supplies the cloud runtime and security-posture
+evidence—AWS resources, relationships, ECR image references, IAM
+permissions, security findings, and optional SSM host inventory—that
+Eshu core correlates with code, CI/CD, and artifact supply-chain facts.
+It reads metadata only, makes no writes to AWS, and never inspects data
 contents (objects, messages, secret values, or parameter values).
 Keeping AWS reads in a standalone component lets Eshu core stay
 source-neutral and lets this collector ship and be pinned on its own.
@@ -47,17 +51,24 @@ Do not use it for data-plane contents (S3 objects, SQS/SNS payloads,
 secret or parameter values), AWS writes or mutations (it makes none), or
 querying answers back (Eshu core handles queries).
 
-## Permissions (least-privilege IAM)
+## Required permissions (least-privilege IAM)
 
-The collector uses the ambient AWS credential chain (IRSA, ECS/EKS task
-role, EC2 instance profile, or environment credentials) with optional
-same-account `sts:AssumeRole`. Static credentials in config are rejected.
+The collector authenticates only through the ambient AWS credential
+chain (IRSA, ECS/EKS task role, EC2 instance profile, or environment
+credentials); static credentials in config are rejected.
 
-See the complete least-privilege read-only IAM policy and
+- **Identity check (always required):** `sts:GetCallerIdentity` to
+  confirm the active credentials match `target_scopes.account_id`.
+- **Cross-account assumption (optional):** `sts:AssumeRole` on the
+  destination role ARN in `target_scopes.assume_role`.
+- **Service reads (scoped to `allowed_services`):** read-only
+  control-plane actions only, with no write/mutation actions and no
+  data-plane reads (no S3 object bodies, SQS/SNS payloads, or secret or
+  parameter values).
+
+See the complete least-privilege read-only IAM policy document and
 service-by-service action matrix in
 [docs/reference/iam-readonly-policy.md](docs/reference/iam-readonly-policy.md).
-Grant only the read actions for the services you list in
-`allowed_services`.
 
 ## Environment variables
 
@@ -96,7 +107,8 @@ and re-invokes with the continuation cursor if more pages remain.
 | [docs/README.md](docs/README.md) | Documentation map |
 | [docs/getting-started/README.md](docs/getting-started/README.md) | Local fixture mode and host `--sdk-stdio` execution |
 | [docs/reference/iam-readonly-policy.md](docs/reference/iam-readonly-policy.md) | Least-privilege IAM read-only policy for all 30 services |
-| [docs/reference/configuration.md](docs/reference/configuration.md) | Config fields, env vars, credentials, allowlists, and limits |
+| [docs/reference/configuration.md](docs/reference/configuration.md) | Config fields, env vars, credentials, retries, allowlists, and limits |
+| [docs/reference/configuration-scanners.md](docs/reference/configuration-scanners.md) | Delegated-admin findings, Inspector v2 posture cycles, SSM host inventory, and CloudTrail lookup |
 | [docs/reference/facts.md](docs/reference/facts.md) | Every emitted fact kind, mirroring `manifest.yaml` |
 | [docs/concepts/README.md](docs/concepts/README.md) | The claim contract, denial handling, and security boundaries |
 | [docs/guides/operate.md](docs/guides/operate.md) | Container build, health lines, structured logs, and rotation |
@@ -112,6 +124,10 @@ and re-invokes with the continuation cursor if more pages remain.
 
 ## Related repos and canonical docs
 
+- [Central Eshu documentation](https://github.com/eshu-hq/eshu/blob/main/docs/public/index.md)
+  and [Start Here](https://github.com/eshu-hq/eshu/blob/main/docs/public/start-here.md):
+  main Eshu docs site covering architecture, setup, query playbooks,
+  and supply-chain traceability.
 - [eshu](https://github.com/eshu-hq/eshu): Eshu core (claims, storage,
   reducer, query surface). Manifest declares compatibility with core
   `>=0.0.5 <0.2.0`.
@@ -125,8 +141,7 @@ and re-invokes with the continuation cursor if more pages remain.
   standalone host for running component collectors.
 - [eshu-deploy](https://github.com/eshu-hq/eshu-deploy): Helm charts and
   Compose examples for deploying Eshu and its collectors.
-- [Collector and Reducer Readiness](https://github.com/eshu-hq/eshu/blob/main/docs/public/reference/collector-reducer-readiness.md),
-  [Start Here](https://github.com/eshu-hq/eshu/blob/main/docs/public/start-here.md),
+- [Collector and Reducer Readiness](https://github.com/eshu-hq/eshu/blob/main/docs/public/reference/collector-reducer-readiness.md)
   and the [Repository Map](https://github.com/eshu-hq/eshu/blob/main/REPOSITORIES.md).
 
 ## Development

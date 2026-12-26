@@ -13,7 +13,8 @@ review the IAM policy and configuration reference.
 |---|---|
 | [Getting started](getting-started/README.md) | Run fixture mode locally, then see how the host runs it |
 | [IAM Read-Only Policy](reference/iam-readonly-policy.md) | Least-privilege IAM read actions across all 30 supported services |
-| [Configuration](reference/configuration.md) | Config fields, env vars, credentials, limits, and service options |
+| [Configuration](reference/configuration.md) | Config fields, env vars, credentials, retries, and limits |
+| [Scanner configuration](reference/configuration-scanners.md) | Delegated-admin findings, Inspector v2 posture cycles, SSM host inventory, and CloudTrail lookup |
 | [Facts](reference/facts.md) | Every emitted fact kind, mirroring `manifest.yaml` |
 | [Reference index](reference/README.md) | Configuration, facts, and IAM policy reference index |
 | [Concepts](concepts/README.md) | The claim contract, denial handling, and security boundaries |
