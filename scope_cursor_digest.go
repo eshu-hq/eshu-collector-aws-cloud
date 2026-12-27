@@ -50,6 +50,7 @@ func ScopeCursorDigest(facts []sdk.Fact) (string, error) {
 	type entry struct {
 		kind, key string
 		raw       []byte
+		size      uint32
 	}
 	entries := make([]entry, 0, len(facts))
 	for i, fact := range facts {
@@ -59,10 +60,11 @@ func ScopeCursorDigest(facts []sdk.Fact) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("scope cursor digest: encode fact %d: %w", i, err)
 		}
-		if int64(len(raw)) > math.MaxUint32 {
+		n := int64(len(raw))
+		if n < 0 || n > math.MaxUint32 {
 			return "", fmt.Errorf("scope cursor digest: fact %d exceeds the frame bound", i)
 		}
-		entries = append(entries, entry{kind: fact.Kind, key: fact.StableKey, raw: raw})
+		entries = append(entries, entry{kind: fact.Kind, key: fact.StableKey, raw: raw, size: uint32(n)})
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		if entries[i].kind != entries[j].kind {
@@ -76,7 +78,7 @@ func ScopeCursorDigest(facts []sdk.Fact) (string, error) {
 	writer := sha256.New()
 	var frame [4]byte
 	for _, e := range entries {
-		binary.BigEndian.PutUint32(frame[:], uint32(len(e.raw)))
+		binary.BigEndian.PutUint32(frame[:], e.size)
 		writer.Write(frame[:])
 		writer.Write(e.raw)
 	}
