@@ -10,14 +10,17 @@ import (
 	"testing"
 
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
+	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/scopecursor"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
 )
 
 // stdioPagedResult decodes one stdout document with its optional v1alpha3
-// page envelope, mirroring the host intake shape.
+// page envelope and additive scope cursor, mirroring the host intake shape
+// (extensionhost pagedWireResult after eshu-hq/eshu#13386).
 type stdioPagedResult struct {
 	sdk.Result
-	Page *collector.ResultPage `json:"page,omitempty"`
+	Page   *collector.ResultPage `json:"page,omitempty"`
+	Cursor *scopecursor.Update   `json:"cursor,omitempty"`
 }
 
 func stdioFileConfig(t *testing.T, extra map[string]any) map[string]any {

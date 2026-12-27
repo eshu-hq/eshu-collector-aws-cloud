@@ -23,7 +23,8 @@ before it reads anything, which is what you'd hope for.
 | `target_scopes.assume_role` | No | Cross-account mode: `mode: central_assume_role`, `role_arn`, `external_id` |
 | `source.sourceURI` | No | Label for emitted facts. Defaults to `aws://<account>`. Must carry no credentials |
 | `source.redactionKeyEnv` | With `ecs` | Must be exactly `ESHU_AWS_REDACTION_KEY`. It names the env var, never the key value |
-| `freshness.previousDigest` | No | Prior digest hint. Currently ignored on the live path |
+| `freshness.previousDigest` | No | Prior digest hint. Ignored whenever a valid `host_scope_cursor` is injected; see [Host scope cursor](#host-scope-cursor) |
+| `host_scope_cursor` | No | Injected by the host, never set by hand. Stripped before any other key is parsed; a malformed value is logged and ignored. See [Host scope cursor](#host-scope-cursor) |
 | `limits.maxRecordsPerClaim` | No | Fact cap per claim. Default `5000` |
 | `limits.maxPayloadBytes` | No | Bytes per fact payload. Default `65536` |
 | `limits.claimTimeoutSeconds` | No | Wall-time cap per claim. Default `300` |
@@ -92,6 +93,37 @@ The local `--input` mode exposes the same limits as flags
 (`--max-records`, `--max-payload-bytes`, `--claim-timeout-seconds`,
 `--max-page-bytes`), where `0` means "use the default." Negative
 values are refused.
+
+## Host scope cursor
+
+Every claim still runs the full collection. The cursor only lets a claim
+that found nothing new report `unchanged` with no facts instead of sending
+the same snapshot again (eshu-hq/eshu#13386). Core `v0.1.0` rejects the
+`cursor` field on results, so the manifest floor is `0.1.1`, on the
+assumption that the next core release is the first to carry #13386.
+
+- The cursor value is a SHA-256 over every fact the claim emits, ignoring
+  only `observed_at` and the generation ID. A tag, attribute, or posture
+  change on the same resource moves it.
+- `unchanged` needs all of these: a clean complete result (no warning, no
+  partial status, every `aws_service_attempt` `succeeded`), the same
+  digest as the stored cursor, the same `config_fingerprint` (a hash of the
+  account, regions, services, filters, limits, and source URI, never
+  credentials), the same `digest_version` (`aws-cloud-cursor-v1`), and a
+  `full_at` under 24 hours old. Anything else emits in full.
+- A result that commits but is not clean (partial, warnings, failed or
+  degraded services) emits in full and stores the sentinel
+  `aws-cloud-unconfirmed`, so the next claim always emits in full too.
+  The host's carried-forward rows make that generation impossible to
+  digest from here.
+- On `v1alpha3` the cursor rides only on the final page. Page zero stores
+  it in the walk snapshot; the resumed final page emits exactly that value.
+  Retryable and terminal results never carry one.
+- Each collecting invocation (page zero / non-resume claim) writes a
+  `scope_cursor` line to stderr with a `cursor_decision` (`miss`, `advanced`,
+  `unchanged`, `backstop_forced`, `ignored_invalid`); `reason: unconfirmed_degraded`
+  marks the sentinel. Resumed `v1alpha3` pages re-emit the persisted final-page
+  cursor with no new decision log line.
 
 ## Retry and throttling
 

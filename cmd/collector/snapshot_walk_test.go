@@ -298,7 +298,7 @@ func TestServeSnapshotPageReportsBadStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := collector.SnapshotConfig{Dir: f.Name()}
-	if _, _, err := serveSnapshotPage(cfg, false, nil, sdk.Result{}, 1<<20); err == nil {
+	if _, _, _, err := serveSnapshotPage(cfg, false, nil, sdk.Result{}, 1<<20, nil); err == nil {
 		t.Fatal("expected store construction error")
 	}
 }

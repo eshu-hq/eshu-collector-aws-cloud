@@ -15,6 +15,7 @@ import (
 
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/live"
+	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/scopecursor"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
 	"github.com/eshu-hq/eshu-sdk/collector/health"
 	"github.com/eshu-hq/eshu-sdk/collector/stdio"
@@ -90,6 +91,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) err
 	var emitContinuation *collector.PageContinuation
 	var snapshotCfg collector.SnapshotConfig
 	var snapshotWalk, snapshotResume bool
+	var cursorUpdate *scopecursor.Update
 	if *sdkStdio {
 		var plan stdioPlan
 		plan, err = parseSDKStdio(stdin)
@@ -103,6 +105,12 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) err
 				result, outcomeDigest, err = runCollectWithTimeout(func(ctx context.Context) (sdk.Result, string, error) {
 					return collectStdioPlan(ctx, plan, stderr)
 				}, limits)
+				// The host cursor decides on the whole collected stream,
+				// before paging splits it; a resume call reads the update
+				// persisted at page zero instead.
+				if err == nil {
+					result, cursorUpdate = applyHostCursor(result, plan.cursor, plan.cursorFingerprint, time.Now().UTC(), stderr)
+				}
 			}
 		}
 	} else {
@@ -118,7 +126,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) err
 	var page *collector.ResultPage
 	if err == nil {
 		if snapshotResume || snapshotWalk {
-			result, page, err = serveSnapshotPage(snapshotCfg, snapshotResume, emitContinuation, result, int64(limits.MaxPageBytes))
+			result, page, cursorUpdate, err = serveSnapshotPage(snapshotCfg, snapshotResume, emitContinuation, result, int64(limits.MaxPageBytes), cursorUpdate)
 		} else {
 			result, page, err = collector.PaginateResult(result, emitProtocol, emitContinuation, int64(limits.MaxPageBytes))
 		}
@@ -144,12 +152,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) err
 	}
 	snapshot, resource := monitor.Snapshot()
 	logHealth(stderr, snapshot, resource)
-	encoder := json.NewEncoder(stdout)
-	encoder.SetIndent("", "  ")
-	if page != nil {
-		return encoder.Encode(collector.PagedResult{Result: result, Page: page})
-	}
-	return encoder.Encode(result)
+	return encodeOutput(stdout, result, page, finalPageCursor(result, page, cursorUpdate))
 }
 
 func logHealth(stderr io.Writer, snapshot health.Health, resource collector.ResourceUse) {
@@ -217,6 +220,10 @@ type stdioPlan struct {
 	snapshot       collector.SnapshotConfig
 	liveMode       bool
 	live           live.Config
+	// cursor is the host-injected scope cursor, stripped from the config
+	// before any parser runs; cursorFingerprint guards it (cursor.go).
+	cursor            hostCursor
+	cursorFingerprint string
 }
 
 // parseSDKStdio decodes and validates one collector SDK host request. It
@@ -228,6 +235,13 @@ func parseSDKStdio(stdin io.Reader) (stdioPlan, error) {
 	if err := stdio.DecodeRequest(stdin, &request); err != nil {
 		return stdioPlan{}, err
 	}
+	// The host cursor is stripped before the config readers run, and a
+	// malformed one fails open to a full scan. A valid cursor governs
+	// unchanged detection, so the freshness.previousDigest short-circuit is
+	// bypassed: it would otherwise skip the fingerprint guard and the 24h
+	// backstop. Without a valid cursor the previousDigest path is unchanged.
+	cursor, config := extractHostCursor(request.Config)
+	plan.cursor = cursor
 	protocol := strings.TrimSpace(request.ProtocolVersion)
 	if err := stdio.RequireProtocol(request.ProtocolVersion, sdk.ProtocolVersionV1Alpha1, collector.ProtocolVersionV1Alpha3); err != nil {
 		return stdioPlan{}, err
@@ -243,7 +257,7 @@ func parseSDKStdio(stdin io.Reader) (stdioPlan, error) {
 	// config-driven live mode, where the host activation config names the
 	// target account and the region/service allowlists. A present-but-empty
 	// input behaves as absent so hosts can send the key unset.
-	inputPath, inputPresent, err := nestedOptionalString(request.Config, "source", "input")
+	inputPath, inputPresent, err := nestedOptionalString(config, "source", "input")
 	if err != nil {
 		return stdioPlan{}, err
 	}
@@ -258,7 +272,7 @@ func parseSDKStdio(stdin io.Reader) (stdioPlan, error) {
 	plan.claim = claim
 	plan.protocol = protocol
 	plan.continuation = request.Continuation
-	snapshot, err := collector.ParseSnapshotConfig(request.Config)
+	snapshot, err := collector.ParseSnapshotConfig(config)
 	if err != nil {
 		return stdioPlan{}, err
 	}
@@ -266,18 +280,18 @@ func parseSDKStdio(stdin io.Reader) (stdioPlan, error) {
 	if inputPresent && strings.TrimSpace(inputPath) != "" {
 		// A missing key falls back to the placeholder; a present-but-malformed
 		// value fails closed instead of silently emitting against the placeholder.
-		sourceURI, present, err := nestedOptionalString(request.Config, "source", "sourceURI")
+		sourceURI, present, err := nestedOptionalString(config, "source", "sourceURI")
 		if err != nil {
 			return stdioPlan{}, err
 		}
 		if !present || strings.TrimSpace(sourceURI) == "" {
 			sourceURI = "https://example.invalid/source/aws-cloud"
 		}
-		previousDigest, _, err := nestedOptionalString(request.Config, "freshness", "previousDigest")
+		previousDigest, _, err := nestedOptionalString(config, "freshness", "previousDigest")
 		if err != nil {
 			return stdioPlan{}, err
 		}
-		limits, err := nestedLimits(request.Config)
+		limits, err := nestedLimits(config)
 		if err != nil {
 			return stdioPlan{}, err
 		}
@@ -285,18 +299,26 @@ func parseSDKStdio(stdin io.Reader) (stdioPlan, error) {
 		plan.sourceURI = sourceURI
 		plan.previousDigest = previousDigest
 		plan.limits = limits
+		if cursor.found {
+			plan.previousDigest = ""
+		}
+		plan.cursorFingerprint = cursorConfigFingerprint(plan)
 		return plan, nil
 	}
-	liveConfig, err := live.ParseConfig(request.Config)
+	liveConfig, err := live.ParseConfig(config)
 	if err != nil {
 		return stdioPlan{}, err
 	}
 	liveConfig.ClaimRotation = claimRotation(rotationClaim, snapshot)
+	if cursor.found {
+		liveConfig.PreviousDigest = ""
+	}
 	plan.liveMode = true
 	plan.live = liveConfig
 	plan.sourceURI = liveConfig.SourceURI
 	plan.previousDigest = liveConfig.PreviousDigest
 	plan.limits = liveConfig.Limits
+	plan.cursorFingerprint = cursorConfigFingerprint(plan)
 	return plan, nil
 }
 
