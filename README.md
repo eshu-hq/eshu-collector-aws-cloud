@@ -130,7 +130,9 @@ and re-invokes with the continuation cursor if more pages remain.
   and supply-chain traceability.
 - [eshu](https://github.com/eshu-hq/eshu): Eshu core (claims, storage,
   reducer, query surface). Manifest declares compatibility with core
-  `>=0.0.5 <0.2.0`.
+  `>=0.1.1 <0.2.0`. Core `v0.1.0` rejects the host scope cursor
+  (eshu-hq/eshu#13386) on results; the `0.1.1` floor assumes the next core
+  release is the first to carry it. No such tag exists yet.
 - [Collector Authoring Guide](https://github.com/eshu-hq/eshu/blob/main/docs/public/guides/collector-authoring.md)
   and [Community Extension Authoring](https://github.com/eshu-hq/eshu/blob/main/docs/public/extend/community-extension-authoring.md):
   canonical Eshu collector protocol and extension authoring docs.

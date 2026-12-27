@@ -12,7 +12,14 @@ import (
 )
 
 // supportedCoreRange is the manifest compatibleCore asserted by this fixture test.
-const supportedCoreRange = ">=0.0.5 <0.2.0"
+// The floor must be the first core release that decodes the additive
+// top-level "cursor" result field (eshu-hq/eshu#13386): v0.1.0 decodes
+// results with DisallowUnknownFields and rejects every cursor-bearing claim.
+// 0.1.1 assumes the next core release carries it.
+const supportedCoreRange = ">=0.1.1 <0.2.0"
+
+// preCursorCore is the last core release without the scope cursor decode.
+const preCursorCore = "0.1.0"
 
 // TestCompatibilityMatrixSupportedPair checks the manifest range and protocol
 // with fixture conformance using the pinned standalone collector SDK. The
@@ -30,8 +37,11 @@ func TestCompatibilityMatrixSupportedPair(t *testing.T) {
 	if manifest.Spec.Runtime.SDKProtocol != ProtocolVersionV1Alpha3 {
 		t.Fatalf("SDKProtocol = %q, want %q", manifest.Spec.Runtime.SDKProtocol, ProtocolVersionV1Alpha3)
 	}
-	if hostRejectsCoreRange(manifest.Spec.CompatibleCore, "0.1.0") {
-		t.Fatalf("pinned range %q must cover supported core 0.1.0", manifest.Spec.CompatibleCore)
+	if hostRejectsCoreRange(manifest.Spec.CompatibleCore, "0.1.1") {
+		t.Fatalf("pinned range %q must cover supported core 0.1.1", manifest.Spec.CompatibleCore)
+	}
+	if !hostRejectsCoreRange(manifest.Spec.CompatibleCore, preCursorCore) {
+		t.Fatalf("pinned range %q must reject pre-cursor core %s", manifest.Spec.CompatibleCore, preCursorCore)
 	}
 	harnessManifest := harnessView(manifest)
 	result := mustCollect(t, "complete.json", testClaim(), testObservedAt(), "")
@@ -67,8 +77,8 @@ func TestCompatibilityMatrixRejectsUnsupportedVersions(t *testing.T) {
 
 	futureCore := loadManifestForMatrix(t)
 	futureCore.Spec.CompatibleCore = ">=9.0.0 <10.0.0"
-	if !hostRejectsCoreRange(futureCore.Spec.CompatibleCore, "0.1.0") {
-		t.Fatal("future core range must not cover running core 0.1.0")
+	if !hostRejectsCoreRange(futureCore.Spec.CompatibleCore, "0.1.1") {
+		t.Fatal("future core range must not cover running core 0.1.1")
 	}
 }
 

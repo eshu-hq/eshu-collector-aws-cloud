@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
+	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/scopecursor"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
 )
 
@@ -28,14 +29,17 @@ func snapshotMode(protocol string, continuation *collector.PageContinuation) (wa
 // snapshot: page zero commits the collected result and serves from it,
 // while a resume call serves its cursor's page with no new collection.
 // Snapshot store construction failures fail the run closed like any other
-// paging error.
-func serveSnapshotPage(cfg collector.SnapshotConfig, resume bool, continuation *collector.PageContinuation, result sdk.Result, maxPageBytes int64) (sdk.Result, *collector.ResultPage, error) {
+// paging error. Page zero persists the host scope cursor update in the
+// snapshot; a resume returns it only when it serves the final page, so the
+// emitted cursor is exactly the one computed when the walk was collected.
+func serveSnapshotPage(cfg collector.SnapshotConfig, resume bool, continuation *collector.PageContinuation, result sdk.Result, maxPageBytes int64, cursorUpdate *scopecursor.Update) (sdk.Result, *collector.ResultPage, *scopecursor.Update, error) {
 	store, err := collector.NewSnapshotStore(cfg)
 	if err != nil {
-		return sdk.Result{}, nil, err
+		return sdk.Result{}, nil, nil, err
 	}
 	if resume {
-		return store.ResumeWalk(continuation, maxPageBytes)
+		return store.ResumeWalkCursor(continuation, maxPageBytes)
 	}
-	return store.CommitWalk(result, maxPageBytes)
+	out, page, err := store.CommitWalkCursor(result, maxPageBytes, cursorUpdate)
+	return out, page, cursorUpdate, err
 }
