@@ -119,9 +119,11 @@ assumption that the next core release is the first to carry #13386.
 - On `v1alpha3` the cursor rides only on the final page. Page zero stores
   it in the walk snapshot; the resumed final page emits exactly that value.
   Retryable and terminal results never carry one.
-- Each claim writes a `scope_cursor` line to stderr with a
-  `cursor_decision` (`miss`, `advanced`, `unchanged`, `backstop_forced`,
-  `ignored_invalid`). `reason: unconfirmed_degraded` marks the sentinel.
+- Each collecting invocation (page zero / non-resume claim) writes a
+  `scope_cursor` line to stderr with a `cursor_decision` (`miss`, `advanced`,
+  `unchanged`, `backstop_forced`, `ignored_invalid`); `reason: unconfirmed_degraded`
+  marks the sentinel. Resumed `v1alpha3` pages re-emit the persisted final-page
+  cursor with no new decision log line.
 
 ## Retry and throttling
 
