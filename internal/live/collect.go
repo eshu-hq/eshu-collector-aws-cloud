@@ -87,9 +87,9 @@ type Outcome struct {
 	// statement per bucket-policy statement.
 	S3Grants                  []collector.S3ExternalPrincipalGrantObservation
 	ResourcePolicyPermissions []collector.ResourcePolicyPermissionObservation
-	// IAMPermissions carries one normalized metadata-only statement per IAM
-	// identity, trust, or permission-boundary policy statement.
-	IAMPermissions []collector.IAMPermissionObservation
+	// iamOutcome carries the IAM permission and posture observations
+	// (IAMPermissions, IAMPrincipals, IAMTrustPolicies; see iam_posture.go).
+	iamOutcome
 	// SGPostures carries one aws_security_group_rule posture per
 	// DescribeSecurityGroupRules row; EC2Postures carries one
 	// ec2_instance_posture per DescribeInstances row; RDSPostures carries

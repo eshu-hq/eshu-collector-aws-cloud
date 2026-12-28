@@ -20,7 +20,7 @@ func newEmptyOutcome() Outcome {
 		S3Postures:                  []collector.S3BucketPostureObservation{},
 		S3Grants:                    []collector.S3ExternalPrincipalGrantObservation{},
 		ResourcePolicyPermissions:   []collector.ResourcePolicyPermissionObservation{},
-		IAMPermissions:              []collector.IAMPermissionObservation{},
+		iamOutcome:                  newIAMOutcome(),
 		SGPostures:                  []collector.SecurityGroupRuleObservation{},
 		EC2Postures:                 []collector.EC2InstancePostureObservation{},
 		RDSPostures:                 []collector.RDSPostureObservation{},
@@ -54,6 +54,14 @@ func (o *Outcome) appendRecordObservations(item collector.Record, accountID stri
 	for _, statement := range item.IAMPermissionStatements {
 		statement.Boundary.AccountID = accountID
 		o.IAMPermissions = append(o.IAMPermissions, statement)
+	}
+	for _, principal := range item.IAMPrincipals {
+		principal.Boundary.AccountID = accountID
+		o.IAMPrincipals = append(o.IAMPrincipals, principal)
+	}
+	for _, trust := range item.IAMTrustPolicies {
+		trust.Boundary.AccountID = accountID
+		o.IAMTrustPolicies = append(o.IAMTrustPolicies, trust)
 	}
 	if item.SGPosture != nil {
 		posture := *item.SGPosture

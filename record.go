@@ -40,6 +40,12 @@ type Record struct {
 	// live IAM reader sets it; Collect fans it out through
 	// AppendLiveIAMPermissions.
 	IAMPermissionStatements []IAMPermissionObservation `json:"-"`
+	// IAMPrincipals and IAMTrustPolicies carry the secrets/IAM posture
+	// identity for one IAM role: one aws_iam_principal and one
+	// aws_iam_trust_policy per trust statement. The live IAM reader sets
+	// them; Collect fans them out through AppendLiveIAMPosture.
+	IAMPrincipals    []IAMPrincipalObservation   `json:"-"`
+	IAMTrustPolicies []IAMTrustPolicyObservation `json:"-"`
 	// SGPosture carries one normalized security-group rule posture from a
 	// DescribeSecurityGroupRules row. The live EC2 reader sets it; Collect
 	// fans it out through AppendLiveSecurityGroupRulePostures.

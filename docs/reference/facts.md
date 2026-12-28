@@ -1,7 +1,7 @@
 # Fact kinds
 
 This page mirrors `spec.emittedFacts` in
-[manifest.yaml](../../manifest.yaml): 23 kinds, all at
+[manifest.yaml](../../manifest.yaml): 25 kinds, all at
 schema `1.0.0`. Confidence is `reported` unless noted.
 Update this page whenever you change `manifest.yaml`. They
 have to move together.
@@ -17,6 +17,8 @@ have to move together.
 | `aws_dns_record` | One Route 53 DNS record |
 | `aws_security_group_rule` | One firewall rule on a security group |
 | `aws_iam_permission` | One IAM permission statement |
+| `aws_iam_principal` | One IAM role identity (ARN, name, path), so trust statements can be tied to the role they belong to |
+| `aws_iam_trust_policy` | One statement from an IAM role's trust policy: effect, actions, who may assume the role, and condition names. A Kubernetes service-account subject appears only as a fingerprint, never as plain text, and a glob subject is flagged as broad instead of fingerprinted |
 | `aws_resource_policy_permission` | One permission statement from a resource policy |
 | `ec2_instance_posture` | One EC2 instance's safety settings |
 | `rds_instance_posture` | One RDS database instance's safety settings |

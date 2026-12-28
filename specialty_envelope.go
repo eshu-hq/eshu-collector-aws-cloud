@@ -97,6 +97,8 @@ func specialtyContractDeclarations() []sdk.FactDeclaration {
 		AWSKindDNSRecord,
 		AWSKindSecurityGroupRule,
 		AWSKindIAMPermission,
+		AWSKindIAMPrincipal,
+		AWSKindIAMTrustPolicy,
 		AWSKindResourcePolicyPermission,
 		AWSKindEC2InstancePosture,
 		AWSKindRDSInstancePosture,

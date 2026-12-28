@@ -49,6 +49,8 @@ const (
 	AWSKindImageReference                 = "aws_image_reference"
 	AWSKindSecurityGroupRule              = "aws_security_group_rule"
 	AWSKindIAMPermission                  = "aws_iam_permission"
+	AWSKindIAMPrincipal                   = "aws_iam_principal"
+	AWSKindIAMTrustPolicy                 = "aws_iam_trust_policy"
 	AWSKindResourcePolicyPermission       = "aws_resource_policy_permission"
 	AWSKindWarning                        = "aws_warning"
 	AWSKindServiceAttempt                 = "aws_service_attempt"
@@ -72,6 +74,8 @@ var AWSKinds = []string{
 	AWSKindImageReference,
 	AWSKindSecurityGroupRule,
 	AWSKindIAMPermission,
+	AWSKindIAMPrincipal,
+	AWSKindIAMTrustPolicy,
 	AWSKindResourcePolicyPermission,
 	AWSKindWarning,
 	AWSKindServiceAttempt,
