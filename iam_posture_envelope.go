@@ -166,6 +166,9 @@ func NewIAMTrustPolicyFact(observation IAMTrustPolicyObservation) (sdk.Fact, err
 		"statement_sid":         statementSID,
 		"web_identity_subjects": strings.Join(webIdentitySubjects, ","),
 	}
+	if observation.WebIdentitySubjectWildcard {
+		stableIdentity["web_identity_subject_wildcard"] = true
+	}
 	addConditionSummaryIdentity(stableIdentity, conditionKeys, conditionOperators)
 	stableKey, err := specialtyStableKey(AWSKindIAMTrustPolicy, stableIdentity)
 	if err != nil {

@@ -221,6 +221,30 @@ func TestNewIAMTrustPolicyFactKeepsDenyAndWildcardDistinct(t *testing.T) {
 		!reflect.DeepEqual(broad.Payload["web_identity_subject_fingerprints"], []string{}) {
 		t.Fatalf("wildcard payload = %#v", broad.Payload)
 	}
+	// Exact-only vs same-fingerprint mixed (exact + glob) statements must not
+	// collapse to the same stable key, while exact-only retains core parity.
+	mixed := irsaTrustObservation()
+	mixed.WebIdentitySubjectWildcard = true
+	mixedFact, err := NewIAMTrustPolicyFact(mixed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mixedFact.StableKey == allow.StableKey {
+		t.Fatalf("exact and same-fingerprint wildcard statements collapsed to stable key %s", allow.StableKey)
+	}
+	claim := testClaim()
+	base := mustCollect(t, "complete.json", claim, testObservedAt(), "")
+	exactObs := irsaTrustObservation()
+	exactObs.Boundary = Boundary{AccountID: "123456789012", Region: "aws-global", ServiceKind: "iam"}
+	mixedObs := exactObs
+	mixedObs.WebIdentitySubjectWildcard = true
+	appended, err := AppendLiveIAMPosture(base, nil, []IAMTrustPolicyObservation{exactObs, mixedObs}, "aws://123456789012", ResourceUse{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(appended.Facts) != len(base.Facts)+2 {
+		t.Fatalf("appended facts = %d, want %d (exact and mixed trust statements kept distinct)", len(appended.Facts), len(base.Facts)+2)
+	}
 }
 
 func TestNewIAMTrustPolicyFactRejectsIncompleteObservations(t *testing.T) {
