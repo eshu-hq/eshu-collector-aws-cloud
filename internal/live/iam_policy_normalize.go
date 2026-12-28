@@ -143,6 +143,7 @@ func normalizeIAMTrustStatement(statement map[string]any) (iamservice.PolicyStat
 	fingerprints, wildcard := iamWebIdentitySubjectSummary(statement, assumePrincipals)
 	return iamservice.PolicyStatement{
 		Source:                         iamservice.PolicySourceTrust,
+		StatementSID:                   iamStringField(statement["Sid"]),
 		Effect:                         effect,
 		Actions:                        iamStringList(statement["Action"]),
 		ConditionKeys:                  iamConditionKeys(statement["Condition"]),

@@ -356,3 +356,58 @@ func TestCollectReportCarriesIAMPosture(t *testing.T) {
 		t.Fatalf("posture fact kinds = %v, want one principal and one trust policy", kinds)
 	}
 }
+
+func TestIAMTrustDistinctSIDsProduceDistinctFacts(t *testing.T) {
+	t.Parallel()
+
+	document := `{"Version":"2012-10-17","Statement":[` +
+		`{"Sid":"AllowClusterA","Effect":"Allow","Principal":{"Federated":"` + iamPostureOIDCProvider + `"},` +
+		`"Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringEquals":{"oidc.example/id/ABC:sub":"system:serviceaccount:ns:sa"}}},` +
+		`{"Sid":"AllowClusterB","Effect":"Allow","Principal":{"Federated":"` + iamPostureOIDCProvider + `"},` +
+		`"Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringEquals":{"oidc.example/id/ABC:sub":"system:serviceaccount:ns:sa"}}}` +
+		`]}`
+	statements := mustTrustStatements(t, document)
+	if len(statements) != 2 || statements[0].StatementSID != "AllowClusterA" || statements[1].StatementSID != "AllowClusterB" {
+		t.Fatalf("statements = %+v, want two statements with distinct StatementSID", statements)
+	}
+	observations := iamRoleTrustPolicyObservations("arn:aws:iam::123456789012:role/app", statements)
+	first, err := collector.NewIAMTrustPolicyFact(withBoundary(observations[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := collector.NewIAMTrustPolicyFact(withBoundary(observations[1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.StableKey == second.StableKey {
+		t.Fatalf("distinct Sid statements collapsed to identical stable key %s", first.StableKey)
+	}
+	if first.Payload["statement_sid"] != "AllowClusterA" || second.Payload["statement_sid"] != "AllowClusterB" {
+		t.Fatalf("statement_sid payloads = %v / %v", first.Payload["statement_sid"], second.Payload["statement_sid"])
+	}
+	observedAt := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	result := sdk.Result{
+		ProtocolVersion: sdk.ProtocolVersionV1Alpha1, State: sdk.ResultComplete,
+		Claim: sdk.Claim{
+			ComponentID: collector.ComponentID, InstanceID: "aws-posture-sid",
+			CollectorKind: collector.CollectorKind, SourceSystem: collector.SourceSystem,
+			Scope:       sdk.Scope{ID: "aws:123456789012:us-east-1", Kind: "component"},
+			SourceRunID: "iam-sid-run", GenerationID: "aws:123456789012:us-east-1:iam:1",
+			WorkItemID: "iam-sid-work", FencingToken: "iam-sid-token",
+			Attempt: 1, Deadline: observedAt.Add(time.Hour), ConfigHandle: "component-config:aws-cloud",
+		},
+		Generation: sdk.Generation{ID: "aws:123456789012:us-east-1:iam:1", ObservedAt: observedAt},
+	}
+	var outcome Outcome
+	outcome.IAMTrustPolicies = []collector.IAMTrustPolicyObservation{
+		withBoundary(observations[0]),
+		withBoundary(observations[1]),
+	}
+	result, _, err = AppendOutcomeFacts(result, outcome, "aws:iam:us-east-1:iam-sid", collector.DefaultResourceUse())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Facts) != 2 {
+		t.Fatalf("AppendOutcomeFacts emitted %d facts, want 2 distinct trust facts", len(result.Facts))
+	}
+}
