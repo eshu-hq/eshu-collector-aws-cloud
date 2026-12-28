@@ -88,7 +88,7 @@ var AWSKinds = []string{
 	AWSKindSSMHostPlatform,
 }
 
-// Contract returns the Wave 0 emission contract: typed AWS resource,
+// Contract returns the emission contract: typed AWS resource,
 // relationship, image-reference, warning, and specialty kinds (DNS record,
 // security-group rule, IAM and resource-policy permissions, EC2/RDS/S3
 // posture, S3 external-principal grant) alongside transitional families still

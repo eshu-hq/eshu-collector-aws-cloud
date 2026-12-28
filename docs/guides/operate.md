@@ -167,3 +167,13 @@ persisted. A failed write also removes the previous cursor so a
 stale start cannot pin the scope; a read-only directory defeats
 that removal too and keeps the stale cursor until the directory
 is fixed.
+
+## Release
+
+The `manifest.yaml` version and the git tag must match (`v0.1.0` for `0.1.0`).
+A `v*` tag at the `main` head runs `release.yml`, which builds, signs, and
+publishes the image with SBOM and provenance attestations. Pushes to `main`
+publish `:main`, `:latest`, and `:sha-<long-sha>`. Keep manifest artifact
+references digest-pinned (`scripts/pin-digest.sh`). When changing
+`manifest.yaml`, update [facts](../reference/facts.md) in the same change.
+Run `make ci` before tagging (see [CONTRIBUTING.md](../../CONTRIBUTING.md)).

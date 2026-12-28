@@ -4,7 +4,7 @@
 // Package relguard is shared test-support code that mechanizes the AWS scanner
 // graph-join contract: every relationship a scanner emits must carry a
 // non-empty target_type that names a resource family Eshu can actually resolve.
-// It exists so the recurring scanner defect class from issue #804 (empty
+// It exists so scanner defects involving empty
 // target_type, unknown target_type, ARN-typed target keyed by a bare name) is
 // caught mechanically instead of by per-PR human review.
 //

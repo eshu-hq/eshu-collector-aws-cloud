@@ -203,7 +203,7 @@
 // (services_ssm_host_inventory.go), never part of ssm. It runs only with an
 // explicit activation block (ssm_host_config.go): per-region EC2 instance
 // targets and every limit, with no default and no fleet discovery, as the
-// accepted record eshu-hq/eshu#9302 requires. One poll reads
+// SSM host inventory configuration requires. One poll reads
 // DescribeInstanceInformation filtered to the targets and then pages
 // ListInventoryEntries for AWS:Application per online EC2 managed node. A
 // host's complete, coherent, fresh capture becomes one typed-only record

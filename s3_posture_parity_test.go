@@ -17,7 +17,7 @@ import (
 // parity8852S3PostureKey). The already-ported satellite builder must
 // reproduce it byte for byte from the same fixture section. Re-derivation
 // recipe (oracle commit, command, fixture hash):
-// docs/internal/stable-key-provenance.md.
+// the vendored parity fixture pack.
 const frozenS3BucketPostureKey = "97ae4a36aa7fd60adc765e7c66a0dbd17321d6f5f17a7c537010d860ac6f8815"
 
 func TestS3BucketPostureFactSharedFixtureParity(t *testing.T) {

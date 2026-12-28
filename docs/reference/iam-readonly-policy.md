@@ -5,7 +5,7 @@ listed in `internal/live/config.go` (`SupportedServices`), plus STS caller
 verification (`sts:GetCallerIdentity`) and optional cross-account `sts:AssumeRole`.
 It never calls write, mutation, or data-plane secret retrieval APIs.
 
-## Newly Added Attack-Surface Read Actions
+## Attack-Surface Read Actions
 
 If you are upgrading an existing cross-account read-only role to cover the
 attack-surface collectors, add these actions:

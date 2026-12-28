@@ -23,7 +23,7 @@ import (
 // carrying the fixture tags, zero ListTagsForResource calls) and converts
 // records to facts exactly as CollectReport does. Oracle keys come from the
 // in-tree scan; the re-derivation recipe is in
-// docs/internal/stable-key-provenance.md.
+// the vendored parity fixture pack.
 func TestWave1SSMParityAgainstInTreeOracle(t *testing.T) {
 	t.Parallel()
 

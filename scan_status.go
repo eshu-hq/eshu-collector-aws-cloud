@@ -14,7 +14,7 @@ import (
 // row affected zero rows because a newer (generation_id, fencing_token) pair
 // already owns the per-target slot. Storage adapters return this sentinel so
 // the AWS claimed source can classify it as terminal and stop the orphaned-row
-// retry loop described in issue #612.
+// retry loop on stale fencing mutations.
 var ErrScanStatusStaleFence = errors.New("AWS scan status mutation rejected by stale fence")
 
 const (
@@ -56,10 +56,9 @@ const (
 	WarningThrottleSustained = "throttle_sustained"
 	// WarningNetworkTimeout marks a scan that omitted API Gateway inventory
 	// after a control-plane call timed out past the SDK retry budget (dial
-	// timeout or retry-exhausted transport error, issue #9535). The scan
+	// timeout or retry-exhausted transport error). The scan
 	// degrades with a warning instead of failing terminal; authorization and
-	// contract errors stay fatal. Value mirrors the in-tree taxonomy verbatim;
-	// scanner emission wiring lands with the per-service ports (Wave 1+).
+	// contract errors stay fatal.
 	WarningNetworkTimeout = "network_timeout"
 	// WarningAssumeRoleFailed marks a scan that could not acquire target
 	// account credentials.

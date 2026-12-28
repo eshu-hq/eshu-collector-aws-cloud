@@ -23,7 +23,7 @@
 // fan-out, and emits no graph edges; reducers own the profile, KMS, and
 // internet-exposure joins.
 //
-// The scanner also emits (#5448) one aws_resource identity fact per instance
+// The scanner also emits one aws_resource identity fact per instance
 // (resource_type=aws_ec2_instance) carrying the launch AMI id, and, when an
 // AMI id is present, one aws_relationship fact recording the instance->AMI
 // usage. Both are built from the same DescribeInstances entry as the posture
@@ -33,7 +33,7 @@
 // go/internal/reducer/ec2instance/ec2_instance_identity_materialization.go
 // for the dual-writer safety argument).
 //
-// The scanner also emits (#5717) one aws_resource fact for the AMI itself
+// The scanner also emits one aws_resource fact for the AMI itself
 // (resource_type=aws_ec2_ami), deduplicated across every instance in the scan
 // that shares the same AMI id, so the instance->AMI relationship's edge
 // projection resolves against a real CloudResource node instead of always

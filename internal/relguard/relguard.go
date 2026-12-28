@@ -34,7 +34,7 @@ const resourceTypeConstPrefix = "ResourceType"
 // reference from an accidental one.
 //
 // This list is the documented "aws_resource fallback for not-yet-scanned
-// targets" escape hatch from issue #804, made explicit instead of implicit.
+// targets" escape hatch, made explicit instead of implicit.
 var KnownTargetTypeAllowlist = map[string]string{
 	// ResourceTypeGeneric. The honest fallback when a reported identifier does
 	// not match a known resource family; scanners still record the original
@@ -86,7 +86,7 @@ var KnownTargetTypeAllowlist = map[string]string{
 
 // DeclaredResourceTypeValues parses every non-test Go source file directly
 // under awscloudDir plus every non-test Go source file in the
-// awscloud/catalog consolidation directory (#6696) and returns the sorted,
+// catalog consolidation package and returns the sorted,
 // de-duplicated set of string values assigned to constants whose name starts
 // with ResourceType. These are the resource families a relationship
 // target_type may name. The walk is source based (go/parser, no type

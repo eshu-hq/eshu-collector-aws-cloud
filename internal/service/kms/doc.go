@@ -12,7 +12,7 @@
 // normalized, derived aws_resource_policy_permission fact per key-policy
 // statement (effect, normalized action/resource patterns, condition
 // key/operator NAMES, and derived grantee principal facts) — the resource-side analog of
-// aws_iam_permission (PR4b of #1134).
+// aws_iam_permission.
 //
 // It does not call cryptographic operations (Encrypt, Decrypt,
 // GenerateDataKey, Sign, Verify, ReEncrypt, GenerateMac, VerifyMac,

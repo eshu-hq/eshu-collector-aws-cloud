@@ -2,7 +2,7 @@
 // Copyright (c) 2025-2026 eshu-hq
 
 // Package catalog holds the AWS service-category constant families for the
-// #6696 collector consolidation: Service*, ResourceType*, and Relationship*
+// Consolidated Service*, ResourceType*, and Relationship*
 // string constants grouped by service category, consolidated verbatim out of
 // the flat constants_<service>.go files in the awscloud root.
 //

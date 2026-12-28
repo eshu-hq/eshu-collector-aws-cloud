@@ -18,7 +18,7 @@ import (
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
 )
 
-// The host-owned scope cursor (eshu-hq/eshu#13386) is a Class D
+// The host-owned scope cursor is a Class D
 // typed-evidence digest cursor here: every claim still runs the full
 // bounded collection, and the cursor value is ScopeCursorDigest over the
 // whole emitted fact stream. A clean complete claim whose digest equals a
@@ -26,8 +26,8 @@ import (
 // delta-hint consumer and no partial-slice complete: the host treats a
 // non-Git complete as a full snapshot.
 //
-// Ruling (arbiter-eshu, 2026-12-27, amending Wave 0 Decision 4): a result
-// that commits but is not clean advances to collector.ScopeCursorUnconfirmed
+// Note: a result that commits but is not clean advances to
+// collector.ScopeCursorUnconfirmed
 // instead of holding, because a hold leaves the previous clean digest
 // stored against a generation (with host carry-forward rows) that is no
 // longer active, and a later clean claim with that digest would wrongly

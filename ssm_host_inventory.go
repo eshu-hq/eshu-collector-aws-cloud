@@ -14,8 +14,7 @@ import (
 	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
 )
 
-// SSM host inventory fact kinds (eshu-hq/eshu#9557, typed contracts
-// eshu-hq/eshu#9556, accepted record #9302). These are observations, not
+// SSM host inventory fact kinds and typed contracts. These are observations, not
 // package findings: no vulnerability verdict, no supply-chain impact, no
 // PURL, and no image digest. Payloads encode through eshu-sdk/factschema.
 const (
@@ -251,7 +250,7 @@ func NewSSMHostApplicationFact(obs SSMHostApplicationObservation) (sdk.Fact, err
 // so a value here with that provenance is a contract violation; and an
 // inventory observation without one has no dated capture to supersede on,
 // so it is rejected here instead of failing later in fact building. This is
-// deliberately stricter than ValidateSSMHostPlatformProvenance in the #9556
+// deliberately stricter than ValidateSSMHostPlatformProvenance in the SDK
 // contracts, which rejects only the DescribeInstanceInformation direction.
 // The emitter calls it before building platform facts. hasCaptureTime
 // reports whether the observation carries any capture-time value.
