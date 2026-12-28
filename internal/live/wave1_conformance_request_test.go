@@ -26,6 +26,8 @@ var wave1CoreKinds = []string{
 	collector.AWSKindImageReference,
 	collector.AWSKindSecurityGroupRule,
 	collector.AWSKindIAMPermission,
+	collector.AWSKindIAMPrincipal,
+	collector.AWSKindIAMTrustPolicy,
 	collector.AWSKindResourcePolicyPermission,
 	collector.AWSKindWarning,
 	collector.AWSKindServiceAttempt,

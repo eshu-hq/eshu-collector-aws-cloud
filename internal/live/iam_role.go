@@ -77,6 +77,12 @@ func listIAMRoleRecords(ctx context.Context, client iamRoleAPI, region string, i
 				denials = append(denials, denial.denials...)
 			}
 			row.IAMPermissionStatements = iamPermissionObservations(row.Resource.ARN, iamPrincipalTypeRole, statements)
+			rolePath := strings.TrimSpace(aws.ToString(effective.Path))
+			if rolePath == "" {
+				rolePath = strings.TrimSpace(aws.ToString(listed.Path))
+			}
+			row.IAMPrincipals = []collector.IAMPrincipalObservation{iamRolePrincipalObservation(row.Resource.ARN, name, rolePath)}
+			row.IAMTrustPolicies = iamRoleTrustPolicyObservations(row.Resource.ARN, statements)
 			rows = append(rows, row)
 		}
 	}

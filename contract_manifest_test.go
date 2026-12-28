@@ -20,6 +20,8 @@ var wave0CoreKinds = []string{
 	AWSKindImageReference,
 	AWSKindSecurityGroupRule,
 	AWSKindIAMPermission,
+	AWSKindIAMPrincipal,
+	AWSKindIAMTrustPolicy,
 	AWSKindResourcePolicyPermission,
 	AWSKindWarning,
 	AWSKindServiceAttempt,

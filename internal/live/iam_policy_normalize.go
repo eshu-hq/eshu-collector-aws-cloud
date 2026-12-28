@@ -14,13 +14,12 @@ import (
 )
 
 // This file ports the in-tree awssdk policy_normalize.go statement
-// projection verbatim: identifiers and patterns only (effect, SID,
-// action/resource strings, condition key/operator names). The raw JSON body
-// is parsed and discarded; condition values are never retained. One
-// deliberate omission: the in-tree web-identity subject fingerprints have no
-// carrier on IAMPermissionObservation and no posture seam in this module, so
-// trust statements keep only the assume principals. The emitted trust
-// principal identities already cover that evidence via trust_principals.
+// projection: identifiers and patterns only (effect, SID, action/resource
+// strings, condition key/operator names). The raw JSON body is parsed and
+// discarded; condition values are never retained. Trust statements also
+// carry web-identity subject fingerprints (iam_web_identity.go) so the
+// aws_iam_trust_policy fact can prove an exact IRSA subject without storing
+// the subject itself.
 
 // normalizeIAMPolicyDocument parses one IAM identity policy document (inline
 // or attached managed) into normalized, metadata-only PolicyStatement values.
@@ -140,13 +139,18 @@ func normalizeIAMTrustStatement(statement map[string]any) (iamservice.PolicyStat
 	if effect == "" {
 		return iamservice.PolicyStatement{}, false
 	}
+	assumePrincipals := iamTrustStatementPrincipals(statement["Principal"])
+	fingerprints, wildcard := iamWebIdentitySubjectSummary(statement, assumePrincipals)
 	return iamservice.PolicyStatement{
-		Source:             iamservice.PolicySourceTrust,
-		Effect:             effect,
-		Actions:            iamStringList(statement["Action"]),
-		ConditionKeys:      iamConditionKeys(statement["Condition"]),
-		ConditionOperators: iamConditionOperators(statement["Condition"]),
-		AssumePrincipals:   iamTrustStatementPrincipals(statement["Principal"]),
+		Source:                         iamservice.PolicySourceTrust,
+		StatementSID:                   iamStringField(statement["Sid"]),
+		Effect:                         effect,
+		Actions:                        iamStringList(statement["Action"]),
+		ConditionKeys:                  iamConditionKeys(statement["Condition"]),
+		ConditionOperators:             iamConditionOperators(statement["Condition"]),
+		AssumePrincipals:               assumePrincipals,
+		WebIdentitySubjectFingerprints: fingerprints,
+		WebIdentitySubjectWildcard:     wildcard,
 	}, true
 }
 

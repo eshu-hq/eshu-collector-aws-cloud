@@ -4,7 +4,7 @@ metadata:
   id: collector-aws-cloud
   name: AWS Cloud collector
   publisher: eshu-hq
-  version: 0.3.0
+  version: 0.3.1
 spec:
   # The floor must be the first core release that decodes the additive
   # top-level "cursor" result field (host scope cursor, eshu-hq/eshu#13386).
@@ -78,6 +78,18 @@ spec:
         - reported
     - kind: aws_iam_permission
       payloadSchemaRef: aws_iam_permission
+      schemaVersions:
+        - 1.0.0
+      sourceConfidence:
+        - reported
+    - kind: aws_iam_principal
+      payloadSchemaRef: aws_iam_principal
+      schemaVersions:
+        - 1.0.0
+      sourceConfidence:
+        - reported
+    - kind: aws_iam_trust_policy
+      payloadSchemaRef: aws_iam_trust_policy
       schemaVersions:
         - 1.0.0
       sourceConfidence:
