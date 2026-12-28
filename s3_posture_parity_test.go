@@ -16,8 +16,10 @@ import (
 // bucket (go/internal/collector/awscloud/source_parity_8852_test.go,
 // parity8852S3PostureKey). The already-ported satellite builder must
 // reproduce it byte for byte from the same fixture section. Re-derivation
-// recipe (oracle commit, command, fixture hash):
-// the vendored parity fixture pack.
+// recipe (oracle commit, command, fixture hash): commit b0371c05d5; from go/
+// run `go test ./internal/collector/awscloud/ -run TestParity8852S3PostureContract -count=1 -v`;
+// fixture testdata/8852-parity-awscloud.json
+// (sha256:fe77f10c35f00fbcd58618d5fbbcbe7d41bde9335d3afa4b24405bca8a3e1cef).
 const frozenS3BucketPostureKey = "97ae4a36aa7fd60adc765e7c66a0dbd17321d6f5f17a7c537010d860ac6f8815"
 
 func TestS3BucketPostureFactSharedFixtureParity(t *testing.T) {

@@ -13,8 +13,10 @@ import (
 // frozenEC2InstancePostureKey is the in-tree stable key for the Wave 0
 // fixture instance (testdata/wave0-specialty-parity.json, ec2_posture
 // section), executed through the in-tree NewEC2InstancePostureEnvelope.
-// Re-derivation recipe (oracle commit, builder, fixture hash):
-// the vendored parity fixture pack.
+// Re-derivation recipe (oracle commit, builder, fixture hash): commit
+// b0371c05d5, builder NewEC2InstancePostureEnvelope over
+// testdata/wave0-specialty-parity.json
+// (sha256:45a8aaf3efcbc0b09282f5debac1474f30c2f7d12769a399e85ae809f80ebe76).
 const frozenEC2InstancePostureKey = "1d55bc572f6f73fa02e8c9ae08da14dec300825d4a8c52dbbcfe8bc894a86786"
 
 func ec2PostureParityObservation(t *testing.T) EC2InstancePostureObservation {

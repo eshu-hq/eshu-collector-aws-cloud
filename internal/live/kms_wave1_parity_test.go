@@ -19,8 +19,11 @@ import (
 // path (stubbed KMS API: ListKeys plus DescribeKey, ListAliases, ListGrants,
 // ListResourceTags, GetKeyRotationStatus, and ListKeyPolicies) and converts
 // records to facts exactly as CollectReport does.
-// Oracle keys come from the in-tree scan; the re-derivation recipe is in
-// the vendored parity fixture pack.
+// Oracle keys come from the in-tree scan (commit
+// b0371c05d54ab19fd03c848d509e55fc506ea81a; from go/ run
+// `go test ./internal/collector/awscloud/service/kms/ -run 'TestZZWave1KMSOracle' -count=1 -v`
+// over testdata/wave1-kms-parity.json,
+// sha256:6252c04d301c97eef1caa0587a8a03cb2488b0697ac031b98889f13ae71bf5de).
 func TestWave1KMSParityAgainstInTreeOracle(t *testing.T) {
 	t.Parallel()
 

@@ -21,8 +21,10 @@ import (
 // path (stubbed ECR API: DescribeRepositories plus per-repository
 // ListTagsForResource, DescribeImages, and GetLifecyclePolicy) and converts
 // records to facts exactly as CollectReport does. Oracle keys come from the
-// in-tree scan; the re-derivation recipe is in
-// the vendored parity fixture pack.
+// in-tree scan (commit b0371c05d5; from go/ run
+// `go test ./internal/collector/awscloud/service/ecr/ -run 'TestZZWave1ECROracle' -count=1 -v`
+// over testdata/wave1-ecr-parity.json,
+// sha256:b18a7ff3cb29539870afdab58065c364caee7e979805043b7658c9c83b561340).
 func TestWave1ECRParityAgainstInTreeOracle(t *testing.T) {
 	t.Parallel()
 

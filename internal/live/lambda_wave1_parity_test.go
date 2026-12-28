@@ -21,8 +21,10 @@ import (
 // production listLambda path (stubbed Lambda API: ListFunctions plus per
 // function GetFunction, ListAliases, ListEventSourceMappings) and converts
 // records to facts exactly as CollectReport does. Oracle keys come from the
-// in-tree scan; the re-derivation recipe is in
-// the vendored parity fixture pack.
+// in-tree scan (commit b0371c05d5; from go/ run
+// `go test ./internal/collector/awscloud/service/lambda/ -run 'TestZZWave1LambdaOracle' -count=1 -v`
+// over testdata/wave1-lambda-parity.json,
+// sha256:cb5ffa829a19ff4aec80e58f3d2f69178bdc24cf6646e4f51afbd31fb2640d29).
 func TestWave1LambdaParityAgainstInTreeOracle(t *testing.T) {
 	t.Parallel()
 

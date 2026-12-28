@@ -13,8 +13,10 @@ import (
 // frozenS3ExternalPrincipalGrantKey is the in-tree stable key for the Wave 0
 // fixture grant (testdata/wave0-specialty-parity.json, s3_grant section),
 // executed through the in-tree NewS3ExternalPrincipalGrantEnvelope.
-// Re-derivation recipe (oracle commit, builder, fixture hash):
-// the vendored parity fixture pack.
+// Re-derivation recipe (oracle commit, builder, fixture hash): commit
+// b0371c05d5, builder NewS3ExternalPrincipalGrantEnvelope over
+// testdata/wave0-specialty-parity.json
+// (sha256:45a8aaf3efcbc0b09282f5debac1474f30c2f7d12769a399e85ae809f80ebe76).
 const frozenS3ExternalPrincipalGrantKey = "57587047141fa905775f6adc563cd54d35cd4df4a8e74dada0cacfa8417fc3eb"
 
 func s3GrantParityObservation(t *testing.T) S3ExternalPrincipalGrantObservation {

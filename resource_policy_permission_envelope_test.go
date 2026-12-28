@@ -16,7 +16,9 @@ import (
 // fixture statement (testdata/wave0-specialty-parity.json, resource_policy
 // section), executed through the in-tree
 // NewResourcePolicyPermissionEnvelope. Re-derivation recipe (oracle commit,
-// builder, fixture hash): the vendored parity fixture pack.
+// builder, fixture hash): commit b0371c05d5, builder
+// NewResourcePolicyPermissionEnvelope over testdata/wave0-specialty-parity.json
+// (sha256:45a8aaf3efcbc0b09282f5debac1474f30c2f7d12769a399e85ae809f80ebe76).
 const frozenResourcePolicyPermissionKey = "6c5e4d83954ab445f141894167859aea185d9d46e930072f0912355aa4ba820c"
 
 func resourcePolicyParityObservation(t *testing.T) ResourcePolicyPermissionObservation {

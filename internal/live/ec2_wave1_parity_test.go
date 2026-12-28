@@ -14,9 +14,12 @@ import (
 // relationship emission to the in-tree oracle keys: every aws_resource and
 // aws_relationship fact the in-tree Scanner.Scan derives for the shared
 // fixture (testdata/wave1-ec2-parity.json) has a satellite twin with the
-// identical stable key. Oracle keys come from the in-tree scan; the
-// re-derivation recipe is in the vendored parity fixture pack, the vendored
-// oracle output is testdata/wave1-ec2-oracle.txt, and
+// identical stable key. Oracle keys come from the in-tree scan (commit
+// 6ca3ad9294e2b001583da6f3b50b8161e0a80006; from go/ run
+// `go test ./internal/collector/awscloud/service/ec2/ -run 'TestZZWave1Oracle' -count=1 -v`
+// over testdata/wave1-ec2-parity.json,
+// sha256:b996ce9ba05937e784ce66e5865ba3dec3327d1d5fd6090d5940e556eab2ed0b); the
+// vendored oracle output is testdata/wave1-ec2-oracle.txt, and
 // TestWave1EC2OracleOutputMatchesFrozenKeys pins the 21 keys below to it.
 // The companion gap test covers the four posture facts.
 func TestWave1EC2ExistingParityAgainstInTreeOracle(t *testing.T) {

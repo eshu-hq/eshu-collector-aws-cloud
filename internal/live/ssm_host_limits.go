@@ -9,14 +9,13 @@ import (
 	"time"
 )
 
-// Arbiter ceilings for bounded SSM host inventory collection (eshu-hq/eshu
-// SSM host inventory ceilings measured on a 2-node captured cohort:
-// target A 1310 entries over 27 pages at ~459 B/entry and ~22.3 KB/page).
+// Bounded SSM host inventory ceilings measured on a 2-node captured cohort
+// (target A: 1310 entries over 27 pages at ~459 B/entry and ~22.3 KB/page).
 // Configured limits must not exceed these ceilings without a new
 // measurement; a capture exceeding any ceiling is partial/unknown, never
-// truncated-and-superseding. These mirror sdk/go/collector in eshu-hq/eshu:
-// reconcile against that package when the collector SDK release
-// ships these helpers instead of vendoring a second copy.
+// truncated-and-superseding. These mirror the collector SDK contracts;
+// reconcile against that package when the collector SDK release ships
+// these helpers instead of vendoring a second copy.
 const (
 	// SSMHostInventoryMaxEntriesPerHostPerCapture caps the application
 	// entries admitted for one host in one capture (~3.8x the observed
