@@ -17,7 +17,10 @@ import (
 // record (go/internal/collector/awscloud/source_parity_8852_test.go,
 // parity8852DNSRecordKey). The satellite seam must reproduce it byte for
 // byte from the same fixture section. Re-derivation recipe (oracle commit,
-// command, fixture hash): docs/internal/stable-key-provenance.md.
+// command, fixture hash): commit b0371c05d5; from go/ run
+// `go test ./internal/collector/awscloud/ -run TestParity8852DNSRecordContract -count=1 -v`;
+// fixture testdata/8852-parity-awscloud.json
+// (sha256:fe77f10c35f00fbcd58618d5fbbcbe7d41bde9335d3afa4b24405bca8a3e1cef).
 const frozenDNSRecordKey = "5bd39ab9188007203e5eed1bd57eac7bfcc6cfb8ee5a86b6cdea2a64e09983e6"
 
 type dnsParityFixture struct {

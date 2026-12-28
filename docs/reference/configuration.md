@@ -98,9 +98,9 @@ values are refused.
 
 Every claim still runs the full collection. The cursor only lets a claim
 that found nothing new report `unchanged` with no facts instead of sending
-the same snapshot again (eshu-hq/eshu#13386). Core `v0.1.0` rejects the
+the same snapshot again. Core `v0.1.0` rejects the
 `cursor` field on results, so the manifest floor is `0.1.1`, on the
-assumption that the next core release is the first to carry #13386.
+assumption that the next core release is the first to carry it.
 
 - The cursor value is a SHA-256 over every fact the claim emits, ignoring
   only `observed_at` and the generation ID. A tag, attribute, or posture
@@ -175,8 +175,8 @@ Services never started get the same warning with
 `error_code: "ClaimBudgetExhausted"`. Both warnings carry
 `attributes.effect: "loader-failed"`, the effect core's carry-forward
 looks for, so a service that went unread this cycle keeps its previous
-facts. That carry-forward needs an Eshu core that includes
-[eshu-hq/eshu#12471](https://github.com/eshu-hq/eshu/issues/12471). With an
+facts. That carry-forward needs an Eshu core that supports `loader-failed`
+carry-forward. With an
 older core, the partial generation retracts the previous facts for the
 services it could not read. If nothing was read, the claim still fails.
 

@@ -124,8 +124,8 @@ type UserGroup struct {
 	Tags    map[string]string
 }
 
-// SnapshotMetadata is the scanner-owned ElastiCache snapshot model. Per issue
-// #713 the scanner must persist name, source, and status only; node snapshot
+// SnapshotMetadata is the scanner-owned ElastiCache snapshot model. The
+// scanner must persist name, source, and status only; node snapshot
 // detail, engine version, KMS keys, and AUTH token state stay outside the
 // type by design.
 type SnapshotMetadata struct {

@@ -20,9 +20,11 @@ import (
 // in-tree oracle keys: every aws_dns_record fact the in-tree Scanner.Scan
 // derives for the shared fixture (testdata/wave1-route53-parity.json) has a
 // satellite twin with the identical stable key. Oracle keys come from the
-// in-tree scan; the re-derivation recipe is in
-// docs/internal/stable-key-provenance.md, the vendored oracle output is
-// testdata/wave1-route53-oracle.txt, and
+// in-tree scan (origin/main; run
+// `go run ./dnsoverifier testdata/wave1-route53-parity.json` over
+// testdata/wave1-route53-parity.json,
+// sha256:ecee1870a92436ca0fac4ab47d7b46c8a309eebb237b82a3f5fc6307314891b2); the
+// vendored oracle output is testdata/wave1-route53-oracle.txt, and
 // TestWave1Route53OracleOutputMatchesFrozenKeys pins the 7 lines below to
 // it. The hosted-zone resource envelope is out of scope: the satellite keeps
 // the zone as a transitional record while the in-tree scan emits a resource

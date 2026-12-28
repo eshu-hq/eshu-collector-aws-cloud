@@ -17,7 +17,10 @@ import (
 // statement (go/internal/collector/awscloud/source_parity_8852_test.go,
 // parity8852IAMPermissionKey). The satellite seam must reproduce it byte for
 // byte from the same fixture section. Re-derivation recipe (oracle commit,
-// command, fixture hash): docs/internal/stable-key-provenance.md.
+// command, fixture hash): commit b0371c05d5; from go/ run
+// `go test ./internal/collector/awscloud/ -run TestParity8852IAMPermissionContract -count=1 -v`;
+// fixture testdata/8852-parity-awscloud.json
+// (sha256:fe77f10c35f00fbcd58618d5fbbcbe7d41bde9335d3afa4b24405bca8a3e1cef).
 const frozenIAMPermissionKey = "147e19d094eb81dd4587b18c1e86bb1358ab5d6d7f8367fd75982bf6aac291ab"
 
 type iamParityFixture struct {

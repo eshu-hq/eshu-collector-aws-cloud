@@ -9,14 +9,13 @@ import (
 	"time"
 )
 
-// Arbiter ceilings for bounded SSM host inventory collection (eshu-hq/eshu
-// #9302, arbiter ACCEPT 2026-10-29, measured on the 2-node captured cohort:
-// target A 1310 entries over 27 pages at ~459 B/entry and ~22.3 KB/page).
+// Bounded SSM host inventory ceilings measured on a 2-node captured cohort
+// (target A: 1310 entries over 27 pages at ~459 B/entry and ~22.3 KB/page).
 // Configured limits must not exceed these ceilings without a new
 // measurement; a capture exceeding any ceiling is partial/unknown, never
-// truncated-and-superseding. These mirror sdk/go/collector in eshu-hq/eshu
-// (#9556): reconcile against that package when the collector SDK release
-// ships these helpers instead of vendoring a second copy.
+// truncated-and-superseding. These mirror the collector SDK contracts;
+// reconcile against that package when the collector SDK release ships
+// these helpers instead of vendoring a second copy.
 const (
 	// SSMHostInventoryMaxEntriesPerHostPerCapture caps the application
 	// entries admitted for one host in one capture (~3.8x the observed
@@ -45,7 +44,7 @@ const (
 // SSMHostInventoryLimits is the explicit deployment configuration for
 // bounded SSM host inventory collection. Every field is required: missing
 // limits fail configuration closed, and bounded resource fields must sit
-// within the arbiter ceilings above. The host set is an explicit
+// within the hard ceilings above. The host set is an explicit
 // configured target list with no unlimited default.
 type SSMHostInventoryLimits struct {
 	// MaxHostsPerPoll caps the managed nodes polled in one collection
@@ -116,7 +115,7 @@ type SSMHostInventoryLimits struct {
 	// Required non-empty: a stream whose type sits outside this set is
 	// partial and never supersedes, so foreign rows cannot become
 	// observations of this poll's kind. There is no permissive default.
-	// It mirrors SSMHostInventoryLimits.AllowedSourceTypes in the #9556
+	// It mirrors SSMHostInventoryLimits.AllowedSourceTypes in the SDK
 	// contracts; reconcile against the collector SDK release when it
 	// ships those helpers instead of vendoring a second copy.
 	AllowedSourceTypes []string
@@ -124,7 +123,7 @@ type SSMHostInventoryLimits struct {
 
 // Validate fails closed unless every limit is explicitly configured,
 // freshness bounds cohere with the capture interval, and bounded resource
-// fields sit within the arbiter ceilings.
+// fields sit within the hard ceilings.
 func (l SSMHostInventoryLimits) Validate() error {
 	if l.MaxHostsPerPoll <= 0 {
 		return fmt.Errorf("ssm host inventory: max hosts per poll must be positive")

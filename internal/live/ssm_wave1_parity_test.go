@@ -22,8 +22,10 @@ import (
 // path (stubbed SSM API: DescribeParameters plus the bulk tagging-API page
 // carrying the fixture tags, zero ListTagsForResource calls) and converts
 // records to facts exactly as CollectReport does. Oracle keys come from the
-// in-tree scan; the re-derivation recipe is in
-// docs/internal/stable-key-provenance.md.
+// in-tree scan (commit b0371c05d5; from go/ run
+// `go test ./internal/collector/awscloud/service/ssm/ -run 'TestZZWave1SSMOracle' -count=1 -v`
+// over testdata/wave1-ssm-parity.json,
+// sha256:b38444ecffcd1e0442d402434cd9963ab7c98f29477d0a471010a72bcd765914).
 func TestWave1SSMParityAgainstInTreeOracle(t *testing.T) {
 	t.Parallel()
 

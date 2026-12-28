@@ -88,7 +88,7 @@ func specialtyFact(kind, stableKey string, boundary Boundary, sourceURI, recordI
 	}, nil
 }
 
-// specialtyContractDeclarations returns the Wave 0 specialty-kind Contract
+// specialtyContractDeclarations returns the specialty-kind Contract
 // entries: every seamed kind at schema 1.0.0 with reported confidence. It
 // lives here (not in collector.go) to keep the root file under the 500-line
 // file cap; contract_manifest_test.go locks the full set.

@@ -19,7 +19,7 @@ import (
 // evidence: one fact per attempted service-region in this generation.
 // Unlike AppendLiveWarnings it appends on ResultComplete as well as
 // ResultPartial, because a clean empty collection (for example GuardDuty
-// with zero detectors) is complete and still must prove it ran (#12522).
+// with zero detectors) is complete and still must prove it ran.
 func AppendLiveServiceAttempts(result sdk.Result, attempts []ServiceAttemptObservation, sourceURI string, limits ResourceUse) (sdk.Result, error) {
 	if result.State != sdk.ResultComplete && result.State != sdk.ResultPartial {
 		return result, nil

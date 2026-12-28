@@ -13,8 +13,10 @@ import (
 // frozenRDSInstancePostureKey is the in-tree stable key for the Wave 0
 // fixture database (testdata/wave0-specialty-parity.json, rds_posture
 // section), executed through the in-tree NewRDSInstancePostureEnvelope.
-// Re-derivation recipe (oracle commit, builder, fixture hash):
-// docs/internal/stable-key-provenance.md.
+// Re-derivation recipe (oracle commit, builder, fixture hash): commit
+// b0371c05d5, builder NewRDSInstancePostureEnvelope over
+// testdata/wave0-specialty-parity.json
+// (sha256:45a8aaf3efcbc0b09282f5debac1474f30c2f7d12769a399e85ae809f80ebe76).
 const frozenRDSInstancePostureKey = "99c0f021f1f7c26cd2598a915047ead7c55b72245cdee807b67f75d71c537d6d"
 
 func rdsPostureParityObservation(t *testing.T) RDSPostureObservation {

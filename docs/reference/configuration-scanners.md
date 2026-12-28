@@ -165,9 +165,8 @@ request is the unfiltered active findings of the account, and it never emits
 raw findings.
 
 On the largest accounts one claim cannot hold the whole posture, so the
-read runs as a posture cycle
-([#108](https://github.com/eshu-hq/eshu-collector-aws-cloud/issues/108),
-fixed): shards of region (alphabetical) by coverage resource type
+read runs as a posture cycle:
+shards of region (alphabetical) by coverage resource type
 (`AWS_EC2_INSTANCE`, `AWS_ECR_CONTAINER_IMAGE`, `AWS_LAMBDA_FUNCTION`,
 `MACHINE_IMAGE`) read in order, each request filtered to the account and
 that one type, taking covered resources in sorted resource-key order after
@@ -254,8 +253,7 @@ denied or capped shard so later regions still advance (the shard retries
 on the next cycle).
 
 Eshu core treats `posture-truncated` as "keep this region's earlier posture
-for the resources this claim did not reach"
-([eshu-hq/eshu#12540](https://github.com/eshu-hq/eshu/issues/12540)). With a
+for the resources this claim did not reach". With a
 core that does not, a truncated read retracts the posture of the resources
 it did not reach. Core expires carried rows after
 `ESHU_AWS_CARRY_FORWARD_MAX_AGE`. The record-budget safety-net cut is
@@ -266,8 +264,7 @@ the same tail resources on every claim: each slice advances the watermark,
 so every covered resource is refreshed within a bounded number of claims
 (the `posture cycle` log line's `claims_in_cycle` and
 `oldest_row_age_seconds` say how long a full pass is taking; keep the
-oldest age well under `ESHU_AWS_CARRY_FORWARD_MAX_AGE`)
-([#108](https://github.com/eshu-hq/eshu-collector-aws-cloud/issues/108)).
+oldest age well under `ESHU_AWS_CARRY_FORWARD_MAX_AGE`).
 
 ## SSM host inventory
 
@@ -277,8 +274,7 @@ Parameter Store metadata and nothing about managed nodes. Add
 you name, the installed-application inventory (`aws_ssm_host_application`)
 and the platform observation (`aws_ssm_host_platform`).
 
-There is no fleet discovery. The accepted design record
-([eshu-hq/eshu#9302](https://github.com/eshu-hq/eshu/issues/9302)) binds
+There is no fleet discovery. The contract binds
 collection to an explicit target list that fails closed, so the collector
 polls exactly the instance IDs you configure and nothing else. Selecting the
 service without the block, or with any field missing, fails the claim before

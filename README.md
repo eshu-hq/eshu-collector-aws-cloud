@@ -70,6 +70,24 @@ See the complete least-privilege read-only IAM policy document and
 service-by-service action matrix in
 [docs/reference/iam-readonly-policy.md](docs/reference/iam-readonly-policy.md).
 
+```mermaid
+flowchart LR
+    Cred["Ambient AWS chain"] --> STS["sts:GetCallerIdentity / AssumeRole"]
+    STS -->|"Account match?"| Check{"Verified"}
+    Check -->|"no"| Deny["Fail closed"]
+    Check -->|"yes"| Read["Read allowed_services"]
+    Read -->|"AccessDenied"| Warn["aws_warning (partial)"]
+    Read -->|"ok"| Out["Emit facts"]
+```
+
+### Live services vs. `internal/service/`
+
+`allowed_services` exposes the **30 live-collected AWS services** listed
+in `internal/live/config.go` (`SupportedServices`). The 128 subdirectories
+under `internal/service/` hold modular per-service models, parsers, and
+helpers shared across those live scanners, specialty fact builders, and
+offline extraction.
+
 ## Environment variables
 
 Every environment variable read directly by the collector binary or
@@ -110,11 +128,11 @@ and re-invokes with the continuation cursor if more pages remain.
 | [docs/reference/configuration.md](docs/reference/configuration.md) | Config fields, env vars, credentials, retries, allowlists, and limits |
 | [docs/reference/configuration-scanners.md](docs/reference/configuration-scanners.md) | Delegated-admin findings, Inspector v2 posture cycles, SSM host inventory, and CloudTrail lookup |
 | [docs/reference/facts.md](docs/reference/facts.md) | Every emitted fact kind, mirroring `manifest.yaml` |
-| [docs/concepts/README.md](docs/concepts/README.md) | The claim contract, denial handling, and security boundaries |
-| [docs/guides/operate.md](docs/guides/operate.md) | Container build, health lines, structured logs, and rotation |
+| [docs/concepts/contracts.md](docs/concepts/contracts.md) | The claim contract and denial handling |
+| [docs/concepts/boundaries.md](docs/concepts/boundaries.md) | Security boundaries (metadata-only, read-only, no storage) |
+| [docs/guides/operate.md](docs/guides/operate.md) | Container build, health lines, structured logs, rotation, and releasing |
 | [docs/guides/troubleshoot.md](docs/guides/troubleshoot.md) | Common claim, STS, timeout, and partial-result failures |
 | [docs/guides/seed.md](docs/guides/seed.md) | Seeding the binary/manifest and producer grants |
-| [docs/guides/release.md](docs/guides/release.md) | Versioning, tagging, and digest pinning |
 | [docs/architecture/README.md](docs/architecture/README.md) | Where this collector sits in Eshu |
 | [docs/diagrams/README.md](docs/diagrams/README.md) | Architecture and claim-lifecycle diagrams with text versions |
 | [docs/decisions/ADR-0001-collect-once-paged-emission.md](docs/decisions/ADR-0001-collect-once-paged-emission.md) | ADR-0001: collect-once paged emission for large walks |
@@ -131,7 +149,7 @@ and re-invokes with the continuation cursor if more pages remain.
 - [eshu](https://github.com/eshu-hq/eshu): Eshu core (claims, storage,
   reducer, query surface). Manifest declares compatibility with core
   `>=0.1.1 <0.2.0`. Core `v0.1.0` rejects the host scope cursor
-  (eshu-hq/eshu#13386) on results; the `0.1.1` floor assumes the next core
+  on results; the `0.1.1` floor assumes the next core
   release is the first to carry it. No such tag exists yet.
 - [Collector Authoring Guide](https://github.com/eshu-hq/eshu/blob/main/docs/public/guides/collector-authoring.md)
   and [Community Extension Authoring](https://github.com/eshu-hq/eshu/blob/main/docs/public/extend/community-extension-authoring.md):

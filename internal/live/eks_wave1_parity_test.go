@@ -17,8 +17,10 @@ import (
 // with the identical stable key. The test drives the full production listEKS
 // path (stubbed EKS/IAM APIs, real OIDC matching, membership edges) and
 // converts records to facts exactly as CollectReport does. Oracle keys come
-// from the in-tree scan; the re-derivation recipe is in
-// docs/internal/stable-key-provenance.md.
+// from the in-tree scan (commit 6ca3ad9294e2b001583da6f3b50b8161e0a80006; from
+// go/ run `go test ./internal/collector/awscloud/service/eks/ -run 'TestZZWave1EKSOracle' -count=1 -v`
+// over testdata/wave1-eks-parity.json,
+// sha256:e7755c553bb27e41d8f435129e127fc586cdb4cd259c9003bca95e3678e60efd).
 func TestWave1EKSParityAgainstInTreeOracle(t *testing.T) {
 	t.Parallel()
 

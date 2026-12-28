@@ -16,12 +16,11 @@ review the IAM policy and configuration reference.
 | [Configuration](reference/configuration.md) | Config fields, env vars, credentials, retries, and limits |
 | [Scanner configuration](reference/configuration-scanners.md) | Delegated-admin findings, Inspector v2 posture cycles, SSM host inventory, and CloudTrail lookup |
 | [Facts](reference/facts.md) | Every emitted fact kind, mirroring `manifest.yaml` |
-| [Reference index](reference/README.md) | Configuration, facts, and IAM policy reference index |
-| [Concepts](concepts/README.md) | The claim contract, denial handling, and security boundaries |
-| [Operate](guides/operate.md) | Building the image and reading health lines, logs, and statuses |
+| [Contracts](concepts/contracts.md) | The claim contract and denial handling |
+| [Boundaries](concepts/boundaries.md) | Security boundaries (metadata-only, read-only, no storage) |
+| [Operate](guides/operate.md) | Building the image, reading health lines/logs, rotation, and releasing |
 | [Troubleshoot](guides/troubleshoot.md) | Diagnosing config, STS, partial-result, and timeout issues |
 | [Seed](guides/seed.md) | Seeding the collector binary/manifest and producer grants |
-| [Release](guides/release.md) | Cutting a version tag and re-pinning digests |
 | [Architecture](architecture/README.md) | Where this collector sits in Eshu |
 | [Diagrams](diagrams/README.md) | Every diagram, with captions and text versions |
 | [ADR-0001](decisions/ADR-0001-collect-once-paged-emission.md) | Collect-once paged emission for large walks |

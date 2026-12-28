@@ -8,7 +8,7 @@
 // ARN carries aws-us-gov / aws-cn. Synthesizing `arn:aws:<service>:...` for a
 // resource in another partition produces an identity that never joins the real
 // resource node, silently dangling the graph edge. This was the recurring defect
-// class behind issue #866 (and the S3 sub-class in #862/#863); the package makes
+// cross-partition ARN errors (including S3); the package makes
 // the contract a test so a new scanner cannot reintroduce it.
 //
 // ScanForHardcodedPartitions AST-walks every non-test Go file under the scanner

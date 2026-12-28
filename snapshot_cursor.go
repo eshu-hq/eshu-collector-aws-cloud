@@ -9,7 +9,7 @@ import (
 )
 
 // CommitWalkCursor is CommitWalk for a claim that carries a host scope
-// cursor update (eshu-hq/eshu#13386). collector-sdk/v1alpha3 forbids a
+// cursor update. collector-sdk/v1alpha3 forbids a
 // cursor on any page but the last, and a resumed final page runs no
 // collection, so the update computed at page zero is persisted in the
 // snapshot and the resume that serves the final page emits it. The update

@@ -57,7 +57,7 @@ var ssmHostInventoryKnownKeys = []string{
 
 // SSMHostInventoryConfig is the parsed ssm_host_inventory activation block:
 // the explicit per-region target lists and every bounded limit the accepted
-// record (eshu-hq/eshu#9302) requires. There is no default for any field and
+// SSM host inventory limits require. There is no default for any field and
 // no discovery of unlisted hosts.
 type SSMHostInventoryConfig struct {
 	// Configured reports that the activation carried the block.

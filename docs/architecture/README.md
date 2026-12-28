@@ -21,7 +21,7 @@ diagram.
   speaking `collector-sdk/v1alpha1` or `v1alpha3` (paged
   results on `v1alpha3`).
 - Manifest compatibility with core `>=0.1.1 <0.2.0`. Core `v0.1.0`
-  rejects the host scope cursor (eshu-hq/eshu#13386); the floor assumes
+  rejects the host scope cursor; the floor assumes
   the next core release is the first to carry it.
   ([manifest.yaml](../../manifest.yaml)).
 - Go `1.26.12` pinned in `go.mod` (module
