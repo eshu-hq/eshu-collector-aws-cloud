@@ -236,15 +236,19 @@ func retryObserverOption(tally *sdkRetryTally, fallbackRegion string) func(*smit
 }
 
 // logSDKRetries emits one structured JSON record per non-zero
-// (service, region, error_class) bucket recorded during a claim. Clean runs
-// with zero retried attempts emit no aws sdk retries records; per-read zero
-// counts remain visible on every service read and posture read line.
+// (service, region, error_class) bucket recorded during a claim and stamps
+// the same tally snapshot into aws_sdk_retries_total with each entry's
+// actual error class. Clean runs with zero retried attempts emit no aws
+// sdk retries records; per-read zero counts remain visible on every
+// service read and posture read line.
 func (c Collector) logSDKRetries(ctx context.Context, accountID string, tally *sdkRetryTally) {
 	if tally == nil {
 		return
 	}
+	entries := tally.snapshot()
+	recordSDKRetriesTelemetry(ctx, entries)
 	logger := c.logger()
-	for _, entry := range tally.snapshot() {
+	for _, entry := range entries {
 		logger.LogAttrs(ctx, slog.LevelWarn, "aws sdk retries",
 			slog.String("account_id", accountID),
 			slog.String("service", entry.Service),

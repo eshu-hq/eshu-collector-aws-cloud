@@ -102,6 +102,10 @@ honored from the AWS SDK v2 configuration:
 | `AWS_RETRY_MODE` | No | `adaptive` | AWS SDK retry mode (`adaptive` or `standard`). Set `standard` to disable adaptive pacing. |
 | `AWS_EC2_METADATA_DISABLED` | No | `false` | Standard AWS SDK flag; set `true` to skip EC2 IMDS probes when credentials come from IRSA, container credentials, or environment variables. |
 
+Telemetry variables (`TRACEPARENT`, `TRACESTATE`, and
+`OTEL_EXPORTER_OTLP_*`) are documented in
+[docs/reference/telemetry.md](docs/reference/telemetry.md#environment-variables).
+
 Standard AWS SDK v2 ambient credential variables (`AWS_REGION`,
 `AWS_ROLE_ARN`, `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_PROFILE`,
 `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`, etc.) are resolved
@@ -128,6 +132,7 @@ and re-invokes with the continuation cursor if more pages remain.
 | [docs/reference/configuration.md](docs/reference/configuration.md) | Config fields, env vars, credentials, retries, allowlists, and limits |
 | [docs/reference/configuration-scanners.md](docs/reference/configuration-scanners.md) | Delegated-admin findings, Inspector v2 posture cycles, SSM host inventory, and CloudTrail lookup |
 | [docs/reference/facts.md](docs/reference/facts.md) | Every emitted fact kind, mirroring `manifest.yaml` |
+| [docs/reference/telemetry.md](docs/reference/telemetry.md) | Metrics, spans, canonical logs, and redaction guarantees |
 | [docs/concepts/contracts.md](docs/concepts/contracts.md) | The claim contract and denial handling |
 | [docs/concepts/boundaries.md](docs/concepts/boundaries.md) | Security boundaries (metadata-only, read-only, no storage) |
 | [docs/guides/operate.md](docs/guides/operate.md) | Container build, health lines, structured logs, rotation, and releasing |
@@ -155,8 +160,9 @@ and re-invokes with the continuation cursor if more pages remain.
   and [Community Extension Authoring](https://github.com/eshu-hq/eshu/blob/main/docs/public/extend/community-extension-authoring.md):
   canonical Eshu collector protocol and extension authoring docs.
 - [eshu-sdk](https://github.com/eshu-hq/eshu-sdk): the collector
-  contract this binary speaks (`eshu-sdk/collector v0.3.0`,
-  `eshu-sdk/factschema v0.2.0` in `go.mod`).
+  contract this binary speaks (`eshu-sdk/collector v0.5.0`,
+  `eshu-sdk/factschema v0.2.0`, `eshu-sdk/otel v0.1.0`, and
+  `eshu-sdk/runtimecontract v0.5.0` in `go.mod`).
 - [eshu-extension-host](https://github.com/eshu-hq/eshu-extension-host):
   standalone host for running component collectors.
 - [eshu-deploy](https://github.com/eshu-hq/eshu-deploy): Helm charts and

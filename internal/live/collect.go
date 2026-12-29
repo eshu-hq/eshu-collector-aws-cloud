@@ -61,7 +61,7 @@ type Collector struct {
 	CloudTrailLookupFactory func(ctx context.Context, cfg aws.Config, accountID, region string) ActivityLookupClient
 	// Logger receives the end-of-pass retry and claim-budget signals and one
 	// record per service-region for the foreign-account findings skipped; nil
-	// selects slog.Default.
+	// discards records so no plain-text default output can leak.
 	Logger *slog.Logger
 }
 

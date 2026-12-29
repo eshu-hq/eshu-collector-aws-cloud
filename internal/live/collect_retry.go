@@ -40,7 +40,7 @@ func (c Collector) logger() *slog.Logger {
 	if c.Logger != nil {
 		return c.Logger
 	}
-	return slog.Default()
+	return discardLogger()
 }
 
 // openRegion resolves, retry-configures, optionally assumes into, and

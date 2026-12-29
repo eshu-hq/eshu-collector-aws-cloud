@@ -240,7 +240,7 @@ func (c Collector) readPostureTailsCycle(ctx context.Context, outcome *Outcome, 
 			cycleAgeSeconds: max(int64(0), int64(now.Sub(plan.cycleStart).Seconds())),
 		}
 		outcome.recordForeignAccountSkips(ctx, config.AccountID, catalog.ServiceInspector2, region, tailByRegion[region].tally)
-		c.logPostureRead(config.AccountID, region, time.Since(state.started), read, int(state.retries.Load()), err)
+		c.logPostureRead(ctx, config.AccountID, region, time.Since(state.started), read, int(state.retries.Load()), err)
 	}
 	if room > 0 {
 		skippedRegions := make(map[string]bool)
@@ -427,7 +427,7 @@ func (c Collector) readPostureTailsCycle(ctx context.Context, outcome *Outcome, 
 		}
 		read.postures = dropForeignAccountPostures(state.acc.observations(now), strings.TrimSpace(readers[region].identity.AccountID), tail.tally)
 		outcome.recordForeignAccountSkips(ctx, config.AccountID, catalog.ServiceInspector2, region, tail.tally)
-		c.logPostureRead(config.AccountID, region, time.Since(state.started), read, int(state.retries.Load()), nil)
+		c.logPostureRead(ctx, config.AccountID, region, time.Since(state.started), read, int(state.retries.Load()), nil)
 		outcome.recordPostureRead(ctx, config, region, read)
 	}
 	return nil

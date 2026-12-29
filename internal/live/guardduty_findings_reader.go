@@ -6,7 +6,6 @@ package live
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -60,7 +59,7 @@ func (r *guardDutyFindingReader) read(ctx context.Context) ([]collector.Security
 	seenDedup := make(map[string]struct{})
 	defer func() {
 		if dropped > 0 {
-			slog.Default().Info("guardduty sample findings dropped client-side",
+			loggerFromContext(ctx).InfoContext(ctx, "guardduty sample findings dropped client-side",
 				"detector_id", r.detectorID, "region", r.region, "dropped", dropped)
 		}
 	}()

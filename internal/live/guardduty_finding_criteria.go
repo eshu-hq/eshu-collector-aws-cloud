@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"math"
 	"strings"
@@ -101,7 +100,7 @@ func (l *guardDutyFindingLister) list(
 	}
 	l.criteria = guardDutyCriteriaWithoutSample(l.criteria)
 	l.fellBack = true
-	slog.Default().Warn("guardduty ListFindings rejected the sample criterion; retrying without it and dropping samples client-side",
+	loggerFromContext(ctx).WarnContext(ctx, "guardduty ListFindings rejected the sample criterion; retrying without it and dropping samples client-side",
 		"detector_id", detectorID, "region", region, "criterion", guardDutySampleCriterion)
 	return client.ListFindings(ctx, input())
 }
