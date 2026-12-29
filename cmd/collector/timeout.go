@@ -43,12 +43,18 @@ func runWithTimeout(work func() (sdk.Result, error), limits collector.ResourceUs
 // wall-time bound and is canceled on every return, so a breached bound stops
 // in-flight AWS reads instead of leaving them running behind the failure.
 func runCollectWithTimeout(work func(context.Context) (sdk.Result, string, error), limits collector.ResourceUse) (sdk.Result, string, error) {
+	return runCollectWithTimeoutContext(context.Background(), work, limits)
+}
+
+// runCollectWithTimeoutContext is runCollectWithTimeout under a parent
+// context, so the bootstrap trace context reaches the collection goroutine.
+func runCollectWithTimeoutContext(parent context.Context, work func(context.Context) (sdk.Result, string, error), limits collector.ResourceUse) (sdk.Result, string, error) {
 	type outcome struct {
 		result sdk.Result
 		digest string
 		err    error
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(limits.ClaimTimeoutSeconds)*time.Second)
+	ctx, cancel := context.WithTimeout(parent, time.Duration(limits.ClaimTimeoutSeconds)*time.Second)
 	defer cancel()
 	done := make(chan outcome, 1)
 	go func() {

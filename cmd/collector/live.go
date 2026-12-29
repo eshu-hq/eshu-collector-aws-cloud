@@ -62,6 +62,9 @@ func claimRotation(claim sdk.Claim, snapshot collector.SnapshotConfig) live.Clai
 // facts instead of the transitional snapshot fact; a previous digest that
 // matches short-circuits to unchanged with no facts.
 func collectLivePlan(ctx context.Context, plan stdioPlan, stderr io.Writer) (sdk.Result, string, error) {
+	if plan.logger != nil {
+		return collectLiveWith(ctx, plan, os.LookupEnv, liveCollectorWithLogger(plan.logger))
+	}
 	return collectLiveWith(ctx, plan, os.LookupEnv, liveCollector(stderr))
 }
 
@@ -69,9 +72,15 @@ func collectLivePlan(ctx context.Context, plan stdioPlan, stderr io.Writer) (sdk
 // records go to stderr, the stream the health line already uses, so stdout
 // stays the single result document.
 func liveCollector(stderr io.Writer) live.Collector {
+	return liveCollectorWithLogger(canonicalLogger(stderr))
+}
+
+// liveCollectorWithLogger wires the canonical bootstrap logger into the
+// live collector; every service-read record carries its canonical schema.
+func liveCollectorWithLogger(logger *slog.Logger) live.Collector {
 	return live.Collector{
 		AssumeRole: live.AssumeScopeRole,
-		Logger:     slog.New(slog.NewJSONHandler(stderr, nil)),
+		Logger:     logger,
 	}
 }
 
@@ -118,7 +127,7 @@ func collectLiveWith(ctx context.Context, plan stdioPlan, lookup func(string) (s
 	if err != nil {
 		return sdk.Result{}, "", err
 	}
-	result, outcomeDigest, err := live.AppendOutcomeFacts(result, outcome, plan.live.SourceURI, plan.live.Limits)
+	result, outcomeDigest, err := live.AppendOutcomeFactsContext(live.ContextWithLogger(collectCtx, reader.Logger), result, outcome, plan.live.SourceURI, plan.live.Limits)
 	if err != nil {
 		return sdk.Result{}, "", err
 	}

@@ -28,6 +28,9 @@ func TestImportBoundaryRejectsCoreAndCrossCollectorImports(t *testing.T) {
 		"github.com/aws/smithy-go",
 		"github.com/eshu-hq/eshu-sdk/collector",
 		"github.com/eshu-hq/eshu-sdk/factschema",
+		"github.com/eshu-hq/eshu-sdk/otel",
+		"github.com/eshu-hq/eshu-sdk/runtimecontract",
+		"go.opentelemetry.io/otel",
 		"gopkg.in/yaml.v3",
 	}
 	violations := []string{}

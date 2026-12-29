@@ -117,7 +117,11 @@ no SSM call. See
 The manifest declares a metrics prefix
 (`eshu_dp_aws_cloud_collector_`), but let's be clear: this
 one-shot binary serves no metrics endpoint. Don't go looking
-for a port to scrape.
+for a port to scrape. Metrics travel in-process and ride the
+result document as `Result.Telemetry` deltas for the host to
+replay, and spans export over OTLP only when an endpoint is
+configured. See [Telemetry](../reference/telemetry.md) for the
+exact series, spans, log schema, and environment variables.
 
 Diagrams live in [diagrams](../diagrams/README.md).
 

@@ -4,9 +4,9 @@
 package live
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"log/slog"
 	"math"
 	"sort"
 	"strings"
@@ -28,6 +28,13 @@ import (
 // reordering an appender changes it and fails the digest test instead of
 // silently shifting what freshness compares.
 func AppendOutcomeFacts(result sdk.Result, outcome Outcome, sourceURI string, limits collector.ResourceUse) (sdk.Result, string, error) {
+	return AppendOutcomeFactsContext(context.Background(), result, outcome, sourceURI, limits)
+}
+
+// AppendOutcomeFactsContext is AppendOutcomeFacts with the caller's
+// context, so its payload-budget warning goes through the canonical
+// logger the command attached instead of any process-default logger.
+func AppendOutcomeFactsContext(ctx context.Context, result sdk.Result, outcome Outcome, sourceURI string, limits collector.ResourceUse) (sdk.Result, string, error) {
 	var err error
 	// Measure posture payloads once more with the claim instance the
 	// appender stamps: a row the collection pass sized without it can land
@@ -47,7 +54,7 @@ func AppendOutcomeFacts(result sdk.Result, outcome Outcome, sourceURI string, li
 		if maxPayloadBytes <= 0 {
 			maxPayloadBytes = collector.DefaultResourceUse().MaxPayloadBytes
 		}
-		slog.Default().Warn("posture rows dropped for the payload budget",
+		loggerFromContext(ctx).WarnContext(ctx, "posture rows dropped for the payload budget",
 			"dropped_rows", droppedPayload, "max_payload_bytes", maxPayloadBytes)
 	}
 	if turnedPartial {

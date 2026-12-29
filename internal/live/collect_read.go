@@ -33,11 +33,13 @@ const (
 // result it records, so a throttled read that is retried never counts twice.
 func (c Collector) readService(ctx context.Context, accountID string, reader regionReader, service, region, pass string, load Loader) (listed []collector.Record, tally *foreignAccountTally, deadlineHit bool, err error) {
 	start := time.Now()
+	spanCtx, span := startServiceReadSpan(ctx, service, region, pass)
 	tally = &foreignAccountTally{}
 	var readRetries atomic.Int64
-	readCtx := contextWithReadRetryCounter(contextWithForeignAccountTally(ctx, tally), &readRetries)
+	readCtx := contextWithReadRetryCounter(contextWithForeignAccountTally(spanCtx, tally), &readRetries)
 	listed, err = load(readCtx, reader.cfg, reader.identity)
 	outcome, code := readOutcome(err)
+	recordServiceReadTelemetry(spanCtx, service, region, outcome, int(readRetries.Load()), time.Since(start), span)
 	log := c.logger().With("account_id", accountID, "service", service, "region", region, "pass", pass)
 	attrs := []any{
 		"duration_ms", time.Since(start).Milliseconds(),

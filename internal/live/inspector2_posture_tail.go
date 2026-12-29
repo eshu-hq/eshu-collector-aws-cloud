@@ -247,6 +247,7 @@ func (c Collector) logPostureRead(accountID, region string, elapsed time.Duratio
 		"cycle_shard_rows", read.cycleShardRows, "cycle_claims", read.cycleClaims,
 		"cycle_age_seconds", read.cycleAgeSeconds, "cycle_complete", read.cycleComplete,
 	}
+	recordPostureTelemetry(context.Background(), region, outcome, read.coveragePages, read.findingPages, elapsed)
 	if outcome == readOutcomeOK || outcome == readOutcomeOptionalDenial {
 		log.Info("posture read", attrs...)
 		return

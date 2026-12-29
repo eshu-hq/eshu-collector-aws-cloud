@@ -34,13 +34,13 @@ func contextWithLogger(ctx context.Context, logger *slog.Logger) context.Context
 	return context.WithValue(ctx, loggerContextKey{}, logger)
 }
 
-// loggerFromContext returns the collector logger, or slog.Default when the
-// caller attached none.
+// loggerFromContext returns the collector logger, or the discard logger
+// when the caller attached none, so no plain-text default output can leak.
 func loggerFromContext(ctx context.Context) *slog.Logger {
-	if logger, ok := ctx.Value(loggerContextKey{}).(*slog.Logger); ok {
+	if logger, ok := ctx.Value(loggerContextKey{}).(*slog.Logger); ok && logger != nil {
 		return logger
 	}
-	return slog.Default()
+	return discardLogger()
 }
 
 // foreignAccountTally counts what a loader skipped because it belongs to an

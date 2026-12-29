@@ -128,6 +128,7 @@ and re-invokes with the continuation cursor if more pages remain.
 | [docs/reference/configuration.md](docs/reference/configuration.md) | Config fields, env vars, credentials, retries, allowlists, and limits |
 | [docs/reference/configuration-scanners.md](docs/reference/configuration-scanners.md) | Delegated-admin findings, Inspector v2 posture cycles, SSM host inventory, and CloudTrail lookup |
 | [docs/reference/facts.md](docs/reference/facts.md) | Every emitted fact kind, mirroring `manifest.yaml` |
+| [docs/reference/telemetry.md](docs/reference/telemetry.md) | Metrics, spans, canonical logs, and redaction guarantees |
 | [docs/concepts/contracts.md](docs/concepts/contracts.md) | The claim contract and denial handling |
 | [docs/concepts/boundaries.md](docs/concepts/boundaries.md) | Security boundaries (metadata-only, read-only, no storage) |
 | [docs/guides/operate.md](docs/guides/operate.md) | Container build, health lines, structured logs, rotation, and releasing |

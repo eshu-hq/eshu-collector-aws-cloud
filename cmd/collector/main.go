@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"strings"
 	"time"
@@ -30,6 +31,10 @@ type sdkRequest struct {
 	// continuation calls. It is absent on the first call, so legacy hosts
 	// never observe it.
 	Continuation *collector.PageContinuation `json:"continuation,omitempty"`
+	// TraceContext carries the host's W3C trace context for this claim.
+	// Hosts on legacy protocols that cannot send it use the
+	// TRACEPARENT/TRACESTATE environment fallback instead.
+	TraceContext *sdk.TraceContext `json:"trace_context,omitempty"`
 }
 
 func main() {
@@ -92,6 +97,9 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) err
 	var snapshotCfg collector.SnapshotConfig
 	var snapshotWalk, snapshotResume bool
 	var cursorUpdate *scopecursor.Update
+	var tel *claimTelemetry
+	var collectStarted time.Time
+	var collectedPlan stdioPlan
 	if *sdkStdio {
 		var plan stdioPlan
 		plan, err = parseSDKStdio(stdin)
@@ -101,9 +109,24 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) err
 			emitContinuation = plan.continuation
 			snapshotCfg = plan.snapshot
 			snapshotWalk, snapshotResume = snapshotMode(plan.protocol, plan.continuation)
-			if !snapshotResume {
-				result, outcomeDigest, err = runCollectWithTimeout(func(ctx context.Context) (sdk.Result, string, error) {
-					return collectStdioPlan(ctx, plan, stderr)
+			var tracedCtx context.Context
+			tracedCtx, tel, err = bootstrapClaimTelemetry(context.Background(), plan, stderr)
+			if err == nil {
+				defer tel.shutdown(context.Background())
+				plan.telemetry = tel
+				plan.logger = tel.logger
+			}
+			if err == nil && !snapshotResume {
+				collectedPlan = plan
+				collectStarted = time.Now()
+				result, outcomeDigest, err = runCollectWithTimeoutContext(tracedCtx, func(ctx context.Context) (sdk.Result, string, error) {
+					mode := "file"
+					if plan.liveMode {
+						mode = "live"
+					}
+					spanCtx, span := tel.startCollectSpan(ctx, mode)
+					defer span.End()
+					return collectStdioPlan(spanCtx, plan, stderr)
 				}, limits)
 				// The host cursor decides on the whole collected stream,
 				// before paging splits it; a resume call reads the update
@@ -130,6 +153,12 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) err
 		} else {
 			result, page, err = collector.PaginateResult(result, emitProtocol, emitContinuation, int64(limits.MaxPageBytes))
 		}
+	}
+	// Telemetry deltas stamp the emitted page only when this process
+	// collected; a snapshot-resume page must not replay page-zero deltas.
+	if err == nil && tel != nil && !collectStarted.IsZero() {
+		tel.recordClaim(context.Background(), collectedPlan, result, time.Since(collectStarted))
+		result = tel.stampResultTelemetry(context.Background(), result)
 	}
 	monitor.SetResource(limits)
 	if err != nil {
@@ -224,6 +253,12 @@ type stdioPlan struct {
 	// before any parser runs; cursorFingerprint guards it (cursor.go).
 	cursor            hostCursor
 	cursorFingerprint string
+	// traceContext is the request's W3C carrier; telemetry and logger are
+	// installed by run() after parsing so every collect path shares the
+	// one bootstrap runtime.
+	traceContext *sdk.TraceContext
+	telemetry    *claimTelemetry
+	logger       *slog.Logger
 }
 
 // parseSDKStdio decodes and validates one collector SDK host request. It
@@ -271,6 +306,7 @@ func parseSDKStdio(stdin io.Reader) (stdioPlan, error) {
 	}
 	plan.claim = claim
 	plan.protocol = protocol
+	plan.traceContext = request.TraceContext
 	plan.continuation = request.Continuation
 	snapshot, err := collector.ParseSnapshotConfig(config)
 	if err != nil {
