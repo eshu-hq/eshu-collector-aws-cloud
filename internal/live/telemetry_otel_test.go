@@ -18,6 +18,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsinspector2 "github.com/aws/aws-sdk-go-v2/service/inspector2"
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
+	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
 	"github.com/eshu-hq/eshu-sdk/runtimecontract/telemetrycontract"
 	"go.opentelemetry.io/otel"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -100,7 +102,7 @@ func TestLiveInstrumentsRebindAcrossMeterProviders(t *testing.T) {
 // TestSDKRetriesTelemetryStampsAttemptErrorClass proves a throttled SDK
 // attempt that the SDK retryer recovers lands in aws_sdk_retries_total
 // with error_class="throttled" — not the read's final "ok" outcome — and
-// with no region label.
+// with neither a region nor a service label.
 func TestSDKRetriesTelemetryStampsAttemptErrorClass(t *testing.T) {
 	reader := installMeterProvider(t)
 	var hits atomic.Int32
@@ -150,15 +152,110 @@ func TestSDKRetriesTelemetryStampsAttemptErrorClass(t *testing.T) {
 		if strings.Contains(key, "region=") {
 			t.Fatalf("series %q carries a region label", key)
 		}
+		if strings.Contains(key, "service=") {
+			t.Fatalf("series %q carries a service label that would exceed MaxTelemetrySeries across 30+ services x 7 error classes", key)
+		}
 		if strings.Contains(key, "error_class=ok") {
 			t.Fatalf("series %q mislabels the retry class with the final outcome", key)
 		}
-		if strings.Contains(key, "service=inspector2") && strings.Contains(key, "error_class=throttled") && value >= 1 {
+		if key == "error_class=throttled" && value >= 1 {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("aws_sdk_retries_total series = %v, want inspector2/throttled >= 1", series)
+		t.Fatalf("aws_sdk_retries_total series = %v, want error_class=throttled >= 1", series)
+	}
+}
+
+// TestLiveTelemetryWorstCaseCardinalityBound saturates every live instrument
+// across all 30 supported services, all 7 service-read outcomes, all 4 posture
+// outcomes, both posture streams, and all 36 SDK retry service names x all 7
+// retry error classes, proving the live series total hits its exact
+// mathematical ceiling (108 series) and leaves 148 series of headroom under
+// sdk.MaxTelemetrySeries (256) for claim-level metrics (<= 25 live series).
+func TestLiveTelemetryWorstCaseCardinalityBound(t *testing.T) {
+	reader := installMeterProvider(t)
+	ctx := context.Background()
+
+	serviceOutcomes := []string{
+		readOutcomeOK,
+		readOutcomeOptionalDenial,
+		awsv1.ErrorClassAccessDenied,
+		awsv1.ErrorClassThrottled,
+		awsv1.ErrorClassNotFound,
+		awsv1.ErrorClassNetworkTimeout,
+		awsv1.ErrorClassLoaderError,
+	}
+	for _, service := range SupportedServices {
+		for _, outcome := range serviceOutcomes {
+			recordServiceReadTelemetry(ctx, service, outcome, time.Millisecond, nil)
+		}
+	}
+	for _, outcome := range []string{readOutcomeOK, readOutcomeOptionalDenial, "truncated", "canceled"} {
+		recordPostureTelemetry(ctx, outcome, 1, 1, time.Millisecond)
+	}
+
+	retryClasses := []string{
+		retryErrorClassClosedConnection,
+		retryErrorClassThrottled,
+		retryErrorClassTimeout,
+		retryErrorClassTransient5xx,
+		retryErrorClassClockSkew,
+		retryErrorClassNetworkError,
+		retryErrorClassOther,
+	}
+	var retries []SDKRetryCount
+	for _, svc := range sdkServiceNames {
+		for _, cls := range retryClasses {
+			retries = append(retries, SDKRetryCount{Service: svc, Region: "us-east-1", ErrorClass: cls, Count: 1})
+		}
+	}
+	for _, extraSvc := range []string{retryServiceHostAuth, "unknown"} {
+		for _, cls := range retryClasses {
+			retries = append(retries, SDKRetryCount{Service: extraSvc, Region: "us-east-1", ErrorClass: cls, Count: 1})
+		}
+	}
+	recordSDKRetriesTelemetry(ctx, retries)
+
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(ctx, &rm); err != nil {
+		t.Fatalf("ManualReader.Collect error = %v", err)
+	}
+	counts := map[string]int{}
+	total := 0
+	for _, scope := range rm.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			var n int
+			switch data := m.Data.(type) {
+			case metricdata.Sum[int64]:
+				n = len(data.DataPoints)
+			case metricdata.Histogram[float64]:
+				n = len(data.DataPoints)
+			default:
+				t.Fatalf("unexpected metric data %T for %s", m.Data, m.Name)
+			}
+			counts[m.Name] += n
+			total += n
+		}
+	}
+
+	prefix := collector.MetricsPrefix
+	want := map[string]int{
+		prefix + "aws_api_calls_total":     len(SupportedServices) * 2,
+		prefix + "aws_api_throttles_total": len(SupportedServices),
+		prefix + "aws_sdk_retries_total":   len(retryClasses),
+		prefix + "pages_total":             2,
+		prefix + "read_duration_seconds":   len(serviceOutcomes) + 2,
+	}
+	for name, wantN := range want {
+		if got := counts[name]; got != wantN {
+			t.Errorf("%s series = %d, want %d (all: %v)", name, got, wantN, counts)
+		}
+	}
+	const maxClaimLiveSeries = 1 + 1 + 1 + 22
+	if total+maxClaimLiveSeries >= sdk.MaxTelemetrySeries {
+		t.Fatalf("worst-case total series = %d (live=%d + claim=%d), want strictly below MaxTelemetrySeries %d",
+			total+maxClaimLiveSeries, total, maxClaimLiveSeries, sdk.MaxTelemetrySeries)
 	}
 }
 

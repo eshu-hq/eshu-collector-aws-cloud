@@ -355,10 +355,13 @@ var liveTelemetryRegions = []string{"us-east-1", "us-east-2", "us-west-1", "us-w
 // loaders, wired to the bootstrap logger.
 func fakeLiveReader(logger *slog.Logger, loaders map[string]live.Loader) live.Collector {
 	return live.Collector{
-		LoadConfig: func(_ context.Context, region string) (aws.Config, error) { return aws.Config{Region: region}, nil },
+		LoadConfig: func(_ context.Context, region string) (aws.Config, error) {
+			return aws.Config{Region: region, RetryMode: aws.RetryModeStandard}, nil
+		},
 		VerifyIdentity: func(context.Context, aws.Config) (live.VerifiedIdentity, error) {
 			return live.VerifiedIdentity{AccountID: "111122223333", Partition: "aws"}, nil
 		},
+		Backoff: zeroBackoff,
 		Loaders: loaders,
 		Logger:  logger,
 	}
@@ -374,7 +377,11 @@ func runLiveTelemetryClaim(t *testing.T, services, regions []string, loaders map
 	recorder := tracetest.NewSpanRecorder()
 	tel.runtime.TracerProvider.RegisterSpanProcessor(recorder)
 	plan.logger, plan.telemetry = tel.logger, tel
-	plan.live = live.Config{AccountID: "111122223333", Regions: regions, Services: services, RedactionKeyEnv: "ESHU_AWS_REDACTION_KEY", SourceURI: "https://example.invalid/source/aws-cloud", Limits: collector.DefaultResourceUse()}
+	plan.live = live.Config{
+		AccountID: "111122223333", Regions: regions, Services: services,
+		RedactionKeyEnv: "ESHU_AWS_REDACTION_KEY", SourceURI: "https://example.invalid/source/aws-cloud",
+		Limits: collector.DefaultResourceUse(), Retry: live.RetryConfig{MaxAttempts: 10},
+	}
 	plan.claim = demoClaim()
 	reader := fakeLiveReader(tel.logger, loaders)
 	spanCtx, span := tel.startCollectSpan(ctx, "live")
@@ -391,18 +398,15 @@ func runLiveTelemetryClaim(t *testing.T, services, regions []string, loaders map
 	return tel.stampResultTelemetry(ctx, result, collector.DefaultMaxPageBytes), stderr.String(), recorder
 }
 
-// TestLiveTelemetryCardinalityThirtyServicesTenRegions proves 30 services
-// across 10 regions stay strictly below the SDK series cap with no region
-// label anywhere.
+// TestLiveTelemetryCardinalityThirtyServicesTenRegions proves a worst-case
+// mixed-outcome and multi-retry-class run across all 30 services and 10
+// regions (plus posture reads) stays strictly below MaxTelemetrySeries with
+// no region label anywhere and passes Telemetry.Validate().
 func TestLiveTelemetryCardinalityThirtyServicesTenRegions(t *testing.T) {
-	loaders := map[string]live.Loader{}
-	for _, service := range live.SupportedServices {
-		loaders[service] = func(_ context.Context, cfg aws.Config, _ live.VerifiedIdentity) ([]collector.Record, error) {
-			return []collector.Record{{ID: "arn:aws:svc:" + cfg.Region + ":111122223333:r1", Name: "r1"}}, nil
-		}
-	}
-	result, _, _ := runLiveTelemetryClaim(t, live.SupportedServices, liveTelemetryRegions, loaders, nil)
+	result, _, _ := runLiveTelemetryClaim(t, live.SupportedServices, liveTelemetryRegions, mixedOutcomeLoaders(),
+		func(ctx context.Context, tel *claimTelemetry) { collectPostureForTest(t, ctx, tel.logger) })
 	_ = telemetryCounterTotals(t, result.Telemetry)
+	assertMixedOutcomeTelemetrySeries(t, result.Telemetry)
 	series := len(result.Telemetry.Counters) + len(result.Telemetry.Histograms)
 	if series >= sdk.MaxTelemetrySeries {
 		t.Fatalf("telemetry series = %d, want strictly below MaxTelemetrySeries %d", series, sdk.MaxTelemetrySeries)
@@ -410,7 +414,7 @@ func TestLiveTelemetryCardinalityThirtyServicesTenRegions(t *testing.T) {
 	if err := result.Telemetry.Validate(); err != nil {
 		t.Fatalf("Telemetry.Validate() error = %v (series=%d)", err, series)
 	}
-	t.Logf("30 services x 10 regions: %d telemetry series", series)
+	t.Logf("30 services x 10 regions mixed-outcome worst-case: %d telemetry series", series)
 }
 
 // TestLiveModeTelemetryAcrossRebootstraps proves two consecutive

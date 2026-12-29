@@ -11,6 +11,7 @@ import (
 	"time"
 
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
+	awsv1 "github.com/eshu-hq/eshu-sdk/factschema/aws/v1"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -21,11 +22,23 @@ import (
 // the global providers the command bootstrap installs (BootstrapCollector),
 // so library and test use without a bootstrap records through the OTEL
 // no-op providers and changes no behavior. Every label value comes from a
-// closed set (configured service, read outcome, bounded error class);
-// account IDs, ARNs, secret values, and regions never reach a metric label.
-// Region stays on spans and on the stderr read logs only: with 30 services
-// and per-region series the combined series count would exceed the SDK
-// telemetry cap (MaxTelemetrySeries) on multi-region claims.
+// closed set (configured service, bounded call outcome, read/posture outcome,
+// retry error class, posture stream); account IDs, ARNs, secret values, and
+// regions never reach a metric label.
+//
+// Cardinality bound (one live claim across all 30 SupportedServices, any
+// number of regions, every outcome, every retry error class, and all 22
+// declared live fact kinds simultaneously):
+//   - aws_api_calls_total (service, outcome in {ok, error}): <= 30 * 2 = 60
+//   - aws_api_throttles_total (service): <= 30
+//   - aws_sdk_retries_total (error_class): <= 7
+//   - pages_total (service="inspector2", stream in {coverage, findings}): <= 2
+//   - read_duration_seconds (outcome): <= 9 (7 read + 2 posture-only)
+//   - claim-level metrics (claims=1, collect_duration=1, warnings=1, facts<=22): <= 25
+//
+// Total worst-case = 133 series, strictly below sdk.MaxTelemetrySeries (256).
+// Region and per-service latency/retry breakdowns stay on spans and stderr
+// structured JSON logs.
 const (
 	telemetryScope   = "github.com/eshu-hq/eshu-collector-aws-cloud/internal/live"
 	spanServiceRead  = "aws_cloud.service_read"
@@ -34,6 +47,7 @@ const (
 	metricOutcome    = "outcome"
 	metricErrorClass = "error_class"
 	metricStream     = "stream"
+	readOutcomeError = "error"
 )
 
 type liveInstruments struct {
@@ -118,13 +132,14 @@ func startServiceReadSpan(ctx context.Context, service, region, pass string) (co
 }
 
 // recordServiceReadTelemetry records one finished service read: the API
-// call, a throttle when the outcome class says so, and its duration. It
-// stamps the outcome on the span but does not end it: the caller ends the
-// span after writing the correlated service read log line, so the log
-// record is emitted while the span is still the active one. SDK retries
-// are recorded claim-wide from the retry tally (recordSDKRetriesTelemetry),
-// never here, because a recovered retry's error class is not the read's
-// final outcome.
+// call (labeled by service and bounded ok/error outcome), a throttle counter
+// when the outcome class says so (labeled by service), and its duration
+// (labeled by detailed read outcome). It stamps the detailed outcome on the
+// span but does not end it: the caller ends the span after writing the
+// correlated service read log line, so the log record is emitted while the
+// span is still the active one. SDK retries are recorded claim-wide from the
+// retry tally (recordSDKRetriesTelemetry), never here, because a recovered
+// retry's error class is not the read's final outcome.
 func recordServiceReadTelemetry(ctx context.Context, service, outcome string, elapsed time.Duration, span trace.Span) {
 	if span != nil {
 		span.SetAttributes(attribute.String(metricOutcome, outcome))
@@ -133,22 +148,35 @@ func recordServiceReadTelemetry(ctx context.Context, service, outcome string, el
 	if !ok {
 		return
 	}
-	attrs := metric.WithAttributes(
+	inst.apiCalls.Add(ctx, 1, metric.WithAttributes(
 		attribute.String(metricService, service),
+		attribute.String(metricOutcome, apiCallOutcome(outcome)),
+	))
+	inst.readSeconds.Record(ctx, elapsed.Seconds(), metric.WithAttributes(
 		attribute.String(metricOutcome, outcome),
-	)
-	inst.apiCalls.Add(ctx, 1, attrs)
-	inst.readSeconds.Record(ctx, elapsed.Seconds(), attrs)
-	if outcome == "throttled" {
-		inst.throttles.Add(ctx, 1, attrs)
+	))
+	if outcome == awsv1.ErrorClassThrottled {
+		inst.throttles.Add(ctx, 1, metric.WithAttributes(
+			attribute.String(metricService, service),
+		))
 	}
 }
 
+// apiCallOutcome maps a detailed read outcome onto the two-value closed set
+// ("ok" or "error") used by aws_api_calls_total so 30 services stay bounded
+// at <= 60 series regardless of how many distinct error classes occur.
+func apiCallOutcome(outcome string) string {
+	if outcome == readOutcomeOK {
+		return readOutcomeOK
+	}
+	return readOutcomeError
+}
+
 // recordSDKRetriesTelemetry records the claim-wide retried AWS SDK attempts
-// from the retry tally: one addition per (service, error class) with the
-// attempt's actual bounded class, including posture and STS retries the
-// per-read path never sees. The tally's region is deliberately not a
-// label (see the package telemetry note above).
+// from the retry tally, aggregated by bounded attempt error_class (at most
+// 7 series), including posture and STS retries the per-read path never sees.
+// Per-(service, region, error_class) counts stay on the stderr "aws sdk
+// retries" log lines so retry cardinality stays strictly bounded.
 func recordSDKRetriesTelemetry(ctx context.Context, entries []SDKRetryCount) {
 	if len(entries) == 0 {
 		return
@@ -162,14 +190,14 @@ func recordSDKRetriesTelemetry(ctx context.Context, entries []SDKRetryCount) {
 			continue
 		}
 		inst.sdkRetries.Add(ctx, int64(entry.Count), metric.WithAttributes(
-			attribute.String(metricService, entry.Service),
 			attribute.String(metricErrorClass, entry.ErrorClass),
 		))
 	}
 }
 
-// recordPostureTelemetry records one posture read's page counts and
-// duration under the inspector2 service label.
+// recordPostureTelemetry records one posture read's page counts under the
+// inspector2 service label and its duration under the detailed posture
+// outcome label.
 func recordPostureTelemetry(ctx context.Context, outcome string, coveragePages, findingPages int, elapsed time.Duration) {
 	inst, ok := currentInstruments()
 	if !ok {
@@ -184,7 +212,6 @@ func recordPostureTelemetry(ctx context.Context, outcome string, coveragePages, 
 		}
 	}
 	inst.readSeconds.Record(ctx, elapsed.Seconds(), metric.WithAttributes(
-		attribute.String(metricService, "inspector2"),
 		attribute.String(metricOutcome, outcome),
 	))
 }
