@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"os"
 	"sync"
 	"time"
 
@@ -58,7 +59,7 @@ func bootstrapClaimTelemetry(ctx context.Context, plan stdioPlan, stderr io.Writ
 		ServiceName: telemetryServiceName,
 		Component:   collector.ComponentID,
 		RuntimeRole: "collector",
-		LogWriter:   &dualMessageWriter{inner: stderr},
+		LogWriter:   newDualMessageWriter(stderr),
 	}, req)
 	if err != nil {
 		return ctx, nil, err
@@ -99,7 +100,7 @@ func canonicalLogger(stderr io.Writer) *slog.Logger {
 		ServiceName:      telemetryServiceName,
 		ServiceNamespace: telemetrycontract.DefaultServiceNamespace,
 	}
-	return telemetrycontract.NewLoggerWithWriter(bootstrap, collector.ComponentID, "collector", &dualMessageWriter{inner: stderr})
+	return telemetrycontract.NewLoggerWithWriter(bootstrap, collector.ComponentID, "collector", newDualMessageWriter(stderr))
 }
 
 // dualMessageWriter preserves the historical "msg" key beside the
@@ -115,20 +116,41 @@ type dualMessageWriter struct {
 	buf   []byte
 }
 
+// newDualMessageWriter wraps w, defaulting a nil writer to os.Stderr so a
+// zero-value config can never panic the log path.
+func newDualMessageWriter(w io.Writer) *dualMessageWriter {
+	if w == nil {
+		w = os.Stderr
+	}
+	return &dualMessageWriter{inner: w}
+}
+
+// Write buffers partial lines and flushes whole lines with the msg key
+// duplicated. A line is removed from the buffer only after the inner
+// write succeeds: on error the failing line and everything after it stay
+// buffered for the next Write, and the returned count covers only the
+// bytes of p that belonged to lines already flushed — never len(p) for
+// bytes that were not written.
 func (w *dualMessageWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.inner == nil {
+		w.inner = os.Stderr
+	}
+	bufferedBefore := len(w.buf)
 	w.buf = append(w.buf, p...)
+	flushed := 0
 	for {
 		i := bytes.IndexByte(w.buf, '\n')
 		if i < 0 {
 			return len(p), nil
 		}
 		line := w.buf[:i]
-		w.buf = append([]byte(nil), w.buf[i+1:]...)
 		if _, err := w.inner.Write(append(dualMessageLine(line), '\n')); err != nil {
-			return len(p), err
+			return max(0, min(len(p), flushed-bufferedBefore)), err
 		}
+		flushed += i + 1
+		w.buf = append([]byte(nil), w.buf[i+1:]...)
 	}
 }
 
@@ -185,16 +207,53 @@ func (t *claimTelemetry) recordClaim(ctx context.Context, plan stdioPlan, result
 	}
 }
 
+// snapshotCollectedResult captures the full collected result before paging
+// splits it, so claim telemetry counts every collected fact and warning
+// rather than only the page this call happens to emit.
+func snapshotCollectedResult(result sdk.Result) sdk.Result {
+	result.Facts = append([]sdk.Fact(nil), result.Facts...)
+	return result
+}
+
+// claimTelemetryResult pairs the pre-pagination facts with the emitted
+// state when paging degraded the claim to terminal (for example a fact
+// larger than the whole page bound): counts stay whole-claim, the outcome
+// stays honest.
+func claimTelemetryResult(collected, emitted sdk.Result) sdk.Result {
+	if emitted.State == sdk.ResultTerminal {
+		collected.State = emitted.State
+	}
+	return collected
+}
+
 // stampResultTelemetry snapshots the ManualReader into Result.Telemetry.
-// A snapshot failure is logged and drops telemetry rather than failing a
-// claim whose evidence already collected cleanly.
-func (t *claimTelemetry) stampResultTelemetry(ctx context.Context, result sdk.Result) sdk.Result {
-	tel, err := t.runtime.CollectTelemetry(ctx)
+// The snapshot runs without the claim context's cancellation, because the
+// collection deadline may already have fired by the time a clean result
+// is stamped. A snapshot failure — or a stamped result that would exceed
+// the page budget (maxPageBytes plus envelope headroom, when a positive
+// budget is given) — is logged with one bounded WARN and drops telemetry
+// rather than failing a claim whose evidence already collected cleanly.
+func (t *claimTelemetry) stampResultTelemetry(ctx context.Context, result sdk.Result, maxPageBytes int64) sdk.Result {
+	collectCtx := context.WithoutCancel(ctx)
+	tel, err := t.runtime.CollectTelemetry(collectCtx)
 	if err != nil {
-		t.logger.WarnContext(ctx, "collector telemetry snapshot failed; result carries no telemetry", slog.Any("error", err))
+		t.logger.WarnContext(collectCtx, "collector telemetry snapshot failed; result carries no telemetry", slog.Any("error", err))
+		return result
+	}
+	if tel == nil {
 		return result
 	}
 	result.Telemetry = tel
+	if maxPageBytes > 0 {
+		wire, err := json.Marshal(result)
+		budget := maxPageBytes + collector.PageEnvelopeHeadroomBytes
+		if err != nil || int64(len(wire)) > budget {
+			result.Telemetry = nil
+			t.logger.WarnContext(collectCtx, "collector telemetry dropped; stamped result exceeds page budget",
+				slog.Int64("stamped_bytes", int64(len(wire))), slog.Int64("budget_bytes", budget))
+			return result
+		}
+	}
 	return result
 }
 

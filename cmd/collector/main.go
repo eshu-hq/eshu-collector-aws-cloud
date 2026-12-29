@@ -100,6 +100,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) err
 	var tel *claimTelemetry
 	var collectStarted time.Time
 	var collectedPlan stdioPlan
+	var collectedResult sdk.Result
 	if *sdkStdio {
 		var plan stdioPlan
 		plan, err = parseSDKStdio(stdin)
@@ -146,6 +147,9 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) err
 	// from that snapshot with no new collection. A resume failure (dead
 	// snapshot, bad cursor) fails the run so the host retries the claim
 	// from page zero instead of committing torn evidence.
+	if err == nil && tel != nil && !collectStarted.IsZero() {
+		collectedResult = snapshotCollectedResult(result)
+	}
 	var page *collector.ResultPage
 	if err == nil {
 		if snapshotResume || snapshotWalk {
@@ -157,8 +161,8 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) err
 	// Telemetry deltas stamp the emitted page only when this process
 	// collected; a snapshot-resume page must not replay page-zero deltas.
 	if err == nil && tel != nil && !collectStarted.IsZero() {
-		tel.recordClaim(context.Background(), collectedPlan, result, time.Since(collectStarted))
-		result = tel.stampResultTelemetry(context.Background(), result)
+		tel.recordClaim(context.Background(), collectedPlan, claimTelemetryResult(collectedResult, result), time.Since(collectStarted))
+		result = tel.stampResultTelemetry(context.Background(), result, int64(limits.MaxPageBytes))
 	}
 	monitor.SetResource(limits)
 	if err != nil {

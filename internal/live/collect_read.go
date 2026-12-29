@@ -39,22 +39,26 @@ func (c Collector) readService(ctx context.Context, accountID string, reader reg
 	readCtx := contextWithReadRetryCounter(contextWithForeignAccountTally(spanCtx, tally), &readRetries)
 	listed, err = load(readCtx, reader.cfg, reader.identity)
 	outcome, code := readOutcome(err)
-	recordServiceReadTelemetry(spanCtx, service, region, outcome, int(readRetries.Load()), time.Since(start), span)
+	recordServiceReadTelemetry(spanCtx, service, outcome, time.Since(start), span)
 	log := c.logger().With("account_id", accountID, "service", service, "region", region, "pass", pass)
 	attrs := []any{
 		"duration_ms", time.Since(start).Milliseconds(),
 		"outcome", outcome, "error_code", code,
 		"sdk_retries", int(readRetries.Load()),
 	}
+	// The log records carry spanCtx so the canonical handler stamps the
+	// read span's trace_id/span_id, and the span ends only after they are
+	// written.
 	if err != nil && outcome != readOutcomeOptionalDenial {
-		log.Warn("service read", attrs...)
+		log.WarnContext(spanCtx, "service read", attrs...)
 	} else {
-		log.Info("service read", attrs...)
+		log.InfoContext(spanCtx, "service read", attrs...)
 	}
 	if ctx.Err() != nil {
-		log.Warn("claim budget exhausted during service read", "service_in_flight", service)
+		log.WarnContext(spanCtx, "claim budget exhausted during service read", "service_in_flight", service)
 		deadlineHit = true
 	}
+	span.End()
 	return listed, tally, deadlineHit, err
 }
 

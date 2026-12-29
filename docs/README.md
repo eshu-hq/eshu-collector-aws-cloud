@@ -16,6 +16,7 @@ review the IAM policy and configuration reference.
 | [Configuration](reference/configuration.md) | Config fields, env vars, credentials, retries, and limits |
 | [Scanner configuration](reference/configuration-scanners.md) | Delegated-admin findings, Inspector v2 posture cycles, SSM host inventory, and CloudTrail lookup |
 | [Facts](reference/facts.md) | Every emitted fact kind, mirroring `manifest.yaml` |
+| [Telemetry](reference/telemetry.md) | Metrics, spans, canonical logs, and redaction guarantees |
 | [Contracts](concepts/contracts.md) | The claim contract and denial handling |
 | [Boundaries](concepts/boundaries.md) | Security boundaries (metadata-only, read-only, no storage) |
 | [Operate](guides/operate.md) | Building the image, reading health lines/logs, rotation, and releasing |

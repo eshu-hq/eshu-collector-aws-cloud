@@ -27,20 +27,25 @@ Each `--sdk-stdio` invocation bootstraps through
 ## Metrics
 
 All series use the manifest prefix `eshu_dp_aws_cloud_collector_`.
-Labels come only from closed sets (configured service, AWS region, read
-outcome, bounded error class, fact kind, mode). Account IDs, ARNs, and
-secret values never appear in a label.
+Labels come only from closed sets (configured service, read outcome,
+bounded error class, fact kind, mode). Account IDs, ARNs, and secret
+values never appear in a label, and neither does the AWS region: region
+is recorded on spans and on the stderr read logs only, because
+30 services across many regions would otherwise push the combined
+series count past the SDK telemetry cap (`MaxTelemetrySeries` = 256).
+With region off the metrics, 30 services across 10 regions produce
+roughly 65 series.
 
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
 | `eshu_dp_aws_cloud_collector_claims_total` | counter | `mode`, `outcome` | One per collected claim |
-| `eshu_dp_aws_cloud_collector_aws_api_calls_total` | counter | `service`, `region`, `outcome` | One per service-region read attempt |
-| `eshu_dp_aws_cloud_collector_aws_api_throttles_total` | counter | `service`, `region`, `outcome` | Reads whose outcome class is `throttled` |
-| `eshu_dp_aws_cloud_collector_aws_sdk_retries_total` | counter | `service`, `region`, `error_class` | Retried AWS SDK attempts per read |
-| `eshu_dp_aws_cloud_collector_pages_total` | counter | `service`, `region`, `stream` | Inspector v2 posture pages (`coverage`, `findings`) |
-| `eshu_dp_aws_cloud_collector_facts_emitted_total` | counter | `kind` | Facts in the emitted result by kind |
-| `eshu_dp_aws_cloud_collector_warnings_total` | counter | `mode` | Warning facts in the emitted result |
-| `eshu_dp_aws_cloud_collector_read_duration_seconds` | histogram | `service`, `region`, `outcome` | Service-read and posture-read duration |
+| `eshu_dp_aws_cloud_collector_aws_api_calls_total` | counter | `service`, `outcome` | One per service-region read attempt |
+| `eshu_dp_aws_cloud_collector_aws_api_throttles_total` | counter | `service`, `outcome` | Reads whose outcome class is `throttled` |
+| `eshu_dp_aws_cloud_collector_aws_sdk_retries_total` | counter | `service`, `error_class` | Retried AWS SDK attempts per attempt error class (claim-wide tally: service reads, posture reads, and STS) |
+| `eshu_dp_aws_cloud_collector_pages_total` | counter | `service`, `stream` | Inspector v2 posture pages (`coverage`, `findings`) |
+| `eshu_dp_aws_cloud_collector_facts_emitted_total` | counter | `kind` | Facts collected for the claim by kind (all pages, stamped on page zero) |
+| `eshu_dp_aws_cloud_collector_warnings_total` | counter | `mode` | Warning facts collected for the claim (all pages) |
+| `eshu_dp_aws_cloud_collector_read_duration_seconds` | histogram | `service`, `outcome` | Service-read and posture-read duration |
 | `eshu_dp_aws_cloud_collector_collect_duration_seconds` | histogram | `mode`, `outcome` | Whole-claim collect duration |
 
 ## Spans
@@ -52,7 +57,8 @@ secret values never appear in a label.
 
 ## Logs (stderr)
 
-Every record is one JSON object with the canonical schema fields
+Structured `slog` records are one JSON object each with the canonical
+schema fields
 `timestamp`, `severity_text`, `message`, `service_name`
 (`eshu-collector-aws-cloud`), `service_namespace` (`eshu`), `component`
 (`collector-aws-cloud`), `runtime_role` (`collector`), and — when a
@@ -72,6 +78,15 @@ The AWS timing lines keep their exact messages and fields:
 No production path writes through the process-default logger: a missing
 injected logger discards records instead of emitting plain text, and
 after bootstrap the default logger is the canonical one.
+
+Two legacy stderr lines are not `slog` records and do not carry the
+canonical schema; hosts already parse them as-is, so they are kept
+verbatim:
+
+- `collector health: {...}` — the per-invocation health and
+  resource-use snapshot, a JSON object after the fixed prefix.
+- `{"event":"scope_cursor", ...}` — the bounded host scope-cursor
+  decision record (`cursor_decision`, optional `reason`).
 
 ## Environment variables
 

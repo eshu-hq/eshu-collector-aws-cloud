@@ -18,11 +18,14 @@ import (
 )
 
 // Bounded OTEL instrumentation for live reads. Instruments resolve through
-// the global providers the command-bootstrap installs (BootstrapCollector),
+// the global providers the command bootstrap installs (BootstrapCollector),
 // so library and test use without a bootstrap records through the OTEL
 // no-op providers and changes no behavior. Every label value comes from a
-// closed set (configured service, AWS region, read outcome, bounded error
-// class); account IDs, ARNs, and secret values never reach a label.
+// closed set (configured service, read outcome, bounded error class);
+// account IDs, ARNs, secret values, and regions never reach a metric label.
+// Region stays on spans and on the stderr read logs only: with 30 services
+// and per-region series the combined series count would exceed the SDK
+// telemetry cap (MaxTelemetrySeries) on multi-region claims.
 const (
 	telemetryScope   = "github.com/eshu-hq/eshu-collector-aws-cloud/internal/live"
 	spanServiceRead  = "aws_cloud.service_read"
@@ -41,8 +44,34 @@ type liveInstruments struct {
 	readSeconds metric.Float64Histogram
 }
 
-var instrumentsOnce = sync.OnceValues(func() (liveInstruments, bool) {
-	meter := otel.Meter(telemetryScope)
+// The instrument cache is keyed by the active global MeterProvider: a
+// second BootstrapCollector in the same process installs a new provider,
+// and instruments bound to the previous one would record into a dead
+// reader that no CollectTelemetry call ever snapshots.
+var (
+	instrumentsMu       sync.Mutex
+	instrumentsProvider metric.MeterProvider
+	instrumentsCached   liveInstruments
+	instrumentsOK       bool
+	instrumentsSet      bool
+)
+
+// currentInstruments returns the live instruments bound to the meter
+// provider that is global right now, rebuilding them whenever the
+// provider identity changes.
+func currentInstruments() (liveInstruments, bool) {
+	provider := otel.GetMeterProvider()
+	instrumentsMu.Lock()
+	defer instrumentsMu.Unlock()
+	if instrumentsSet && instrumentsProvider == provider {
+		return instrumentsCached, instrumentsOK
+	}
+	built, ok := buildInstruments(provider.Meter(telemetryScope))
+	instrumentsProvider, instrumentsCached, instrumentsOK, instrumentsSet = provider, built, ok, true
+	return built, ok
+}
+
+func buildInstruments(meter metric.Meter) (liveInstruments, bool) {
 	prefix := collector.MetricsPrefix
 	apiCalls, err1 := meter.Int64Counter(prefix + "aws_api_calls_total")
 	throttles, err2 := meter.Int64Counter(prefix + "aws_api_throttles_total")
@@ -54,7 +83,7 @@ var instrumentsOnce = sync.OnceValues(func() (liveInstruments, bool) {
 		return liveInstruments{}, false
 	}
 	return liveInstruments{apiCalls, throttles, retries, pages, duration}, true
-})
+}
 
 // discardLogger is the no-logger fallback: a JSON logger that writes
 // nowhere. It replaces slog.Default, whose plain-text handler could leak
@@ -76,7 +105,9 @@ func LoggerFromContext(ctx context.Context) *slog.Logger {
 	return loggerFromContext(ctx)
 }
 
-// startServiceReadSpan opens one bounded service-scan span for a read.
+// startServiceReadSpan opens one bounded service-scan span for a read. The
+// tracer resolves fresh from the global provider on every call so a
+// re-bootstrap in the same process is always honored.
 func startServiceReadSpan(ctx context.Context, service, region, pass string) (context.Context, trace.Span) {
 	return otel.Tracer(telemetryScope).Start(ctx, spanServiceRead,
 		trace.WithAttributes(
@@ -87,21 +118,23 @@ func startServiceReadSpan(ctx context.Context, service, region, pass string) (co
 }
 
 // recordServiceReadTelemetry records one finished service read: the API
-// call, a throttle when the outcome class says so, its SDK retries, and
-// its duration. The error class is the bounded loader class, never a raw
-// SDK message.
-func recordServiceReadTelemetry(ctx context.Context, service, region, outcome string, retries int, elapsed time.Duration, span trace.Span) {
+// call, a throttle when the outcome class says so, and its duration. It
+// stamps the outcome on the span but does not end it: the caller ends the
+// span after writing the correlated service read log line, so the log
+// record is emitted while the span is still the active one. SDK retries
+// are recorded claim-wide from the retry tally (recordSDKRetriesTelemetry),
+// never here, because a recovered retry's error class is not the read's
+// final outcome.
+func recordServiceReadTelemetry(ctx context.Context, service, outcome string, elapsed time.Duration, span trace.Span) {
 	if span != nil {
 		span.SetAttributes(attribute.String(metricOutcome, outcome))
-		span.End()
 	}
-	inst, ok := instrumentsOnce()
+	inst, ok := currentInstruments()
 	if !ok {
 		return
 	}
 	attrs := metric.WithAttributes(
 		attribute.String(metricService, service),
-		attribute.String(metricRegion, region),
 		attribute.String(metricOutcome, outcome),
 	)
 	inst.apiCalls.Add(ctx, 1, attrs)
@@ -109,19 +142,36 @@ func recordServiceReadTelemetry(ctx context.Context, service, region, outcome st
 	if outcome == "throttled" {
 		inst.throttles.Add(ctx, 1, attrs)
 	}
-	if retries > 0 {
-		inst.sdkRetries.Add(ctx, int64(retries), metric.WithAttributes(
-			attribute.String(metricService, service),
-			attribute.String(metricRegion, region),
-			attribute.String(metricErrorClass, outcome),
+}
+
+// recordSDKRetriesTelemetry records the claim-wide retried AWS SDK attempts
+// from the retry tally: one addition per (service, error class) with the
+// attempt's actual bounded class, including posture and STS retries the
+// per-read path never sees. The tally's region is deliberately not a
+// label (see the package telemetry note above).
+func recordSDKRetriesTelemetry(ctx context.Context, entries []SDKRetryCount) {
+	if len(entries) == 0 {
+		return
+	}
+	inst, ok := currentInstruments()
+	if !ok {
+		return
+	}
+	for _, entry := range entries {
+		if entry.Count <= 0 {
+			continue
+		}
+		inst.sdkRetries.Add(ctx, int64(entry.Count), metric.WithAttributes(
+			attribute.String(metricService, entry.Service),
+			attribute.String(metricErrorClass, entry.ErrorClass),
 		))
 	}
 }
 
 // recordPostureTelemetry records one posture read's page counts and
 // duration under the inspector2 service label.
-func recordPostureTelemetry(ctx context.Context, region, outcome string, coveragePages, findingPages int, elapsed time.Duration) {
-	inst, ok := instrumentsOnce()
+func recordPostureTelemetry(ctx context.Context, outcome string, coveragePages, findingPages int, elapsed time.Duration) {
+	inst, ok := currentInstruments()
 	if !ok {
 		return
 	}
@@ -129,14 +179,12 @@ func recordPostureTelemetry(ctx context.Context, region, outcome string, coverag
 		if pages > 0 {
 			inst.pages.Add(ctx, int64(pages), metric.WithAttributes(
 				attribute.String(metricService, "inspector2"),
-				attribute.String(metricRegion, region),
 				attribute.String(metricStream, stream),
 			))
 		}
 	}
 	inst.readSeconds.Record(ctx, elapsed.Seconds(), metric.WithAttributes(
 		attribute.String(metricService, "inspector2"),
-		attribute.String(metricRegion, region),
 		attribute.String(metricOutcome, outcome),
 	))
 }

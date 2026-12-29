@@ -217,7 +217,7 @@ func (c Collector) readPostureTails(ctx context.Context, outcome *Outcome, confi
 		read, err := readInspector2Posture(contextWithReadRetryCounter(ctx, &readRetries), awsinspector2.NewFromConfig(reader.cfg), tail.region,
 			reader.identity, postureCfg, tail.tally, c.now())
 		outcome.recordForeignAccountSkips(ctx, config.AccountID, catalog.ServiceInspector2, tail.region, tail.tally)
-		c.logPostureRead(config.AccountID, tail.region, time.Since(start), read, int(readRetries.Load()), err)
+		c.logPostureRead(ctx, config.AccountID, tail.region, time.Since(start), read, int(readRetries.Load()), err)
 		if err != nil {
 			return err
 		}
@@ -227,7 +227,9 @@ func (c Collector) readPostureTails(ctx context.Context, outcome *Outcome, confi
 }
 
 // logPostureRead leaves one structured line per region's posture read.
-func (c Collector) logPostureRead(accountID, region string, elapsed time.Duration, read postureRead, sdkRetries int, err error) {
+// ctx carries the claim's active span so the canonical handler stamps
+// trace_id/span_id on the record and on the posture telemetry.
+func (c Collector) logPostureRead(ctx context.Context, accountID, region string, elapsed time.Duration, read postureRead, sdkRetries int, err error) {
 	outcome, stop, code := readOutcomeOK, "", ""
 	switch {
 	case err != nil:
@@ -247,12 +249,12 @@ func (c Collector) logPostureRead(accountID, region string, elapsed time.Duratio
 		"cycle_shard_rows", read.cycleShardRows, "cycle_claims", read.cycleClaims,
 		"cycle_age_seconds", read.cycleAgeSeconds, "cycle_complete", read.cycleComplete,
 	}
-	recordPostureTelemetry(context.Background(), region, outcome, read.coveragePages, read.findingPages, elapsed)
+	recordPostureTelemetry(ctx, outcome, read.coveragePages, read.findingPages, elapsed)
 	if outcome == readOutcomeOK || outcome == readOutcomeOptionalDenial {
-		log.Info("posture read", attrs...)
+		log.InfoContext(ctx, "posture read", attrs...)
 		return
 	}
-	log.Warn("posture read", attrs...)
+	log.WarnContext(ctx, "posture read", attrs...)
 }
 
 // recordPostureRead folds one region's posture into the outcome: the rows, the
