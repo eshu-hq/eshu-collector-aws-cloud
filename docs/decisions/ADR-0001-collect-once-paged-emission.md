@@ -1,276 +1,299 @@
-# ADR-0001: Collect-once paged emission for Class-3 walks
+# ADR-0001: Collect-once paged emission for large walks
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-21
 
 ## Context
 
-Issue [eshu-hq/eshu#9635](https://github.com/eshu-hq/eshu/issues/9635)
-("Large first scans need bounded emission") is the active Class-3 remedy,
-cross-referenced with
-[eshu-hq/eshu#11085](https://github.com/eshu-hq/eshu/issues/11085), per the
-G1-fail ruling (`/tmp/arbiter-g1-fail-ruling.md` decisions 1-2, 4.2, 5.2,
-6.2). The prior #9635 direction stands: satellite-native paged emission
-with the checkpoint advancing on next-page ack. This record is the STEP 1
-design gate the ruling demands before any C code: no C implementation
-exists yet, and none lands without this record.
+Large initial AWS account scans can produce more facts than fit inside a
+single host stdout read (4 MiB). The `collector-sdk/v1alpha3` protocol
+supports collector-native paged emission where the host requests
+subsequent pages by echoing an opaque continuation cursor back to the
+collector, advancing the walk checkpoint on each next-page request.
 
-The defect C removes is the re-collect window. Today every v1alpha3 page
-call re-collects from AWS and then splits (`paging.go` `PaginateResult`:
-"Every continuation call re-collects"; `cmd/collector/main.go`: "A resumed
-v1alpha3 call re-collects and serves its cursor's page"). Each page of a
-walk therefore observes the source at a different instant. At iam-child
-scale that window fires drift fail-closeds (cursor digest mismatch,
-`emitResumePage`) and multiplies provider calls by the page count, which
-is the amplification behind the conc8 and SSM-tag throttle deaths. The
-canonical fact order (`c89e8d3`) and cursor digest pin make recollects
-deterministic for identical sets, but they cannot make the source stand
-still across N collects. One collect per walk removes the window itself.
+Previously, every `v1alpha3` continuation call re-collected from AWS and
+then sliced out the requested page (`paging.go` `PaginateResult`,
+`cmd/collector/main.go`). Each page of a walk therefore observed the
+live AWS account at a different instant. At large-account scale, that
+re-collect window caused two failures:
 
-Scope facts this design rests on, all read from this tree at `c89e8d3`:
+1. **Mid-walk drift:** any resource mutation between page calls changed
+   the collection digest, tripping fail-closed cursor digest mismatches
+   (`emitResumePage`).
+2. **API call amplification:** multiplying AWS reads by the page count
+   amplified throttling under high concurrency and on tag-heavy scans
+   such as SSM parameter reads.
 
-- One satellite process serves one page call. The host re-invokes the
-  binary per page; the request arrives on stdin (`sdkRequest` with an
-  optional opaque `continuation.cursor`) and the page leaves on stdout
-  (`cmd/collector/main.go` `run`). No in-memory state survives between
-  pages. A collect-once snapshot must therefore be satellite-local
-  persistent state, not process memory.
-- The cursor is opaque to the host: base64url of the satellite's own JSON
+Canonical fact ordering and cursor digest pinning make re-collections
+deterministic for identical source sets, but they cannot freeze a live
+AWS account across N separate collections. Collecting once per walk
+removes the re-collect window itself.
+
+### Architectural constraints
+
+- **Stateless process boundary:** one collector process serves one page
+  call. The host re-invokes the binary per page with `sdkRequest` (and
+  an optional opaque `continuation.cursor`) on stdin and reads one page
+  on stdout (`cmd/collector/main.go` `run`). No in-memory state survives
+  between pages, so a collect-once snapshot must live in collector-local
+  persistent storage rather than process memory.
+- **Opaque cursor:** the cursor is base64url-encoded collector JSON
   (`encodePageCursor`). The host passes it back verbatim on the next
-  call. New satellite-side fields inside the token are invisible to the
-  host.
-- The resume-failure contract already exists: a drifted source or bad
-  cursor fails the run "so the host retries the claim from page zero
-  instead of committing torn evidence" (`main.go`, `PaginateResult` doc).
-  Failing a walk closed is an established, host-consumed outcome.
-- Terminal budget failures already have a satellite-minted failure-class
-  shape (`pageBudgetExceeded` with `FailureClassPageBudgetExceeded`),
-  so a snapshot-cap terminal needs no new host vocabulary.
-- There is no satellite-side fact cache in this tree (no cache symbols;
-  the only persisted resume state is the `checkpoint` package's AWS-API
-  pagination tokens, which are per-operation, not per-walk). R1a has
-  nothing to attach to here.
-- Defaults that pin the arithmetic: per-page bound `DefaultMaxPageBytes`
-  = 4 MiB stdout cap minus 64 KiB envelope headroom = 4,128,768 bytes;
-  claim wall bound 300 s; `TotalFacts` declared on every page
+  call, so additional collector-side fields inside the token remain
+  invisible to the host.
+- **Existing resume-failure contract:** a drifted source or invalid
+  cursor fails the run so the host retries the claim from page zero
+  instead of committing torn evidence (`cmd/collector/main.go`,
+  `PaginateResult`). Failing a walk closed is an established,
+  host-consumed outcome.
+- **Existing terminal budget shape:** terminal budget failures already
+  use a collector-minted failure-class shape (`pageBudgetExceeded` with
+  `FailureClassPageBudgetExceeded`), so a snapshot-cap terminal failure
+  requires no new host vocabulary.
+- **No cross-walk fact cache:** the only persisted resume state prior to
+  walk snapshots is per-operation AWS API pagination tokens in
+  `checkpoint`, which are per-operation rather than per-walk.
+- **Fixed arithmetic defaults:** per-page bound `DefaultMaxPageBytes` =
+  4 MiB stdout cap minus 64 KiB envelope headroom = 4,128,768 bytes;
+  default claim wall bound = 300 s; `TotalFacts` declared on every page
   (`resource_use.go`, `paging.go`).
 
 ## Decision
 
-Serve every page of a walk from one collected snapshot. One collect per
-walk attempt; pages are deterministic slices of that snapshot; the cursor
-binds the snapshot; a dead walk resumes from the snapshot or fails
-closed. Nothing is ever silently recollected into a live walk.
+Serve every page of a walk from a single collected snapshot. Each walk
+attempt collects from AWS once; pages are deterministic slices of that
+snapshot; the cursor binds the snapshot; a walk whose snapshot is
+missing or invalid fails closed rather than silently re-collecting.
 
 ### Snapshot lifecycle
 
-1. Page-zero call (no cursor): perform the single collect exactly as
-   today (live AWS read, `Collect`/`CollectPartial`, typed-evidence
-   append), canonical-order the facts, compute the `PageDigest`, and
-   persist the ordered fact stream as one digest-addressed snapshot file
-   before serving page 0. Write temp + fsync + atomic rename; the
-   filename carries instance, generation, and digest hex only
-   (counts/shapes in logs, never raw cloud identifiers).
-2. Page-zero mints a cursor binding `(snapshotID = digest, totalFacts,
-   generationID, pageBoundUsed)`. The cursor keeps every field it has
-   today and gains the snapshot binding inside the opaque token.
-3. Resume call (cursor present): load the snapshot file by snapshotID,
-   verify its digest and fact count equal the cursor's, split with the
-   cursor-pinned page bound, and serve the cursor's page. The generation
-   repeats the cursor-pinned values, never a re-collection time
-   (existing `emitResumePage` behavior, kept).
-4. Any snapshot miss or mismatch (file absent, corrupt, digest or count
-   differs) fails the run with the existing retry-from-zero error shape.
-   The host retries the claim from page zero, which performs a new
-   single collect and mints a new snapshot: the old walk is dead, the
-   new walk is self-consistent. A recollect across walks is explicit and
-   total; a recollect inside a walk is impossible by construction.
-5. Concurrent page-zero calls for one generation (host retry racing a
-   live walk) are safe: digest-addressed files never clobber, and each
-   walk's cursor binds its own digest. Orphans are reaped by TTL (below).
+1. **Page-zero call (no cursor):** perform the single live AWS
+   collection (`Collect`/`CollectPartial`, typed-evidence append),
+   canonical-order the facts, compute `PageDigest`, and persist the
+   ordered fact stream as one digest-addressed snapshot file before
+   serving page 0. Write via temp file + `fsync` + atomic rename;
+   filenames carry only instance, generation, and digest hex (logs emit
+   counts and shapes only, never raw cloud identifiers).
+2. **Cursor binding:** page zero mints a cursor binding
+   `(snapshotID = digest, totalFacts, generationID, pageBoundUsed)`
+   inside the opaque token while keeping all existing cursor fields.
+3. **Resume call (cursor present):** load the snapshot file by
+   `snapshotID`, verify its digest and fact count match the cursor,
+   split using the cursor-pinned page bound, and serve the requested
+   page. Generation metadata repeats the cursor-pinned values rather
+   than a new collection time (preserving existing `emitResumePage`
+   behavior).
+4. **Fail-closed on miss or mismatch:** any snapshot miss or mismatch
+   (file absent, expired, corrupt, or digest/count mismatch) fails the
+   run with the existing retry-from-zero error shape. The host retries
+   the claim from page zero, performing a fresh single collect and
+   minting a new snapshot: the old walk terminates and the new walk is
+   self-consistent. Re-collection across walks is explicit and total;
+   re-collection inside a walk is impossible by construction.
+5. **Concurrent page-zero safety:** concurrent page-zero calls for one
+   generation (for example, a host retry racing an active walk) never
+   clobber each other because snapshot files are digest-addressed and
+   each walk's cursor binds its own digest. Orphaned snapshots are
+   reaped by TTL.
 
 ### Checkpoint-advance-on-ack
 
-The host's request for page N+1 is the delivery ack for page N. The
-snapshot is the walk's checkpoint: it must outlive every page serve,
-including the final page, whose delivery is never acked. Deletion rule:
-a snapshot is deleted only when superseded (a newer snapshot for the
-same instance+generation commits) or when its mtime passes the snapshot
-TTL. Default TTL is 2 h (STEP-2 parameter; rationale stated exactly:
-the 1200 s G2 walk bound is 20 minutes, so twice the bound is 40
-minutes; the default carries headroom past 40 minutes for host retry
-spacing across TTL windows and for the final page, whose delivery is
-never acked). No explicit host
-completion signal is required, which is why this needs no wire change.
+The host's request for page N+1 acts as the delivery acknowledgement for
+page N. The snapshot is the walk's checkpoint and must outlive every
+page serve, including the final page, whose delivery is never
+acknowledged.
 
-### Restart rules
+Deletion rule: a snapshot is removed only when superseded (a newer
+snapshot for the same instance and generation commits) or when its
+modification time exceeds the snapshot TTL. The default TTL is 2 hours
+(`DefaultSnapshotTTL`): for a 20-minute (1,200 s) walk bound, twice the
+bound is 40 minutes, and 2 hours provides headroom for host retry
+spacing across windows as well as the unacknowledged final page. No
+explicit host completion signal is required, avoiding any protocol wire
+change.
 
-- Fork (satellite process) death between pages: the next page call loads
-  the surviving snapshot file and serves the identical bytes. Restart is
-  resume, not recovery: no replay, no catch-up, no re-emission.
-- Snapshot loss (disk gone, wrong volume, TTL expiry, corrupt file):
-  fail the walk closed with the retry-from-zero error. The walk does not
-  limp on with a partial stream.
-- Mid-walk source change (live churn after the collect): later pages are
-  byte-identical to the snapshot by design. The walk serves a pinned
-  instant, exactly like a database snapshot read. Churn surfaces, if at
-  all, on the next walk's page zero, never as mid-walk drift.
-- Host retry from page zero after a fail-closed walk: new collect, new
-  snapshot, new cursor lineage. Old cursors stay bound to the dead
-  snapshot and keep failing closed; they can never attach to the new
-  walk because the digest differs.
+### Restart and failure rules
+
+- **Process exit or crash between pages:** the next page call loads the
+  surviving snapshot file and serves identical bytes. Restart is resume,
+  not recovery: no replay, no catch-up, and no re-emission.
+- **Snapshot loss (disk gone, different volume, TTL expiry, corrupt
+  file):** fail the walk closed with the retry-from-zero error. The walk
+  never continues with a partial stream.
+- **Mid-walk source change (live AWS churn after collection):** later
+  pages remain byte-identical to the snapshot by design. The walk serves
+  a pinned observation instant, like a database snapshot read. Churn
+  surfaces on the next walk's page zero, never as mid-walk drift.
+- **Host retry from page zero after a fail-closed walk:** produces a new
+  collect, new snapshot, and new cursor lineage. Old cursors stay bound
+  to the dead snapshot and continue failing closed because the digest
+  differs.
 
 ### Snapshot memory and bytes accounting
 
-Measured on this tree with a scratch harness (deleted before commit;
-`FactWireBytes` on `sizedFact` bands plus a 31732-fact split timing,
-seeded from the ruling's split-union baseline of 31732 facts):
+Representative sizing and timing measurements on a 31,732-fact corpus
+(`FactWireBytes` across payload-size bands and full canonical sort,
+digest, and page-split timings):
 
 | Quantity | Measured value |
 |---|---|
 | Envelope floor per fact (empty payload) | 347 B |
 | 150 B payload (tag-observation scale) | 562 B wire |
-| 800 B payload (resource scale) | 1212 B wire |
-| 4000 B payload (policy-document scale) | 4417 B wire |
-| 31732 facts at resource scale, wire sum | 38,776,504 B (~37 MiB), avg 1222 B |
-| Canonical sort at 31732 facts | ~89 ms |
-| Digest at 31732 facts | ~3 ms |
-| Split at 31732 facts | ~63 ms |
-| Resume-call redo (re-split) | ~59 ms |
-| 31732 facts at policy scale, wire sum | ~140 MB, 35 pages |
-| 31732 facts at resource scale, page count | 10 pages at the 4,128,768 B bound |
+| 800 B payload (resource scale) | 1,212 B wire |
+| 4,000 B payload (policy-document scale) | 4,417 B wire |
+| 31,732 facts at resource scale, wire sum | 38,776,504 B (~37 MiB), avg 1,222 B |
+| Canonical sort at 31,732 facts | ~89 ms |
+| Digest at 31,732 facts | ~3 ms |
+| Split at 31,732 facts | ~63 ms |
+| Resume-call re-split | ~59 ms |
+| 31,732 facts at policy scale, wire sum | ~140 MB, 35 pages |
+| 31,732 facts at resource scale, page count | 10 pages at the 4,128,768 B bound |
 
-Bounds the design states (pins, not aspirations):
+Design bounds:
 
-- Snapshot file cap: 256 MiB (== 64 pages x 4 MiB, the prior ceiling
-  arithmetic). Exceeding it is a terminal `snapshot-budget-exceeded`
-  failure in the existing `pageBudgetExceeded` shape. Typical walks
-  (~37 MiB file at resource scale) sit 7x under the cap; all-large
-  policy-scale walks (~140 MB) fit.
-- Per-page-call transient memory budget: 512 MiB (snapshot decode ~1x
-  file size plus split copies; typical ~120 MB transient). Each call
-  loads the full snapshot today; a page-index sidecar (one file read per
-  page instead of full decode) is the recorded fallback if G2 serve
-  pricing misses, not part of the first cut.
-- Serve pricing: resume call ~= snapshot load (100-200 ms at 37 MiB)
-  + re-split (~60 ms) + one page encode. Walk serve total ~= collect +
-  pages x ~0.3 s, inside the ruling's "collect + <100 s" pricing and the
-  1200 s G2 walk bound with two orders of magnitude to spare.
-- G2 single-collect target (<=240 s) is already met by the measured
-  single-collect walls the ruling records (iam-only 178-185 s, core16
-  82 s); C changes none of the collection code, only what happens after
+- **Snapshot file cap:** 256 MiB (`MaxSnapshotBytes`, equivalent to
+  64 pages x 4 MiB). Exceeding this cap returns a terminal
+  `snapshot-budget-exceeded` failure (`FailureClassSnapshotBudgetExceeded`)
+  in the existing `pageBudgetExceeded` shape, never a partial persist or
+  an over-budget page write. Typical resource-scale walks (~37 MiB) sit
+  ~7x below the cap, and large policy-scale walks (~140 MB) fit within
   it.
+- **Per-page-call transient memory budget:** 512 MiB (snapshot decode at
+  ~1x file size plus split copies; typical ~120 MB transient). Resume
+  calls load the full snapshot by default; a page-index sidecar (reading
+  only the target page slice instead of decoding the entire snapshot) is
+  the designated fallback if high-page-count serve latency or memory
+  pressure requires it.
+- **Resume serve latency:** each resume call costs snapshot load
+  (~100–200 ms at 37 MiB) + re-split (~60 ms) + one page encode, putting
+  total walk serve time at roughly `collect + pages x ~0.3 s` — well
+  inside a 1,200 s total walk bound (keeping serve overhead well under
+  100 s).
+- **Single-collect wall time:** collect-once changes only post-collection
+  persistence and paging, leaving AWS collection logic unchanged.
+  Representative single-collect walls (~82 s for core multi-service
+  scans and ~178–185 s for large IAM-heavy scans) remain within a 240 s
+  single-collect target.
 
-### Page bound and declared-total pins, unchanged
+### Preserved pagination invariants
 
-`DefaultMaxPageBytes`, the `TotalFacts`-on-every-page declaration, the
-canonical emission order, and the `PageDigest` keying are byte-for-byte
-unchanged. The cursor gains fields inside the opaque token; `ResultPage`
-and `PageContinuation` wire shapes are untouched. Existing paging tests
-(`paging_test.go`, `paging_resume_test.go`, `paging_split_test.go`,
-`cmd/collector/paging_test.go`) must pass unmodified: they pin the
-bounds C inherits.
+`DefaultMaxPageBytes`, the `TotalFacts`-on-every-page declaration,
+canonical emission order, and `PageDigest` keying remain byte-for-byte
+unchanged. New binding fields live inside the opaque cursor token;
+`ResultPage` and `PageContinuation` wire shapes are untouched. Existing
+paging tests (`paging_test.go`, `paging_resume_test.go`,
+`paging_split_test.go`, `cmd/collector/paging_test.go`) continue to
+pass unmodified and pin the bounds that collect-once paging inherits.
 
-### R1a posture
+### Non-goal: cross-walk fact caching
 
-R1a (cache) may ride inside the C satellite work only if fact-identical
-and schedule-free (ruling 1.3/4.2). Finding: there is no satellite cache
-to ride on, and C needs none — the snapshot is not a cache (it is the
-walk's only truth, digest-bound, TTL-reaped, never served across walks).
-If the host memoizes page-zero collect inputs, the satellite-side
-acceptance is already satisfiable: identical source sets produce
-byte-identical snapshots via the canonical order plus digest. No
-satellite code is authorized for R1a; it never gates C.
+The walk snapshot is not a cross-walk cache: it is one walk's pinned
+state, digest-bound, TTL-reaped, and never served across separate walks.
+Because identical source states produce byte-identical snapshots through
+canonical ordering and digesting, any host-side memoization or scope
+cursor optimization composes cleanly without adding a collector-side
+cache.
 
-### SSM rides-C input
+### API call volume impact
 
-C reduces SSM tag-call volume from params x pages (recollect) to params
-x 1 (single collect) with identical serve semantics. Whether SSM rides C
-is decided by the completed S-E measurements (ruling 4.4), not here;
-this record supplies the call-arithmetic shape that verdict consumes. If
-a single fresh serial pass throttles alone, an SSM-specific fix is still
-needed in addition to C.
+Collecting once reduces per-walk AWS API volume from `calls x pages`
+under re-collection to `calls x 1` with identical paging semantics — for
+example, cutting SSM parameter tag reads from `params x pages` to
+`params x 1`. This design is service-agnostic: if a single fresh serial
+collection pass still throttles a specific service on its own,
+service-specific pacing or limits remain orthogonal and must be
+addressed separately.
 
-## Why no host wire change
+## Why no host wire change is required
 
-1. The cursor is host-opaque. Snapshot binding rides inside a token the
-   host already passes back verbatim; `ResultPage` / `PageContinuation`
-   shapes do not change.
-2. Fail-closed-then-retry-from-zero is already the host-consumed resume
-   contract (cited above). C exercises it in exactly one new case
-   (snapshot miss), with an identical error shape.
-3. New terminal vocabulary (`snapshot-budget-exceeded`) follows the
-   existing satellite-minted precedent (`page-budget-exceeded`), which
-   the host admission path already handles with byte sizes.
-4. Snapshot configuration (directory, TTL) reads from the satellite's
-   existing config surface alongside `limits.*`; no new host-to-satellite
-   field is required. If STEP 2 proves otherwise, the ruling orders
-   re-escalation before code (decision 4.6), and this record would be
-   amended first.
+1. **Opaque cursor:** snapshot binding rides inside a token the host
+   already passes back verbatim, leaving `ResultPage` and
+   `PageContinuation` unchanged.
+2. **Existing retry-from-zero contract:** fail-closed-then-retry-from-zero
+   is already the host-consumed resume contract; snapshot miss exercises
+   the identical error shape.
+3. **Existing terminal failure precedent:** `snapshot-budget-exceeded`
+   follows the existing collector-minted `page-budget-exceeded` shape
+   that host admission already handles with byte sizes.
+4. **Local configuration surface:** snapshot configuration
+   (`snapshot.dir`, `snapshot.ttlSeconds`) reads from the collector's
+   existing config surface alongside `limits.*` (`snapshot_config.go`).
+   Any future requirement for new host-to-collector wire fields would
+   require amending this record first.
 
 ## Consequences
 
-Easier: drift becomes structurally impossible within a walk (one
-observation instant per walk); provider call counts drop ~pages x, which
-is the accuracy-safe throughput lever the throttle bars demand (serial
-collection stays, ruling 5.3); serve pricing is measured in
-milliseconds, de-risking the G2 walk bound; concurrent page-zero races
-are safe by digest addressing.
+### Easier
 
-Harder: the satellite becomes stateful across calls within one walk
-(snapshot dir lifecycle, TTL sweeper, disk-full behavior all become
-operator surface); resume calls pay a full snapshot load (bounded above,
-indexed-serve as fallback); abandoned-walk snapshots linger until TTL.
+- Mid-walk drift is structurally impossible because every page serves
+  one observation instant.
+- AWS API call counts drop roughly by a factor of `pages` while keeping
+  serial collection intact.
+- Resume serving completes in milliseconds per page, keeping large walks
+  comfortably inside walk wall-time bounds.
+- Concurrent page-zero races are isolated safely through digest
+  addressing.
 
-Watch: snapshot-dir growth rate and TTL reap counts (new operator
-metrics, STEP 2); resume fail-closed rate (must be ~0 outside real
-deploy churn; any cluster is a C defect per ruling 5.1, post-C); the
-snapshot cap headroom on iam-child-shaped walks (policy-scale facts).
+### Harder
 
-## STEP 2 acceptance (for the implementing lane)
+- The collector becomes locally stateful across page calls within a walk:
+  snapshot directory permissions (`0700`), TTL sweeping, and disk-full
+  handling become operational concerns.
+- Resume calls pay a full snapshot load and re-split (bounded by the
+  512 MiB transient budget, with a page-index sidecar as fallback).
+- Abandoned-walk snapshots remain on disk until their TTL expires.
 
-TDD, in this order, all hermetic (no live AWS):
+### Operational signals to watch
 
-1. Mid-walk source change: collect snapshot S, mutate the source,
-   request later pages; assert byte-identical to S's split and a passing
-   digest check. (Today's code fails this by recollecting: RED first.)
-2. Restart semantics: serve page N, drop all process state, resume;
-   assert page N+1 identical. Delete the snapshot file, resume; assert
-   fail-closed retry-from-zero error, then page zero starts a new
-   self-consistent walk with a new digest.
-3. Pins: all existing paging tests pass unmodified (page bound,
-   declared total, canonical order, digest keying).
-4. Concurrency: two page-zero collects for one generation interleave;
-   assert both walks self-consistent under their own cursors.
-5. Cap: oversized snapshot construction trips terminal
-   `snapshot-budget-exceeded`, never an over-budget page write.
+- Snapshot directory disk growth and TTL reap counts.
+- Resume fail-closed rate (expected near zero outside pod or volume
+  churn; clustered failures indicate a persistence or cursor defect).
+- Snapshot file cap headroom on policy-heavy walks.
 
-Then the satellite implementation plus the G2 table per final instance:
-single-collect wall (<=240 s), total walk (<=1200 s), zero drift shapes,
-per-kind fact identity vs the 31732 baseline, zero throttle-caused leg
-failures, per-walk provider call counts vs the recollect baseline
-(expect ~pages x reduction), snapshot bytes, and peak per-call RSS vs
-the 512 MiB budget. G2 also states whether the total walk fits one host
-TTL or A' joins the final combination (ruling 5.2).
+## Verification criteria
 
-## Open questions
+Hermetic tests (no live AWS) cover these invariants:
 
-- Q1 (deploy): do all page calls of one walk execute on one filesystem
-  where a satellite-local snapshot dir survives? If page calls can land
-  on different pods/volumes, resume-after-death degrades to fail-closed
-  plus new walk (still correct, never silently recollected), but the
-  G2 serve pricing must be re-proven on that path. Owner: deploy/host
-  lane confirmation. Safe default holds either way.
-- Q2 (host): confirm the host retries a claim from page zero on the
-  snapshot-miss error exactly as it does on today's drift error. The
-  satellite-side shape is identical; host-side confirmation is
-  coordinator-owned and does not block hermetic STEP 2.
-- Q3 (host): confirm no failure-class allowlist needs updating for
-  `snapshot-budget-exceeded` (precedent says no: `page-budget-exceeded`
-  already flows).
-- Q4 (parameters): snapshot TTL default (2 h proposed), snapshot dir
-  default path, and whether the page-index sidecar is needed are STEP-2
-  measurements, recorded here so the implementing lane does not
-  re-derive them.
-- Q5 (SSM): rides-C verdict awaits completed S-E (W-11172-se-complete);
-  this record is SSM-agnostic by ruling design.
+1. **Mid-walk source change:** collect snapshot S, mutate the source,
+   request later pages, and assert pages are byte-identical to S's split
+   with a passing digest check.
+2. **Restart and snapshot loss:** serve page N, drop all in-process
+   state, resume, and assert page N+1 is identical. Delete the snapshot
+   file, resume, and assert the fail-closed retry-from-zero error; then
+   verify page zero starts a fresh, self-consistent walk with a new
+   digest.
+3. **Unchanged pagination pins:** all existing paging tests pass
+   unmodified (page bound, declared total, canonical order, digest
+   keying).
+4. **Concurrency:** interleave two page-zero collects for one generation
+   and assert both walks remain self-consistent under their own cursors.
+5. **Snapshot cap:** oversized snapshot construction trips terminal
+   `snapshot-budget-exceeded` and never writes an over-budget page.
+
+Operational validation targets for large walks: single-collect wall
+<= 240 s, total walk wall <= 1,200 s, zero mid-walk drift failures,
+per-kind fact identity vs unpaged collection, zero throttle-caused leg
+failures, ~`pages`x reduction in per-walk AWS API calls vs
+re-collection, snapshot size <= 256 MiB, and peak per-call RSS
+<= 512 MiB.
+
+## Operational considerations
+
+- **Shared local filesystem across page calls:** collect-once resume
+  assumes page calls for a walk execute against the same local snapshot
+  directory (default `<os.TempDir()>/eshu-aws-cloud-snapshots`,
+  configurable via `snapshot.dir`). If page calls land on different pods
+  or ephemeral volumes, resume degrades safely to fail-closed plus a
+  fresh page-zero retry (never silent re-collection), at the cost of
+  repeating the collection.
+- **Host retry on snapshot miss:** the host must retry a claim from page
+  zero on a snapshot-miss error just as it does on a cursor drift error
+  (the emitted error shape is identical).
+- **Failure-class handling:** `snapshot-budget-exceeded` relies on the
+  host admission path accepting collector-minted terminal failure
+  classes without a static allowlist update (matching
+  `page-budget-exceeded`).
+- **Tunable defaults and fallback:** `snapshot.ttlSeconds` (default
+  2 hours), `snapshot.dir`, and whether to add a page-index sidecar for
+  very high page counts can be tuned without changing the cursor wire
+  contract.

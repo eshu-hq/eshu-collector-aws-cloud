@@ -7,7 +7,7 @@ metadata:
   version: 0.3.1
 spec:
   # The floor must be the first core release that decodes the additive
-  # top-level "cursor" result field (host scope cursor, eshu-hq/eshu#13386).
+  # top-level "cursor" result field (host scope cursor).
   # v0.1.0 and earlier decode results strictly and reject every
   # cursor-bearing claim. 0.1.1 assumes the next core release carries it.
   compatibleCore: ">=0.1.1 <0.2.0"
@@ -15,10 +15,9 @@ spec:
   collectorKinds:
     - aws
   runtime:
-    # v1alpha3 paged-result output (eshu-hq/eshu#9716): the satellite splits
-    # results that would not fit one bounded stdout write into resumed pages.
-    # v1alpha1 requests keep the exact legacy single-shot shape, so older
-    # hosts are unaffected.
+    # v1alpha3 paged-result output: the collector splits results that would
+    # not fit one bounded stdout write into resumed pages. v1alpha1 requests
+    # keep the exact legacy single-shot shape, so older hosts are unaffected.
     sdkProtocol: collector-sdk/v1alpha3
     adapter: process
   artifacts:
@@ -61,9 +60,8 @@ spec:
         - 1.0.0
       sourceConfidence:
         - reported
-    # Wave 0 specialty seam (eshu-hq/eshu#9296): envelope builders with
-    # stable-key parity vs in-tree. Live scanner reads land per kind in
-    # later waves; aws_tag_observation stays undeclared (no SDK schema).
+    # Specialty AWS fact families built with deterministic stable keys.
+    # aws_tag_observation stays undeclared because no SDK schema defines it.
     - kind: aws_dns_record
       payloadSchemaRef: aws_dns_record
       schemaVersions:
@@ -148,8 +146,7 @@ spec:
         - 1.0.0
       sourceConfidence:
         - reported
-    # SSM host inventory (eshu-hq/eshu-collector-aws-cloud#107, contracts
-    # eshu-hq/eshu#9556).
+    # SSM host inventory fact families.
     - kind: aws_ssm_host_application
       payloadSchemaRef: aws_ssm_host_application
       schemaVersions:
