@@ -131,10 +131,10 @@ func mustMarshalFact(t *testing.T, fact sdk.Fact) string {
 	return string(raw)
 }
 
-// TestWalkMidWalkSourceChangeServesPinnedInstant is ADR-0001 STEP 2 test 1:
-// after the single collect, the source may churn freely; later pages are
-// byte-identical to the committed snapshot's split and the content digest
-// still verifies.
+// TestWalkMidWalkSourceChangeServesPinnedInstant covers ADR-0001
+// verification criterion 1: after the single collect, the source may churn
+// freely; later pages are byte-identical to the committed snapshot's split
+// and the content digest still verifies.
 func TestWalkMidWalkSourceChangeServesPinnedInstant(t *testing.T) {
 	t.Parallel()
 
@@ -180,10 +180,11 @@ func TestWalkMidWalkSourceChangeServesPinnedInstant(t *testing.T) {
 	}
 }
 
-// TestWalkRestartResumesIdenticalBytes is ADR-0001 STEP 2 test 2a: one
-// satellite process serves each page call, so dropping all process state
-// between pages (a fresh store handle on the same directory) must serve
-// the identical next page. Restart is resume, not recovery.
+// TestWalkRestartResumesIdenticalBytes covers ADR-0001 verification
+// criterion 2 (restart): one satellite process serves each page call, so
+// dropping all process state between pages (a fresh store handle on the
+// same directory) must serve the identical next page. Restart is resume,
+// not recovery.
 func TestWalkRestartResumesIdenticalBytes(t *testing.T) {
 	t.Parallel()
 
@@ -223,10 +224,11 @@ func TestWalkRestartResumesIdenticalBytes(t *testing.T) {
 	}
 }
 
-// TestWalkSnapshotLossFailsClosed is ADR-0001 STEP 2 test 2b: a dead
-// snapshot (disk gone, wrong volume, TTL expiry, corrupt file) fails the
-// walk closed with a retry-from-zero error, and page zero then starts a new
-// self-consistent walk under a new digest. The walk never limps on.
+// TestWalkSnapshotLossFailsClosed covers ADR-0001 verification criterion 2
+// (snapshot loss): a dead snapshot (disk gone, wrong volume, TTL expiry,
+// corrupt file) fails the walk closed with a retry-from-zero error, and
+// page zero then starts a new self-consistent walk under a new digest. The
+// walk never limps on.
 func TestWalkSnapshotLossFailsClosed(t *testing.T) {
 	t.Parallel()
 
@@ -291,12 +293,13 @@ func TestWalkSnapshotLossFailsClosed(t *testing.T) {
 	}
 }
 
-// TestWalkConcurrentPageZeroStaysSelfConsistent is ADR-0001 STEP 2 test 4:
-// a host retry racing a live walk mints two page-zero snapshots for one
-// generation. Digest addressing means the commits never clobber: the newer
-// snapshot supersedes the older, the superseded cursor fails closed with a
-// retry-from-zero error (never a torn page), and the new walk serves its
-// own pinned instant under its own cursor.
+// TestWalkConcurrentPageZeroStaysSelfConsistent covers ADR-0001
+// verification criterion 4: a host retry racing a live walk mints two
+// page-zero snapshots for one generation. Digest addressing means the
+// commits never clobber: the newer snapshot supersedes the older, the
+// superseded cursor fails closed with a retry-from-zero error (never a
+// torn page), and the new walk serves its own pinned instant under its own
+// cursor.
 func TestWalkConcurrentPageZeroStaysSelfConsistent(t *testing.T) {
 	t.Parallel()
 

@@ -37,8 +37,10 @@ removes the re-collect window itself.
   on stdout (`cmd/collector/main.go` `run`). No in-memory state survives
   between pages, so a collect-once snapshot must live in collector-local
   persistent storage rather than process memory.
-- **Opaque cursor:** the cursor is base64url-encoded collector JSON
-  (`encodePageCursor`). The host passes it back verbatim on the next
+- **Opaque cursor:** the cursor is base64url-encoded JSON owned by the
+  SDK cursor codec (`paging.EncodeCursor`/`paging.DecodeCursor`, wrapped
+  by `encodeSnapshotCursor`/`decodeSnapshotCursor` in
+  `paging_cursor.go`). The host passes it back verbatim on the next
   call, so additional collector-side fields inside the token remain
   invisible to the host.
 - **Existing resume-failure contract:** a drifted source or invalid

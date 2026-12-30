@@ -22,8 +22,8 @@ type SnapshotConfig struct {
 	MaxBytes int64
 }
 
-// DefaultSnapshotConfig returns the STEP-2 parameters: default directory,
-// 2 h TTL, 256 MiB cap.
+// DefaultSnapshotConfig returns the ADR-0001 default snapshot parameters:
+// default directory, 2 h TTL, and 256 MiB cap.
 func DefaultSnapshotConfig() SnapshotConfig {
 	return SnapshotConfig{
 		Dir:      defaultSnapshotDir(),

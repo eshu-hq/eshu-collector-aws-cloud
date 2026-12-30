@@ -99,10 +99,10 @@ func TestSnapshotContentDigestCoversPayload(t *testing.T) {
 	}
 }
 
-// TestWalkSnapshotCapTripsTerminal is ADR-0001 STEP 2 test 5: an oversized
-// snapshot trips terminal snapshot-budget-exceeded, never an over-budget
-// page write. A single fact over the page bound still trips the existing
-// page-budget terminal first (precedence preserved).
+// TestWalkSnapshotCapTripsTerminal covers ADR-0001 verification criterion 5:
+// an oversized snapshot trips terminal snapshot-budget-exceeded, never an
+// over-budget page write. A single fact over the page bound still trips
+// the existing page-budget terminal first (precedence preserved).
 func TestWalkSnapshotCapTripsTerminal(t *testing.T) {
 	t.Parallel()
 
@@ -301,11 +301,10 @@ func TestSnapshotStoreRejectsUnwritableDir(t *testing.T) {
 	}
 }
 
-// TestSnapshotDefaultsPinParameters pins the STEP-2 parameters review
-// advisory (b) arbitrates: a 2 h default TTL (the 1200 s G2 walk bound is
-// 20 min; twice that is 40 min; the default carries retry-spacing headroom
-// past 40 min, stated exactly) and the 256 MiB snapshot cap (64 pages at
-// 4 MiB, the prior ceiling arithmetic).
+// TestSnapshotDefaultsPinParameters pins the ADR-0001 default snapshot
+// parameters: a 2 h default TTL (twice the 1200 s / 20 min walk bound is
+// 40 min, leaving headroom for retry spacing and the unacknowledged final
+// page) and the 256 MiB snapshot cap (64 pages at 4 MiB).
 func TestSnapshotDefaultsPinParameters(t *testing.T) {
 	t.Parallel()
 
