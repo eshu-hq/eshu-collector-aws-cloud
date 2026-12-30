@@ -16,9 +16,9 @@ import (
 
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/live"
-	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/scopecursor"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
 	"github.com/eshu-hq/eshu-sdk/collector/health"
+	"github.com/eshu-hq/eshu-sdk/collector/scopecursor"
 	"github.com/eshu-hq/eshu-sdk/collector/stdio"
 )
 
@@ -133,7 +133,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) err
 				// before paging splits it; a resume call reads the update
 				// persisted at page zero instead.
 				if err == nil {
-					result, cursorUpdate = applyHostCursor(result, plan.cursor, plan.cursorFingerprint, time.Now().UTC(), stderr)
+					result, cursorUpdate = applyHostCursor(tracedCtx, result, plan.cursor, plan.cursorFingerprint, time.Now().UTC(), plan.logger)
 				}
 			}
 		}

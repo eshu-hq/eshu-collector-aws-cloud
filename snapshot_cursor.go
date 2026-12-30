@@ -4,8 +4,8 @@
 package collector
 
 import (
-	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/scopecursor"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/scopecursor"
 )
 
 // CommitWalkCursor is CommitWalk for a claim that carries a host scope

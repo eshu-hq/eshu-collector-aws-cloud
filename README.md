@@ -160,7 +160,7 @@ and re-invokes with the continuation cursor if more pages remain.
   and [Community Extension Authoring](https://github.com/eshu-hq/eshu/blob/main/docs/public/extend/community-extension-authoring.md):
   canonical Eshu collector protocol and extension authoring docs.
 - [eshu-sdk](https://github.com/eshu-hq/eshu-sdk): the collector
-  contract this binary speaks (`eshu-sdk/collector v0.5.0`,
+  contract this binary speaks (`eshu-sdk/collector v0.6.0`,
   `eshu-sdk/factschema v0.2.0`, `eshu-sdk/otel v0.1.0`, and
   `eshu-sdk/runtimecontract v0.5.0` in `go.mod`).
 - [eshu-extension-host](https://github.com/eshu-hq/eshu-extension-host):

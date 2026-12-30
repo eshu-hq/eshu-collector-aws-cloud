@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
-	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/scopecursor"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/scopecursor"
 )
 
 // stdioPagedResult decodes one stdout document with its optional v1alpha3

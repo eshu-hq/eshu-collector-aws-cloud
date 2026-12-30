@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
-	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/scopecursor"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/scopecursor"
 )
 
 // snapshotMode reports whether this v1alpha3 call opens a snapshot walk

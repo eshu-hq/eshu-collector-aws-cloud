@@ -16,9 +16,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/scopecursor"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
 	"github.com/eshu-hq/eshu-sdk/collector/paging"
+	"github.com/eshu-hq/eshu-sdk/collector/scopecursor"
 )
 
 // FailureClassSnapshotBudgetExceeded is the terminal failure class when one

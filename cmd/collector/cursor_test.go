@@ -5,16 +5,23 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/live"
-	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/scopecursor"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/scopecursor"
 )
+
+func cursorTestLogger(w io.Writer) *slog.Logger {
+	return slog.New(slog.NewJSONHandler(w, nil))
+}
 
 func cursorTestResult(state sdk.ResultState, facts ...sdk.Fact) sdk.Result {
 	return sdk.Result{
@@ -62,7 +69,7 @@ func TestApplyHostCursorCleanDecisions(t *testing.T) {
 	fresh := matchingCursor(t, clean, "fp", now.Add(-time.Hour))
 
 	var stderr bytes.Buffer
-	out, update := applyHostCursor(clean, fresh, "fp", now, &stderr)
+	out, update := applyHostCursor(context.Background(), clean, fresh, "fp", now, cursorTestLogger(&stderr))
 	if out.State != sdk.ResultUnchanged || len(out.Facts) != 0 || update != nil {
 		t.Fatalf("matching cursor = %s, %d facts, cursor %+v; want unchanged, 0 facts, no cursor", out.State, len(out.Facts), update)
 	}
@@ -82,14 +89,14 @@ func TestApplyHostCursorCleanDecisions(t *testing.T) {
 		decision    string
 	}{
 		"miss":                {hostCursor{}, "fp", `"cursor_decision":"miss"`},
-		"fingerprint changed": {fresh, "fp-2", `"reason":"guard_mismatch"`},
-		"digest version":      {oldVersion, "fp", `"reason":"guard_mismatch"`},
+		"fingerprint changed": {fresh, "fp-2", `"cursor_decision":"miss","reason":"other"`},
+		"digest version":      {oldVersion, "fp", `"cursor_decision":"miss","reason":"other"`},
 		"backstop":            {stale, "fp", `"cursor_decision":"backstop_forced"`},
 		"digest moved":        {moved, "fp", `"cursor_decision":"advanced"`},
 	}
 	for name, tc := range cases {
 		stderr.Reset()
-		out, update := applyHostCursor(clean, tc.cursor, tc.fingerprint, now, &stderr)
+		out, update := applyHostCursor(context.Background(), clean, tc.cursor, tc.fingerprint, now, cursorTestLogger(&stderr))
 		if out.State != sdk.ResultComplete || len(out.Facts) != 1 {
 			t.Errorf("%s: result %s with %d facts, want full complete", name, out.State, len(out.Facts))
 		}
@@ -131,7 +138,7 @@ func TestApplyHostCursorDegradedAdvancesSentinel(t *testing.T) {
 			cursor.state.CursorValue = digest
 		}
 		var stderr bytes.Buffer
-		out, update := applyHostCursor(result, cursor, "fp", now, &stderr)
+		out, update := applyHostCursor(context.Background(), result, cursor, "fp", now, cursorTestLogger(&stderr))
 		if out.State == sdk.ResultUnchanged || len(out.Facts) != len(result.Facts) {
 			t.Errorf("%s: result %s with %d facts, want the full degraded result", name, out.State, len(out.Facts))
 		}
@@ -141,8 +148,8 @@ func TestApplyHostCursorDegradedAdvancesSentinel(t *testing.T) {
 		if err := scopecursor.ValidateUpdate(update); err != nil {
 			t.Errorf("%s: sentinel update invalid: %v", name, err)
 		}
-		if !strings.Contains(stderr.String(), `"reason":"unconfirmed_degraded"`) {
-			t.Errorf("%s: stderr = %q, want the unconfirmed_degraded reason", name, stderr.String())
+		if !strings.Contains(stderr.String(), `"cursor_decision":"advanced","reason":"other"`) {
+			t.Errorf("%s: stderr = %q, want advanced with normalized reason", name, stderr.String())
 		}
 	}
 }
@@ -155,13 +162,13 @@ func TestApplyHostCursorNoCursorStates(t *testing.T) {
 	now := time.Now().UTC()
 	for _, state := range []sdk.ResultState{sdk.ResultRetryable, sdk.ResultTerminal, sdk.ResultUnchanged} {
 		var stderr bytes.Buffer
-		out, update := applyHostCursor(cursorTestResult(state), hostCursor{}, "fp", now, &stderr)
+		out, update := applyHostCursor(context.Background(), cursorTestResult(state), hostCursor{}, "fp", now, cursorTestLogger(&stderr))
 		if update != nil || out.State != state {
 			t.Errorf("%s: cursor = %+v, state %s; want none and the state kept", state, update, out.State)
 		}
 	}
 	var stderr bytes.Buffer
-	_, update := applyHostCursor(cursorTestResult(sdk.ResultComplete), hostCursor{invalidReason: scopecursor.InvalidReasonNotObject}, "fp", now, &stderr)
+	_, update := applyHostCursor(context.Background(), cursorTestResult(sdk.ResultComplete), hostCursor{invalidReason: scopecursor.InvalidReasonNotObject}, "fp", now, cursorTestLogger(&stderr))
 	if update == nil || update.Hold {
 		t.Fatalf("malformed injection cursor = %+v, want a full-emit advance", update)
 	}
