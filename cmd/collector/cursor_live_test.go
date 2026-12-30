@@ -6,7 +6,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"io"
 	"strings"
 	"testing"
 	"time"
@@ -16,8 +15,8 @@ import (
 
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/live"
-	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/scopecursor"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/scopecursor"
 )
 
 // liveCursorClaim runs one live claim through the production collect and
@@ -62,7 +61,7 @@ func liveCursorClaim(t *testing.T, host *cursorHost, iamRecords []collector.Reco
 	if host.stored != nil {
 		cursor = hostCursor{found: true, state: scopecursor.State{CursorValue: host.stored.CursorValue, Metadata: host.stored.Metadata}}
 	}
-	out, update := applyHostCursor(result, cursor, cursorConfigFingerprint(plan), time.Now().UTC(), io.Discard)
+	out, update := applyHostCursor(ctx, result, cursor, cursorConfigFingerprint(plan), time.Now().UTC(), nil)
 	if update != nil {
 		if update.Hold {
 			t.Fatalf("live %s result emitted hold; ruling forbids hold on a committed result", out.State)

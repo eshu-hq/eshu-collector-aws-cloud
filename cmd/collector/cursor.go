@@ -4,18 +4,19 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"io"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
 
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
 	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/live"
-	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/scopecursor"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/scopecursor"
 )
 
 // The host-owned scope cursor is a Class D
@@ -164,15 +165,15 @@ func sortedUnique(values []string) []string {
 //     younger than the backstop becomes unchanged with no cursor.
 //   - any other clean complete result emits in full and advances the cursor
 //     to its digest with fresh guard metadata.
-func applyHostCursor(result sdk.Result, cursor hostCursor, fingerprint string, now time.Time, stderr io.Writer) (sdk.Result, *scopecursor.Update) {
+func applyHostCursor(ctx context.Context, result sdk.Result, cursor hostCursor, fingerprint string, now time.Time, logger *slog.Logger) (sdk.Result, *scopecursor.Update) {
 	if cursor.invalidReason != "" {
-		scopecursor.LogDecision(stderr, scopecursor.DecisionIgnoredInvalid, cursor.invalidReason)
+		scopecursor.LogDecisionContext(ctx, logger, scopecursor.DecisionIgnoredInvalid, cursor.invalidReason)
 	}
 	switch result.State {
 	case sdk.ResultRetryable, sdk.ResultTerminal:
 		return result, nil
 	case sdk.ResultUnchanged:
-		scopecursor.LogDecision(stderr, scopecursor.DecisionUnchanged, "previous_digest")
+		scopecursor.LogDecisionContext(ctx, logger, scopecursor.DecisionUnchanged, "previous_digest")
 		return result, nil
 	}
 	fullAt := result.Generation.ObservedAt
@@ -182,7 +183,7 @@ func applyHostCursor(result sdk.Result, cursor hostCursor, fingerprint string, n
 	metadata := scopecursor.NewMetadata(fingerprint, collector.ScopeCursorDigestVersion, fullAt, nil)
 	digest, err := collector.ScopeCursorDigest(result.Facts)
 	if err != nil || !collector.ScopeCursorClean(result.State, result.Statuses, result.Facts) {
-		scopecursor.LogDecision(stderr, scopecursor.DecisionAdvanced, cursorReasonUnconfirmed)
+		scopecursor.LogDecisionContext(ctx, logger, scopecursor.DecisionAdvanced, cursorReasonUnconfirmed)
 		return result, &scopecursor.Update{CursorValue: collector.ScopeCursorUnconfirmed, Metadata: metadata}
 	}
 	decision, reason := scopecursor.DecisionAdvanced, ""
@@ -194,10 +195,10 @@ func applyHostCursor(result sdk.Result, cursor hostCursor, fingerprint string, n
 	case scopecursor.BackstopDue(cursor.state, now, cursorBackstopMaxAge):
 		decision = scopecursor.DecisionBackstopForced
 	case cursor.state.CursorValue == digest:
-		scopecursor.LogDecision(stderr, scopecursor.DecisionUnchanged, "")
+		scopecursor.LogDecisionContext(ctx, logger, scopecursor.DecisionUnchanged, "")
 		return cursorUnchangedResult(result.Claim, now), nil
 	}
-	scopecursor.LogDecision(stderr, decision, reason)
+	scopecursor.LogDecisionContext(ctx, logger, decision, reason)
 	return result, &scopecursor.Update{CursorValue: digest, Metadata: metadata}
 }
 

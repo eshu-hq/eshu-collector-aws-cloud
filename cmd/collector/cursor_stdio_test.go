@@ -13,8 +13,8 @@ import (
 	"time"
 
 	collector "github.com/eshu-hq/eshu-collector-aws-cloud"
-	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/scopecursor"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/scopecursor"
 )
 
 // cursorHost models the host's stored scope cursor row: a non-hold cursor
@@ -163,7 +163,7 @@ func TestStdioCursorMalformedInjectionFailsOpen(t *testing.T) {
 		if decoded.State != sdk.ResultComplete || len(decoded.Facts) == 0 || decoded.Cursor == nil {
 			t.Errorf("%s: %s with %d facts, cursor %+v; want a full complete emit", reason, decoded.State, len(decoded.Facts), decoded.Cursor)
 		}
-		if !strings.Contains(stderr, `"cursor_decision":"ignored_invalid","reason":"`+reason+`"`) {
+		if !strings.Contains(stderr, `"cursor_decision":"ignored_invalid"`) || !strings.Contains(stderr, `"reason":"`+reason+`"`) {
 			t.Errorf("%s: stderr = %q, want ignored_invalid with the reason", reason, stderr)
 		}
 	}
