@@ -32,7 +32,7 @@ Job names are frozen because branch protection requires `ci-complete`:
 
 Docs-only PRs run `docs-check` and `public-hygiene` only and stay mergeable through `ci-complete`.
 A manual `workflow_dispatch` run records every lane; the weekly schedule
-runs `conformance`, `govulncheck`, and `gosec`.
+runs `conformance`, `govulncheck`, `gosec`, `docs-check`, and `public-hygiene`.
 
 Unclassified paths fail closed: anything no filter classifies (for
 example `.gitignore` or `.github/dependabot.yml`) runs `lint`, `test`,

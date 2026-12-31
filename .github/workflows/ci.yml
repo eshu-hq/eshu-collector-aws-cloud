@@ -1,9 +1,10 @@
 # CI gates for eshu-collector-aws-cloud. Lane contract (see CONTRIBUTING.md):
 # frozen job names lint, test, race, conformance, shell, image, govulncheck,
 # gosec, docs-check, and public-hygiene, with ci-complete as the only required
-# context. A PR pays only for lanes its paths can affect; push-to-main and a
-# manual workflow_dispatch run record every lane; the weekly schedule runs
-# conformance, govulncheck, and gosec.
+# context. docs-check and public-hygiene run on every event (including every PR
+# and the weekly schedule); path-gated code lanes run only for affected paths on
+# PRs; push-to-main and manual workflow_dispatch run every lane; the weekly
+# schedule runs conformance, govulncheck, gosec, docs-check, and public-hygiene.
 name: ci
 
 on:
@@ -115,8 +116,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7 # 11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-go@v7 # 40f1582b2485089dde7abd97c1529aa768e1baff
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v7
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v7
         with:
           go-version-file: go.mod
       - run: go vet ./...
@@ -138,8 +139,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7 # 11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-go@v7 # 40f1582b2485089dde7abd97c1529aa768e1baff
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v7
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v7
         with:
           go-version-file: go.mod
       - run: go build ./...
@@ -153,8 +154,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7 # 11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-go@v7 # 40f1582b2485089dde7abd97c1529aa768e1baff
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v7
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v7
         with:
           go-version-file: go.mod
       - run: go test ./... -race -count=1 -covermode=atomic -coverprofile=coverage.out
@@ -188,8 +189,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7 # 11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-go@v7 # 40f1582b2485089dde7abd97c1529aa768e1baff
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v7
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v7
         with:
           go-version-file: go.mod
       - run: go test ./... -run 'TestProducerFixtureConformance|TestSpecialtySeamConformance' -count=1
@@ -230,8 +231,8 @@ jobs:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@v7 # 11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-go@v7 # 40f1582b2485089dde7abd97c1529aa768e1baff
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v7
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v7
         with:
           go-version-file: go.mod
       - run: go install golang.org/x/vuln/cmd/govulncheck@${{ env.GOVULNCHECK_VERSION }}
@@ -251,8 +252,8 @@ jobs:
       security-events: write
       issues: write # scheduled runs file or update a findings issue
     steps:
-      - uses: actions/checkout@v7 # 11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-go@v7 # 40f1582b2485089dde7abd97c1529aa768e1baff
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v7
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v7
         with:
           go-version-file: go.mod
       - run: go install github.com/securego/gosec/v2/cmd/gosec@${{ env.GOSEC_VERSION }}
