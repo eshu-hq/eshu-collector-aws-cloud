@@ -47,7 +47,7 @@ require github.com/aws/aws-sdk-go-v2/service/inspector2 v1.68.2
 require (
 	github.com/aws/aws-sdk-go-v2/service/trustedadvisor v1.26.2
 	github.com/eshu-hq/eshu-sdk/otel v0.1.0
-	github.com/eshu-hq/eshu-sdk/runtimecontract v0.5.0
+	github.com/eshu-hq/eshu-sdk/runtimecontract v0.6.1
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/metric v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
@@ -107,6 +107,6 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sso v1.41.2 // indirect
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.2 // indirect
 	github.com/aws/smithy-go v1.31.2
-	github.com/eshu-hq/eshu-sdk/collector v0.6.1-0.20261231032834-2202b6d45a55
+	github.com/eshu-hq/eshu-sdk/collector v0.6.1
 	github.com/eshu-hq/eshu-sdk/factschema v0.4.0
 )
