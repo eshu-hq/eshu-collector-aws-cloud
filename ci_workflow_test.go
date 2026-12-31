@@ -20,6 +20,7 @@ type ciWorkflowFile struct {
 // ciWorkflowJob carries the lane-selection surface of one CI job.
 type ciWorkflowJob struct {
 	If          string            `yaml:"if"`
+	Needs       []string          `yaml:"needs"`
 	Permissions map[string]string `yaml:"permissions"`
 	Steps       []ciWorkflowStep  `yaml:"steps"`
 }
@@ -274,5 +275,45 @@ func TestGosecScheduledFindingsFileIssue(t *testing.T) {
 	}
 	if !sawIssueStep {
 		t.Error("gosec has no file-or-update issue step gated on failure() && schedule")
+	}
+}
+
+// TestConformanceAndHygieneWiredIntoCIComplete guards the conformance lane's
+// event/path selection and ensures conformance, docs-check, and public-hygiene
+// remain required inputs to ci-complete.
+func TestConformanceAndHygieneWiredIntoCIComplete(t *testing.T) {
+	t.Parallel()
+
+	workflow := readCIWorkflow(t)
+	conf, ok := workflow.Jobs["conformance"]
+	if !ok {
+		t.Fatal("ci.yml has no conformance job")
+	}
+	for _, want := range []string{
+		"github.event_name == 'push'",
+		"github.event_name == 'workflow_dispatch'",
+		"github.event_name == 'schedule'",
+		"needs.changes.outputs.go == 'true'",
+		"needs.changes.outputs.fixtures == 'true'",
+		"needs.changes.outputs.misc == 'true'",
+		"needs.changes.outputs.workflows == 'true'",
+	} {
+		if !strings.Contains(conf.If, want) {
+			t.Errorf("conformance if = %q, want clause %q", conf.If, want)
+		}
+	}
+
+	complete, ok := workflow.Jobs["ci-complete"]
+	if !ok {
+		t.Fatal("ci.yml has no ci-complete job")
+	}
+	needSet := make(map[string]bool, len(complete.Needs))
+	for _, n := range complete.Needs {
+		needSet[n] = true
+	}
+	for _, want := range []string{"conformance", "docs-check", "public-hygiene"} {
+		if !needSet[want] {
+			t.Errorf("ci-complete.needs = %v, want %q", complete.Needs, want)
+		}
 	}
 }

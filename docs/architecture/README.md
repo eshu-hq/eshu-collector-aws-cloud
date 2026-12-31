@@ -26,8 +26,8 @@ diagram.
   ([manifest.yaml](../../manifest.yaml)).
 - Go `1.26.12` pinned in `go.mod` (module
   `github.com/eshu-hq/eshu-collector-aws-cloud`); SDK pins
-  `eshu-sdk/collector v0.3.0` and
-  `eshu-sdk/factschema v0.2.0`.
+  `eshu-sdk/collector` and `eshu-sdk/factschema v0.4.0`
+  (see `go.mod` for exact versions).
 - No endpoint, queue, or datastore handle. See
   [boundaries](../concepts/boundaries.md).
 

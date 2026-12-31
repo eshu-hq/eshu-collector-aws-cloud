@@ -1,0 +1,30 @@
+{
+  "schema_version": "eshu.collector.producer_fixture_pin.v1",
+  "fixture_path": "testdata/conformance/producer-fixture.json",
+  "sha256": "fd87f9e230e3f2a5dc92a7281c6169eb6561e281bdcfaafa0bcb7b4d3e4b8676",
+  "fact_count": 60,
+  "fact_kinds": [
+    "aws_dns_record",
+    "aws_iam_permission",
+    "aws_iam_principal",
+    "aws_iam_trust_policy",
+    "aws_image_reference",
+    "aws_relationship",
+    "aws_resource",
+    "aws_resource_policy_permission",
+    "aws_security_group_rule",
+    "aws_service_attempt",
+    "aws_warning",
+    "cloud_resource_vulnerability_posture",
+    "cloud_security_finding",
+    "cloud_trusted_advisor_check",
+    "cloud_trusted_advisor_resource",
+    "collector-aws-cloud.record",
+    "collector-aws-cloud.snapshot",
+    "collector-aws-cloud.warning",
+    "ec2_instance_posture",
+    "rds_instance_posture",
+    "s3_bucket_posture",
+    "s3_external_principal_grant"
+  ]
+}

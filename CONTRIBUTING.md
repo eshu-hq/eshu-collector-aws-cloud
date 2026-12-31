@@ -20,16 +20,19 @@ Job names are frozen because branch protection requires `ci-complete`:
 | `lint` | Go sources, `manifest.yaml`, module or lint-config changes, or any unclassified path (see below) |
 | `test` | Above, plus fixtures and config the tests read, or any unclassified path |
 | `race` | Same inputs as `test` (fixture-only PRs keep the `-race` and floor signal: fixture changes can move coverage), plus a coverage artifact and floor check |
+| `conformance` | Go sources, fixtures (`testdata/**`, `manifest.yaml`, `**/*.json`), workflow changes, unclassified paths, pushes, manual dispatch, and weekly schedule |
 | `shell` | Shell script changes |
 | `image` | Go sources (the Dockerfile builds the binary from them), `Dockerfile`, `.dockerignore`, `manifest.yaml`, or module changes (build only, no push) |
 | `govulncheck` | Dependency changes, pushes to `main`, weekly schedule, manual dispatch; a failing scheduled run files or updates an issue |
 | `gosec` | Pushes to `main`, weekly schedule, and manual dispatch; advisory, SARIF to the Security tab; a scheduled run with findings fails and files or updates an issue |
+| `docs-check` | Always; verifies relative Markdown links, `doc.go` coverage, required docs, and `manifest.yaml` telemetry/doc pointers |
+| `public-hygiene` | Always; verifies public-facing docs and workflows stay free of internal tracker references and jargon |
 | `ci-complete` | Always; fails on any needed lane failure, passes on legitimate skips |
 | `release` (`release.yml`, not `ci.yml`) | Push to `main` or a version tag `v*`: builds, signs, and publishes the image plus SBOM and provenance attestations. A tag must point at the `main` head and match the `manifest.yaml` version (`release_version_test.go` enforces both directions); a `main` push publishes `:main`, `:latest`, and `:sha-<long-sha>` with the same hardening |
 
-Docs-only PRs run no lane and stay mergeable through `ci-complete`.
+Docs-only PRs run `docs-check` and `public-hygiene` only and stay mergeable through `ci-complete`.
 A manual `workflow_dispatch` run records every lane; the weekly schedule
-runs `govulncheck` and `gosec` only.
+runs `conformance`, `govulncheck`, `gosec`, `docs-check`, and `public-hygiene`.
 
 Unclassified paths fail closed: anything no filter classifies (for
 example `.gitignore` or `.github/dependabot.yml`) runs `lint`, `test`,

@@ -1,8 +1,10 @@
 # CI gates for eshu-collector-aws-cloud. Lane contract (see CONTRIBUTING.md):
-# frozen job names lint, test, race, shell, image, govulncheck, gosec, with
-# ci-complete as the only required context. A PR pays only for lanes its
-# paths can affect; push-to-main and a manual workflow_dispatch run record
-# every lane; the weekly schedule runs govulncheck and gosec only.
+# frozen job names lint, test, race, conformance, shell, image, govulncheck,
+# gosec, docs-check, and public-hygiene, with ci-complete as the only required
+# context. docs-check and public-hygiene run on every event (including every PR
+# and the weekly schedule); path-gated code lanes run only for affected paths on
+# PRs; push-to-main and manual workflow_dispatch run every lane; the weekly
+# schedule runs conformance, govulncheck, gosec, docs-check, and public-hygiene.
 name: ci
 
 on:
@@ -57,15 +59,13 @@ jobs:
               - '.golangci.yml'
               - 'manifest.yaml'
             fixtures:
-              # Every entry is grep-proven test- or embed-consumed (epic
-              # rule: test-class iff a test opens it or go:embed reaches
-              # it): testdata/** via conformance_test.go:375
-              # (os.ReadFile testdata/+name), **/*.json via
-              # grant_test.go:106 (grant.example.json) and
-              # conformance_test.go:375 (testdata/*.json), manifest.yaml
-              # via conformance_test.go:401 plus manifest.go:13 (go:embed
-              # manifest.yaml), grant.example.json explicit (also under
-              # **/*.json). NOT fixtures: config.example.yaml has no test
+              # Every entry is proven test- or embed-consumed (test-class iff
+              # a test opens it or go:embed reaches it): testdata/** via
+              # conformance_test.go and producer_fixture_conformance_test.go,
+              # **/*.json via grant_test.go and conformance fixtures,
+              # manifest.yaml via conformance_test.go plus manifest.go
+              # (go:embed manifest.yaml), grant.example.json explicit (also
+              # under **/*.json). NOT fixtures: config.example.yaml has no test
               # readers (README-only) and .github/dependabot.yml has none
               # either, so both stay out; dependabot.yml lands in misc.
               - 'testdata/**'
@@ -86,14 +86,11 @@ jobs:
             workflows:
               - '.github/workflows/**'
             misc:
-              # Fail-closed default required by the epic: anything not
-              # classified above runs the full Go lanes (issue #6: a PR
-              # touching only .gitignore ran zero lanes). The docs skip
-              # set stays negated so docs-only PRs keep skipping; every
-              # classified pattern is negated too so narrow lanes
-              # (fixtures/shell/image) keep their shape. Proven by the
-              # docs-only / shell-only / fixture-only / unclassified-only
-              # skip-proof PRs on the fix branch.
+              # Fail-closed default: anything not classified above runs the
+              # full Go lanes (for example, a PR touching only .gitignore).
+              # The docs skip set stays negated so docs-only PRs keep
+              # skipping; every classified pattern is negated too so narrow
+              # lanes (fixtures/shell/image) keep their shape.
               - '**'
               - '!**/*.md'
               - '!LICENSE'
@@ -183,6 +180,20 @@ jobs:
             coverage.out
             cover.func
           retention-days: 14
+
+  conformance:
+    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || needs.changes.outputs.go == 'true' || needs.changes.outputs.fixtures == 'true' || needs.changes.outputs.misc == 'true' || needs.changes.outputs.workflows == 'true' || (needs.changes.result != 'success' && github.event_name != 'pull_request'))
+    needs: [changes]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go test ./... -run 'TestProducerFixtureConformance|TestSpecialtySeamConformance' -count=1
 
   shell:
     if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.shell == 'true' || (needs.changes.result != 'success' && github.event_name != 'pull_request' && github.event_name != 'schedule'))
@@ -282,16 +293,22 @@ jobs:
     name: docs-check
     permissions:
       contents: read
-    uses: eshu-hq/.github/.github/workflows/docs-check.yml@84ec542767d3c917279e78f09f7a8b15092ce055
+    uses: eshu-hq/.github/.github/workflows/docs-check.yml@343f038577d14aee2ea588ee4b85827cc0467a9c
     with:
       require-readme: true
       require-agents-md: true
       require-telemetry-doc: true
       require-doc-go: true
 
+  public-hygiene:
+    name: public-hygiene
+    permissions:
+      contents: read
+    uses: eshu-hq/.github/.github/workflows/public-hygiene.yml@343f038577d14aee2ea588ee4b85827cc0467a9c
+
   ci-complete:
     if: always()
-    needs: [changes, lint, test, race, shell, image, govulncheck, gosec, docs-check]
+    needs: [changes, lint, test, race, conformance, shell, image, govulncheck, gosec, docs-check, public-hygiene]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
