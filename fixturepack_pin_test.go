@@ -17,7 +17,7 @@ import (
 // namespacedKind is a collector-namespaced fact kind validated against a
 // pinned core payload shape to exercise the payload-schema path independently
 // of core-owned kind authorization.
-const namespacedKind = "collector-aws-cloud.aws_resource"
+const namespacedKind = "dev.eshu.collector.aws-cloud.aws_resource"
 
 // TestPinnedFixturePackPassesConformance proves this repo pins the
 // fixture-pack version (the factschema module version) and validates payload
@@ -114,6 +114,7 @@ func TestTrustedCoreKindConformance(t *testing.T) {
 		}
 	}
 	request.Manifest.Spec.EmittedFacts = families
+	request.Manifest.Spec.ConsumerContracts.Reducer.Phases = []string{"aws_cloud_runtime_drift"}
 	request.Fixtures[0].Facts[0].Kind = "aws_resource"
 	request.Fixtures[0].Facts[0].SourceConfidence = sdk.SourceConfidenceReported
 	request.ReservedFactKinds = []string{"aws_resource"}

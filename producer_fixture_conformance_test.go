@@ -270,7 +270,7 @@ func producerFixtureCoreContext(manifest conformance.Manifest) *conformance.Core
 		ctx.Facts = append(ctx.Facts, conformance.CoreFactAuthorization{
 			Kind:             kind,
 			PayloadSchemaRef: kind,
-			ReducerPhases:    []string{"aws_cloud_runtime_drift"},
+			ReducerPhases:    producerFixtureReducerPhasesForKind(kind),
 			Emissions: []conformance.CoreFactEmission{{
 				CollectorKind:  collector.CollectorKind,
 				SchemaVersions: []string{"1.0.0"},
@@ -278,6 +278,30 @@ func producerFixtureCoreContext(manifest conformance.Manifest) *conformance.Core
 		})
 	}
 	return ctx
+}
+
+func producerFixtureReducerPhasesForKind(kind string) []string {
+	switch kind {
+	case collector.AWSKindDNSRecord:
+		return []string{"dns_record_materialization"}
+	case collector.AWSKindIAMPrincipal, collector.AWSKindIAMTrustPolicy:
+		return []string{"secrets_iam_trust_chain"}
+	case collector.AWSKindEC2InstancePosture:
+		return []string{"ec2_instance_node_materialization"}
+	case collector.AWSKindS3BucketPosture:
+		return []string{"s3_internet_exposure_materialization"}
+	case collector.AWSKindRDSInstancePosture:
+		return []string{"rds_posture_materialization"}
+	case collector.AWSKindS3ExternalPrincipalGrant:
+		return []string{"s3_external_principal_grant_materialization"}
+	case collector.CloudKindSecurityFinding, collector.CloudKindResourceVulnerabilityPosture,
+		collector.CloudKindTrustedAdvisorCheck, collector.CloudKindTrustedAdvisorResource:
+		return []string{"cloud_security_finding_materialization"}
+	case collector.AWSKindSSMHostApplication, collector.AWSKindSSMHostPlatform:
+		return []string{"ssm_host_inventory_materialization"}
+	default:
+		return []string{"aws_cloud_runtime_drift"}
+	}
 }
 
 func writeCommittedProducerFixture(t *testing.T, artifact conformance.ProducerFixtureArtifact) {

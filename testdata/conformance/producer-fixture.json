@@ -2,7 +2,7 @@
   "claim": {
     "attempt": 1,
     "collector_kind": "aws",
-    "component_id": "collector-aws-cloud",
+    "component_id": "dev.eshu.collector.aws-cloud",
     "config_handle": "component-config:aws-cloud",
     "deadline": "2026-12-15T13:00:00Z",
     "fencing_token": "fence-1",
@@ -1566,7 +1566,7 @@
       "stable_key": "ac9aaa5cdbdac31525222d80efd2b7f5f44a26392f63d1084140ef82579c9ea2"
     },
     {
-      "kind": "collector-aws-cloud.record",
+      "kind": "dev.eshu.collector.aws-cloud.record",
       "observed_at": "2000-01-01T00:00:00Z",
       "payload": {
         "detail": "service=route53 region=us-east-1 kind=record-set",
@@ -1586,7 +1586,7 @@
       "stable_key": "record:/hostedzone/ZEXAMPLE1/api.example.test./A"
     },
     {
-      "kind": "collector-aws-cloud.record",
+      "kind": "dev.eshu.collector.aws-cloud.record",
       "observed_at": "2000-01-01T00:00:00Z",
       "payload": {
         "detail": "service=ecr region=us-east-1 kind=repository",
@@ -1606,7 +1606,7 @@
       "stable_key": "record:arn:aws:ecr:us-east-1:123456789012:repository/orders"
     },
     {
-      "kind": "collector-aws-cloud.record",
+      "kind": "dev.eshu.collector.aws-cloud.record",
       "observed_at": "2000-01-01T00:00:00Z",
       "payload": {
         "detail": "service=ecr region=us-east-1 kind=image",
@@ -1626,7 +1626,7 @@
       "stable_key": "record:arn:aws:ecr:us-east-1:123456789012:repository/orders@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     },
     {
-      "kind": "collector-aws-cloud.record",
+      "kind": "dev.eshu.collector.aws-cloud.record",
       "observed_at": "2000-01-01T00:00:00Z",
       "payload": {
         "detail": "service=iam region=us-east-1 kind=role",
@@ -1646,7 +1646,7 @@
       "stable_key": "record:arn:aws:iam::123456789012:role/app-reader"
     },
     {
-      "kind": "collector-aws-cloud.record",
+      "kind": "dev.eshu.collector.aws-cloud.record",
       "observed_at": "2000-01-01T00:00:00Z",
       "payload": {
         "detail": "service=rds region=us-east-1 kind=db-instance",
@@ -1666,7 +1666,7 @@
       "stable_key": "record:arn:aws:rds:us-east-1:123456789012:db:orders-db"
     },
     {
-      "kind": "collector-aws-cloud.record",
+      "kind": "dev.eshu.collector.aws-cloud.record",
       "observed_at": "2000-01-01T00:00:00Z",
       "payload": {
         "detail": "service=s3 region=us-east-1 kind=bucket",
@@ -1686,7 +1686,7 @@
       "stable_key": "record:arn:aws:s3:::audit-logs-bucket"
     },
     {
-      "kind": "collector-aws-cloud.record",
+      "kind": "dev.eshu.collector.aws-cloud.record",
       "observed_at": "2000-01-01T00:00:00Z",
       "payload": {
         "detail": "service=ec2 region=us-east-1 kind=instance",
@@ -1706,7 +1706,7 @@
       "stable_key": "record:i-0123456789abcdef0"
     },
     {
-      "kind": "collector-aws-cloud.record",
+      "kind": "dev.eshu.collector.aws-cloud.record",
       "observed_at": "2000-01-01T00:00:00Z",
       "payload": {
         "detail": "service=ec2 region=us-east-1 kind=security-group",
@@ -1726,7 +1726,7 @@
       "stable_key": "record:sg-0123456789abcdef0"
     },
     {
-      "kind": "collector-aws-cloud.record",
+      "kind": "dev.eshu.collector.aws-cloud.record",
       "observed_at": "2000-01-01T00:00:00Z",
       "payload": {
         "detail": "service=ec2 region=us-east-1 kind=security-group-rule",
@@ -1746,7 +1746,7 @@
       "stable_key": "record:sgr-0123456789abcdef0"
     },
     {
-      "kind": "collector-aws-cloud.record",
+      "kind": "dev.eshu.collector.aws-cloud.record",
       "observed_at": "2000-01-01T00:00:00Z",
       "payload": {
         "detail": "service=ec2 region=us-east-1 kind=vpc",
@@ -1766,7 +1766,7 @@
       "stable_key": "record:vpc-0123456789abcdef0"
     },
     {
-      "kind": "collector-aws-cloud.snapshot",
+      "kind": "dev.eshu.collector.aws-cloud.snapshot",
       "observed_at": "2000-01-01T00:00:00Z",
       "payload": {
         "record_count": 10,
@@ -1785,7 +1785,7 @@
       "stable_key": "snapshot:246f2755b2fe8c6c844f411dffe784d80f68feda1de265fbea86a5f4e93d18ec"
     },
     {
-      "kind": "collector-aws-cloud.warning",
+      "kind": "dev.eshu.collector.aws-cloud.warning",
       "observed_at": "2000-01-01T00:00:00Z",
       "payload": {
         "reason": "autoscaling/us-east-1: autoscaling describe groups: operation error Auto Scaling: DescribeAutoScalingGroups, https response error StatusCode: 403, RequestID: req-asg-denied, api error AccessDenied: denied"

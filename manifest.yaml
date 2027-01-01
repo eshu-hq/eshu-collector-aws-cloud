@@ -1,10 +1,10 @@
 apiVersion: eshu.dev/v1alpha1
 kind: ComponentPackage
 metadata:
-  id: collector-aws-cloud
+  id: dev.eshu.collector.aws-cloud
   name: AWS Cloud collector
   publisher: eshu-hq
-  version: 0.3.1
+  version: 0.3.2
 spec:
   # The floor must be the first core release that decodes the additive
   # top-level "cursor" result field (host scope cursor).
@@ -162,17 +162,17 @@ spec:
     # File-mode local fixture fact families emitted when running against a
     # recorded JSON report (source.input / --input). Live AWS claims emit the
     # core-owned AWS fact kinds declared above.
-    - kind: collector-aws-cloud.snapshot
+    - kind: dev.eshu.collector.aws-cloud.snapshot
       schemaVersions:
         - 1.0.0
       sourceConfidence:
         - reported
-    - kind: collector-aws-cloud.record
+    - kind: dev.eshu.collector.aws-cloud.record
       schemaVersions:
         - 1.0.0
       sourceConfidence:
         - observed
-    - kind: collector-aws-cloud.warning
+    - kind: dev.eshu.collector.aws-cloud.warning
       schemaVersions:
         - 1.0.0
       sourceConfidence:
@@ -181,5 +181,13 @@ spec:
     reducer:
       phases:
         - aws_cloud_runtime_drift
+        - cloud_security_finding_materialization
+        - dns_record_materialization
+        - ec2_instance_node_materialization
+        - rds_posture_materialization
+        - s3_external_principal_grant_materialization
+        - s3_internet_exposure_materialization
+        - secrets_iam_trust_chain
+        - ssm_host_inventory_materialization
   telemetry:
     metricsPrefix: eshu_dp_aws_cloud_collector_

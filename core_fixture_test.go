@@ -47,9 +47,33 @@ func coreFixtureRequest(t *testing.T, manifest conformance.Manifest, fixtures []
 		request.PayloadSchemas[kind] = schema
 		request.CoreFacts.Facts = append(request.CoreFacts.Facts, conformance.CoreFactAuthorization{
 			Kind: kind, PayloadSchemaRef: kind,
-			ReducerPhases: []string{"aws_cloud_runtime_drift"},
+			ReducerPhases: coreReducerPhasesForKind(kind),
 			Emissions:     []conformance.CoreFactEmission{{CollectorKind: CollectorKind, SchemaVersions: []string{"1.0.0"}}},
 		})
 	}
 	return request
+}
+
+func coreReducerPhasesForKind(kind string) []string {
+	switch kind {
+	case AWSKindDNSRecord:
+		return []string{"dns_record_materialization"}
+	case AWSKindIAMPrincipal, AWSKindIAMTrustPolicy:
+		return []string{"secrets_iam_trust_chain"}
+	case AWSKindEC2InstancePosture:
+		return []string{"ec2_instance_node_materialization"}
+	case AWSKindS3BucketPosture:
+		return []string{"s3_internet_exposure_materialization"}
+	case AWSKindRDSInstancePosture:
+		return []string{"rds_posture_materialization"}
+	case AWSKindS3ExternalPrincipalGrant:
+		return []string{"s3_external_principal_grant_materialization"}
+	case CloudKindSecurityFinding, CloudKindResourceVulnerabilityPosture,
+		CloudKindTrustedAdvisorCheck, CloudKindTrustedAdvisorResource:
+		return []string{"cloud_security_finding_materialization"}
+	case AWSKindSSMHostApplication, AWSKindSSMHostPlatform:
+		return []string{"ssm_host_inventory_materialization"}
+	default:
+		return []string{"aws_cloud_runtime_drift"}
+	}
 }
