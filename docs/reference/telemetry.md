@@ -75,7 +75,7 @@ Structured `slog` records are one JSON object each with the canonical
 schema fields
 `timestamp`, `severity_text`, `message`, `service_name`
 (`eshu-collector-aws-cloud`), `service_namespace` (`eshu`), `component`
-(`collector-aws-cloud`), `runtime_role` (`collector`), and — when a
+(`dev.eshu.collector.aws-cloud`), `runtime_role` (`collector`), and — when a
 trace is active — `trace_id` and `span_id`. The historical `msg` key is
 emitted beside `message` with the same value, so existing scanners that
 key on `msg` keep working unchanged.

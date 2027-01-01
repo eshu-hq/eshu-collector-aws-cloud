@@ -21,7 +21,7 @@ const (
 	// ComponentID is this collector's manifest identity: the core-issued
 	// producer ID from the in-tree AWS family declarations. It stays in
 	// sync with manifest.yaml metadata.id and every grant producer_id.
-	ComponentID = "collector-aws-cloud"
+	ComponentID = "dev.eshu.collector.aws-cloud"
 	// CollectorKind is the AWS collector family (scope.CollectorAWS).
 	CollectorKind = "aws"
 	// SourceSystem names the observed source: the AWS APIs this collector scans.
@@ -32,11 +32,11 @@ const (
 
 const (
 	// FactKindSnapshot summarizes one local file-mode report as source evidence.
-	FactKindSnapshot = "collector-aws-cloud.snapshot"
+	FactKindSnapshot = "dev.eshu.collector.aws-cloud.snapshot"
 	// FactKindRecord records one local file-mode record as source evidence.
-	FactKindRecord = "collector-aws-cloud.record"
+	FactKindRecord = "dev.eshu.collector.aws-cloud.record"
 	// FactKindWarning records local file-mode degraded-evidence warnings.
-	FactKindWarning = "collector-aws-cloud.warning"
+	FactKindWarning = "dev.eshu.collector.aws-cloud.warning"
 )
 
 // AWS fact kinds this collector emits at schema 1.0.0 with reported

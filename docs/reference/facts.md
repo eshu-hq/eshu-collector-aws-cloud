@@ -30,9 +30,9 @@ have to move together.
 | `aws_cloudtrail_activity_summary` | One allowlist-redacted bounded CloudTrail activity tuple anchored to a non-sample GuardDuty finding (emitted only when dual opt-in `ESHU_AWS_CLOUDTRAIL_LOOKUP_ENABLED=true` and `cloudtrail_lookup.enabled: true` are both set) |
 | `aws_ssm_host_application` | One allowlisted `AWS:Application` inventory row (name, version, release, epoch, package ID, architecture) for one EC2 managed node in one dated SSM inventory capture. An observation, not a vulnerability finding |
 | `aws_ssm_host_platform` | One EC2 managed node's platform type, name, and version from `DescribeInstanceInformation`, with the time it was observed and no inventory capture time |
-| `collector-aws-cloud.snapshot` | Local file-mode snapshot marker (`--input` / `source.input`) |
-| `collector-aws-cloud.record` | Local file-mode fixture record (`observed`, `--input` / `source.input`) |
-| `collector-aws-cloud.warning` | Local file-mode fixture warning (`--input` / `source.input`) |
+| `dev.eshu.collector.aws-cloud.snapshot` | Local file-mode snapshot marker (`--input` / `source.input`) |
+| `dev.eshu.collector.aws-cloud.record` | Local file-mode fixture record (`observed`, `--input` / `source.input`) |
+| `dev.eshu.collector.aws-cloud.warning` | Local file-mode fixture warning (`--input` / `source.input`) |
 
 The last three kinds are emitted only in local file mode (`--input` or
 `source.input`); live AWS claims emit the core-owned AWS fact kinds
