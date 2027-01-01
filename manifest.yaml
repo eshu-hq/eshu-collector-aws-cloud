@@ -22,7 +22,7 @@ spec:
     adapter: process
   artifacts:
     - platform: linux/amd64
-      image: ghcr.io/eshu-hq/eshu-collector-aws-cloud@sha256:4d5d3a979b6b3d3e5b413e85c3c57046dbcf2a0da24dcf81a4489d99db55aa9d
+      image: ghcr.io/eshu-hq/eshu-collector-aws-cloud@sha256:d0ba4e256de2aa89aa265cb8457f1e609d046097ef46f7be0c396793936dd8ee
   emittedFacts:
     - kind: aws_resource
       payloadSchemaRef: aws_resource
