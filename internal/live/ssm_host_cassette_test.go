@@ -273,7 +273,7 @@ func ssmHostCassetteResult(t *testing.T, cassette ssmHostCassette, opts ...ssmHo
 		WorkItemID: "work-ssm-host-cassette", FencingToken: "fence-ssm-host-cassette",
 		Attempt: 1, Deadline: cassette.PollTime.Add(time.Hour), ConfigHandle: "component-config:aws-cloud",
 	}
-	collectOpts := collector.CollectOptions{ObservedAt: cassette.PollTime, SourceURI: config.SourceURI, Limits: config.Limits}
+	collectOpts := collector.CollectOptions{ObservedAt: cassette.PollTime, SourceURI: config.SourceURI, TypedOnly: true, Limits: config.Limits}
 	var result sdk.Result
 	if len(outcome.Warnings) == 0 {
 		result, err = collector.Collect(claim, outcome.Report, collectOpts)

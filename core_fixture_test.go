@@ -56,8 +56,10 @@ func coreFixtureRequest(t *testing.T, manifest conformance.Manifest, fixtures []
 
 func coreReducerPhasesForKind(kind string) []string {
 	switch kind {
-	case AWSKindDNSRecord:
+	case AWSKindDNSRecord, CloudKindDNSRecord:
 		return []string{"dns_record_materialization"}
+	case CloudKindResource, CloudKindRelationship, CloudKindWarning:
+		return []string{"multi_cloud_runtime_drift"}
 	case AWSKindIAMPrincipal, AWSKindIAMTrustPolicy:
 		return []string{"secrets_iam_trust_chain"}
 	case AWSKindEC2InstancePosture:

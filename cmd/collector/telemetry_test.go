@@ -97,7 +97,7 @@ func TestClaimTelemetryStampsResultTelemetry(t *testing.T) {
 	plan := stdioPlan{liveMode: true, protocol: sdk.ProtocolVersionV1Alpha1}
 	ctx, tel := bootstrapForTest(t, plan, &stderr)
 	result := sdk.Result{State: sdk.ResultPartial, Facts: []sdk.Fact{
-		{Kind: collector.AWSKindResource}, {Kind: collector.AWSKindResource}, {Kind: collector.AWSKindWarning},
+		{Kind: collector.AWSKindResource}, {Kind: collector.AWSKindResource}, {Kind: collector.AWSKindWarning}, {Kind: collector.CloudKindWarning},
 	}}
 	tel.recordClaim(ctx, plan, result, 1500*time.Millisecond)
 	stamped := tel.stampResultTelemetry(ctx, result, collector.DefaultMaxPageBytes)
@@ -122,8 +122,8 @@ func TestClaimTelemetryStampsResultTelemetry(t *testing.T) {
 	if got := counters[collector.MetricsPrefix+"facts_emitted_total|"+collector.AWSKindResource]; got.Value != 2 {
 		t.Errorf("facts_emitted_total[resource] = %+v, want 2", got)
 	}
-	if got := counters[collector.MetricsPrefix+"warnings_total|"]; got.Value != 1 {
-		t.Errorf("warnings_total = %+v, want 1", got)
+	if got := counters[collector.MetricsPrefix+"warnings_total|"]; got.Value != 2 {
+		t.Errorf("warnings_total = %+v, want 2", got)
 	}
 	found := false
 	for _, hist := range stamped.Telemetry.Histograms {
@@ -313,7 +313,7 @@ func TestRunStdioMultiPageTelemetryCountsAllFacts(t *testing.T) {
 		}
 		totalBytes += size
 		maxSingle = max(maxSingle, size)
-		if fact.Kind == collector.AWSKindWarning || fact.Kind == collector.FactKindWarning {
+		if fact.Kind == collector.AWSKindWarning || fact.Kind == collector.CloudKindWarning || fact.Kind == collector.FactKindWarning {
 			wantWarnings++
 		}
 	}

@@ -11,7 +11,7 @@ import (
 
 func TestAppendLiveSecurityGroupRulePosturesBindsClaimAndDeduplicates(t *testing.T) {
 	claim := testClaim()
-	base := mustCollect(t, "complete.json", claim, testObservedAt(), "")
+	base := mustCollectTypedOnly(t, claim, testObservedAt())
 	observation := SecurityGroupRuleObservation{
 		Boundary:    Boundary{AccountID: "123456789012", Region: "us-east-1", ServiceKind: "ec2"},
 		RuleID:      "sgr-123",
@@ -40,7 +40,7 @@ func TestAppendLiveSecurityGroupRulePosturesBindsClaimAndDeduplicates(t *testing
 
 func TestAppendLiveEC2InstancePosturesBindsClaimAndDeduplicates(t *testing.T) {
 	claim := testClaim()
-	base := mustCollect(t, "complete.json", claim, testObservedAt(), "")
+	base := mustCollectTypedOnly(t, claim, testObservedAt())
 	required := true
 	observation := EC2InstancePostureObservation{
 		Boundary:       Boundary{AccountID: "123456789012", Region: "us-east-1", ServiceKind: "ec2"},

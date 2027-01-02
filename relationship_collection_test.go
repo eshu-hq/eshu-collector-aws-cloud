@@ -11,7 +11,7 @@ import (
 
 func TestAppendLiveRelationshipsBindsSubnetVPCClaim(t *testing.T) {
 	claim := testClaim()
-	base := mustCollect(t, "complete.json", claim, testObservedAt(), "")
+	base := mustCollectTypedOnly(t, claim, testObservedAt())
 	relationship := RelationshipObservation{
 		Boundary:         Boundary{AccountID: "123456789012", Region: "us-east-1", ServiceKind: "ec2"},
 		RelationshipType: "ec2_subnet_in_vpc",
@@ -23,10 +23,14 @@ func TestAppendLiveRelationshipsBindsSubnetVPCClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Facts) != len(base.Facts)+1 {
-		t.Fatalf("facts = %d", len(got.Facts))
+	if len(got.Facts) != len(base.Facts)+2 {
+		t.Fatalf("facts = %d, want %d (aws_relationship + cloud.relationship)", len(got.Facts), len(base.Facts)+2)
 	}
-	fact := got.Facts[len(got.Facts)-1]
+	fact := got.Facts[len(got.Facts)-2]
+	cloudFact := got.Facts[len(got.Facts)-1]
+	if cloudFact.Kind != CloudKindRelationship || cloudFact.SourceRef.ScopeID != claim.Scope.ID || cloudFact.SourceRef.GenerationID != claim.GenerationID {
+		t.Fatalf("canonical cloud relationship not claim bound: %#v", cloudFact)
+	}
 	if fact.Kind != AWSKindRelationship || fact.SourceRef.ScopeID != claim.Scope.ID || fact.SourceRef.GenerationID != claim.GenerationID {
 		t.Fatalf("relationship not claim bound: %#v", fact)
 	}

@@ -72,8 +72,15 @@ func AppendOutcomeFactsContext(ctx context.Context, result sdk.Result, outcome O
 		limits.MaxRecordsPerClaim = collector.DefaultResourceUse().MaxRecordsPerClaim
 	}
 	signalFacts := outcome.postureSignalFacts()
-	if turnedPartial {
-		signalFacts = outcome.postureWarnings
+	// A non-TypedOnly caller may have emitted a transitional partial warning
+	// solely for posture warnings; preserve room for it when present.
+	if !turnedPartial && outcome.postureWarningLines > 0 && len(outcome.Warnings) == outcome.postureWarningLines {
+		for _, fact := range result.Facts {
+			if fact.Kind == collector.FactKindWarning {
+				signalFacts++
+				break
+			}
+		}
 	}
 	// The min keeps an effectively unlimited budget from overflowing.
 	// Attempt headroom is granted later, right before the attempts

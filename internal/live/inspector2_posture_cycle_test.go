@@ -123,10 +123,11 @@ func cycleBaseFacts(t *testing.T, fleet *cycleFleet, regions []string) int {
 }
 
 // roomLimits builds limits leaving exactly room posture rows: the base
-// facts, one warning per tail region, and the partial warning.
+// facts plus one dual-emitted warning pair (aws_warning + cloud.warning)
+// per tail region.
 func roomLimits(base, tails, room int) collector.ResourceUse {
 	limits := collector.DefaultResourceUse()
-	limits.MaxRecordsPerClaim = base + tails + 1 + room
+	limits.MaxRecordsPerClaim = base + 2*tails + room
 	return limits
 }
 

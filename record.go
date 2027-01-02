@@ -146,10 +146,9 @@ type CollectOptions struct {
 	SourceURI      string
 	PreviousDigest string
 	// TypedOnly suppresses every transitional placeholder fact (snapshot,
-	// record, warning) while leaving statuses untouched. Production keeps
-	// dual emission until the row census reaches zero unwaived gaps; the
-	// flag exists solely for parity and digest tests that prove the typed
-	// path is unaffected by transitional emission.
+	// record, warning) while leaving statuses untouched. Live AWS claims set
+	// TypedOnly true so only registered typed and canonical fact kinds emit;
+	// local file-mode runs leave it false.
 	TypedOnly bool
 	// Limits bounds one claim's emission. Each non-positive field selects
 	// its DefaultResourceUse value, so a partially customized Limits keeps

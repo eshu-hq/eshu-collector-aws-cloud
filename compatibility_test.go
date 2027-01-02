@@ -44,7 +44,18 @@ func TestCompatibilityMatrixSupportedPair(t *testing.T) {
 		t.Fatalf("pinned range %q must reject pre-cursor core %s", manifest.Spec.CompatibleCore, preCursorCore)
 	}
 	harnessManifest := harnessView(manifest)
-	result := mustCollect(t, "complete.json", testClaim(), testObservedAt(), "")
+	result := mustCollectTypedOnly(t, testClaim(), testObservedAt())
+	var err error
+	result, err = AppendLiveResources(result, []ResourceObservation{{
+		Boundary:     Boundary{AccountID: "123456789012", Region: "us-east-1", ServiceKind: "s3"},
+		ARN:          "arn:aws:s3:::compat-bucket",
+		ResourceID:   "arn:aws:s3:::compat-bucket",
+		ResourceType: "aws_s3_bucket",
+		Name:         "compat-bucket",
+	}}, "aws://123456789012/us-east-1", DefaultResourceUse())
+	if err != nil {
+		t.Fatalf("AppendLiveResources() error = %v", err)
+	}
 	report := conformance.Run(coreFixtureRequest(t, harnessManifest, []sdk.Result{result}))
 	if !report.OK() {
 		t.Fatalf("supported pair findings = %#v, want passed", report.Findings)
@@ -58,7 +69,7 @@ func TestCompatibilityMatrixRejectsUnsupportedVersions(t *testing.T) {
 	t.Parallel()
 
 	manifest := loadManifestForMatrix(t)
-	complete := mustCollect(t, "complete.json", testClaim(), testObservedAt(), "")
+	complete := mustCollectTypedOnly(t, testClaim(), testObservedAt())
 
 	unsupportedProtocol := complete
 	unsupportedProtocol.ProtocolVersion = "collector-sdk/v9alpha9"

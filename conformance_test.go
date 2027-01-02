@@ -22,7 +22,7 @@ import (
 func TestConformancePositive(t *testing.T) {
 	t.Parallel()
 
-	manifest := loadManifest(t)
+	manifest := fileModeManifest(t)
 	result := mustCollect(t, "complete.json", testClaim(), testObservedAt(), "")
 	report := conformance.Run(coreFixtureRequest(t, harnessView(manifest), []sdk.Result{result}))
 	if !report.OK() {
@@ -51,7 +51,7 @@ func TestConformancePositive(t *testing.T) {
 func TestConformanceEmpty(t *testing.T) {
 	t.Parallel()
 
-	manifest := loadManifest(t)
+	manifest := fileModeManifest(t)
 	result := mustCollect(t, "empty.json", testClaim(), testObservedAt(), "")
 	if result.State != sdk.ResultComplete {
 		t.Fatalf("State = %q, want complete", result.State)
@@ -162,7 +162,7 @@ func TestConformanceStale(t *testing.T) {
 func TestConformanceDuplicate(t *testing.T) {
 	t.Parallel()
 
-	manifest := loadManifest(t)
+	manifest := fileModeManifest(t)
 	complete := mustCollect(t, "complete.json", testClaim(), testObservedAt(), "")
 	duplicate := mustCollect(t, "duplicate.json", testClaim(), testObservedAt(), "")
 	if len(duplicate.Facts) != len(complete.Facts) {
@@ -428,6 +428,42 @@ func mustCollect(t *testing.T, fixture string, claim sdk.Claim, observedAt time.
 		t.Fatalf("Collect() error = %v", err)
 	}
 	return result
+}
+
+func mustCollectTypedOnly(t *testing.T, claim sdk.Claim, observedAt time.Time) sdk.Result {
+	t.Helper()
+	result, err := Collect(claim, mustLoadReport(t, "complete.json"), CollectOptions{
+		ObservedAt: observedAt,
+		SourceURI:  "https://example.invalid/source/aws-cloud",
+		TypedOnly:  true,
+	})
+	if err != nil {
+		t.Fatalf("Collect(TypedOnly) error = %v", err)
+	}
+	return result
+}
+
+func fileModeManifest(t *testing.T) conformance.Manifest {
+	t.Helper()
+	manifest := loadManifest(t)
+	manifest.Spec.EmittedFacts = append(manifest.Spec.EmittedFacts,
+		conformance.FactFamily{
+			Kind:             FactKindSnapshot,
+			SchemaVersions:   []string{"1.0.0"},
+			SourceConfidence: []string{"reported"},
+		},
+		conformance.FactFamily{
+			Kind:             FactKindRecord,
+			SchemaVersions:   []string{"1.0.0"},
+			SourceConfidence: []string{"observed"},
+		},
+		conformance.FactFamily{
+			Kind:             FactKindWarning,
+			SchemaVersions:   []string{"1.0.0"},
+			SourceConfidence: []string{"reported"},
+		},
+	)
+	return manifest
 }
 
 func loadManifest(t *testing.T) conformance.Manifest {

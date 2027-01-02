@@ -142,16 +142,16 @@ func TestInspector2PostureRecordBudgetCutIsLogged(t *testing.T) {
 
 	const message = "posture rows cut to the record budget"
 	limits := collector.DefaultResourceUse()
-	limits.MaxRecordsPerClaim = 8
+	limits.MaxRecordsPerClaim = 6
 	logs := &syncBuffer{}
 	if _, err := (tailClaim{limits: limits, logs: logs}).run(context.Background(), t, coverageOfThree(t)); err != nil {
 		t.Fatalf("CollectReport error = %v", err)
 	}
 	requireLine(t, linesWithMessage(t, logs, message), map[string]any{
-		"level": "WARN", "account_id": "123456789012", "dropped_rows": 3.0, "max_records_per_claim": 8.0,
+		"level": "WARN", "account_id": "123456789012", "dropped_rows": 3.0, "max_records_per_claim": 6.0,
 	})
 
-	limits.MaxRecordsPerClaim = 9
+	limits.MaxRecordsPerClaim = 7
 	fits := &syncBuffer{}
 	if _, err := (tailClaim{limits: limits, logs: fits}).run(context.Background(), t, coverageOfThree(t)); err != nil {
 		t.Fatalf("CollectReport error = %v", err)

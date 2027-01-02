@@ -14,7 +14,7 @@ func TestAppendLiveSecurityFindingsBindsClaimAndDeduplicates(t *testing.T) {
 	t.Parallel()
 
 	claim := testClaim()
-	base := mustCollect(t, "complete.json", claim, testObservedAt(), "")
+	base := mustCollectTypedOnly(t, claim, testObservedAt())
 	obs := SecurityFindingObservation{
 		Boundary:      Boundary{AccountID: "123456789012", Region: "us-east-1", ServiceKind: "guardduty"},
 		Provider:      "aws",

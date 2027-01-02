@@ -27,7 +27,7 @@ func AppendLiveDNSRecords(result sdk.Result, observations []DNSRecordObservation
 	if strings.TrimSpace(result.Claim.FencingToken) == "" {
 		return sdk.Result{}, fmt.Errorf("live AWS claim requires fencing token")
 	}
-	seen := make(map[string]struct{}, len(result.Facts)+len(observations))
+	seen := make(map[string]struct{}, len(result.Facts)+2*len(observations))
 	for _, fact := range result.Facts {
 		seen[fact.Kind+"\x00"+fact.StableKey] = struct{}{}
 	}
@@ -42,22 +42,28 @@ func AppendLiveDNSRecords(result sdk.Result, observations []DNSRecordObservation
 		if err != nil {
 			return sdk.Result{}, err
 		}
-		key := fact.Kind + "\x00" + fact.StableKey
-		if _, exists := seen[key]; exists {
-			continue
-		}
-		seen[key] = struct{}{}
-		if len(result.Facts) >= limits.MaxRecordsPerClaim {
-			return terminalResult(result.Claim, result.Generation.ObservedAt, "record-budget-exceeded"), nil
-		}
-		encoded, err := json.Marshal(fact.Payload)
+		cloudFact, err := NewCloudDNSRecordFact(observation)
 		if err != nil {
-			return sdk.Result{}, fmt.Errorf("encode live DNS record payload: %w", err)
+			return sdk.Result{}, err
 		}
-		if len(encoded) > limits.MaxPayloadBytes {
-			return terminalResult(result.Claim, result.Generation.ObservedAt, "payload-budget-exceeded"), nil
+		for _, candidate := range []sdk.Fact{fact, cloudFact} {
+			key := candidate.Kind + "\x00" + candidate.StableKey
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			seen[key] = struct{}{}
+			if len(result.Facts) >= limits.MaxRecordsPerClaim {
+				return terminalResult(result.Claim, result.Generation.ObservedAt, "record-budget-exceeded"), nil
+			}
+			encoded, err := json.Marshal(candidate.Payload)
+			if err != nil {
+				return sdk.Result{}, fmt.Errorf("encode live DNS record payload: %w", err)
+			}
+			if len(encoded) > limits.MaxPayloadBytes {
+				return terminalResult(result.Claim, result.Generation.ObservedAt, "payload-budget-exceeded"), nil
+			}
+			result.Facts = append(result.Facts, candidate)
 		}
-		result.Facts = append(result.Facts, fact)
 	}
 	for index := range result.Statuses {
 		result.Statuses[index].FactCount = len(result.Facts)

@@ -116,22 +116,22 @@ func TestAMIOnlyResourcePreservesPlaceholderCount(t *testing.T) {
 		GenerationID: "generation-1", FencingToken: "fence-1",
 	}
 	uri := "aws://123456789012"
-	limits := collector.ResourceUse{MaxRecordsPerClaim: 8, MaxPayloadBytes: 65536}
+	limits := collector.ResourceUse{MaxRecordsPerClaim: 13, MaxPayloadBytes: 65536}
 	base, err := collector.Collect(claim, outcome.Report, collector.CollectOptions{SourceURI: uri, ObservedAt: time.Now().UTC(), Limits: limits})
 	if err != nil || len(base.Facts) != 3 || base.Facts[2].Payload["record_count"] != 2 {
 		t.Fatalf("placeholder facts = %d, result = %#v, err = %v", len(base.Facts), base, err)
 	}
 	withResources, err := collector.AppendLiveResources(base, outcome.Resources, uri, limits)
-	if err != nil || len(withResources.Facts) != 6 {
+	if err != nil || len(withResources.Facts) != 9 {
 		t.Fatalf("facts after typed resources = %d, err = %v", len(withResources.Facts), err)
 	}
 	complete, err := collector.AppendLiveRelationships(withResources, outcome.Relationships, uri, limits)
-	if err != nil || complete.State != sdk.ResultComplete || len(complete.Facts) != 8 || complete.Statuses[0].FactCount != 8 {
+	if err != nil || complete.State != sdk.ResultComplete || len(complete.Facts) != 13 || complete.Statuses[0].FactCount != 13 {
 		t.Fatalf("final fact budget = %#v, err = %v", complete, err)
 	}
-	limits.MaxRecordsPerClaim = 7
+	limits.MaxRecordsPerClaim = 12
 	limited, err := collector.AppendLiveRelationships(withResources, outcome.Relationships, uri, limits)
 	if err != nil || limited.State != sdk.ResultTerminal || len(limited.Facts) != 0 {
-		t.Fatalf("seven-fact budget did not fail terminal: %#v, err = %v", limited, err)
+		t.Fatalf("twelve-fact budget did not fail terminal: %#v, err = %v", limited, err)
 	}
 }

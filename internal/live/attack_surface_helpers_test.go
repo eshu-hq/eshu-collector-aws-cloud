@@ -135,6 +135,7 @@ func appendOutcomeToSDKResult(t *testing.T, accountID string, outcome Outcome) s
 	opts := collector.CollectOptions{
 		ObservedAt: time.Now().UTC(),
 		SourceURI:  sourceURI,
+		TypedOnly:  true,
 		Limits:     limits,
 	}
 	var (

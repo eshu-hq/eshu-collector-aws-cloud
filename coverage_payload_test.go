@@ -75,12 +75,21 @@ func TestWarningPayloadBytesMatchesFact(t *testing.T) {
 	if err != nil {
 		t.Fatalf("json.Marshal(fact payload) error = %v", err)
 	}
+	cloudFact, err := NewCloudWarningFact(base)
+	if err != nil {
+		t.Fatalf("NewCloudWarningFact() error = %v", err)
+	}
+	cloudEncoded, err := json.Marshal(cloudFact.Payload)
+	if err != nil {
+		t.Fatalf("json.Marshal(cloud warning payload) error = %v", err)
+	}
+	wantSize := max(len(encoded), len(cloudEncoded))
 	got, err := WarningPayloadBytes(base, "")
 	if err != nil {
 		t.Fatalf("WarningPayloadBytes() error = %v", err)
 	}
-	if got != len(encoded) || got <= 0 {
-		t.Fatalf("WarningPayloadBytes() = %d, want fact wire size %d", got, len(encoded))
+	if got != wantSize || got <= 0 {
+		t.Fatalf("WarningPayloadBytes() = %d, want max(aws, cloud) wire size %d", got, wantSize)
 	}
 
 	overridden, err := WarningPayloadBytes(base, "other-instance")

@@ -236,12 +236,13 @@ func (c Collector) readPostureShard(
 }
 
 // chargeDenials subtracts newly-added unique denial warnings for this
-// region from room, matching the deduped warnings recordPostureRead emits.
+// region from room, matching the dual-emitted warning pairs (aws_warning +
+// cloud.warning) that recordPostureRead emits.
 func (s *regionCycle) chargeDenials(room *int) {
 	unique := len(dedupeDenials(s.denials))
 	if delta := unique - s.chargedDenials; delta > 0 {
 		s.chargedDenials = unique
-		*room = max(0, *room-delta)
+		*room = max(0, *room-2*delta)
 	}
 }
 

@@ -46,7 +46,7 @@ func TestWarningFactIdentityIncludesOperationResourceEffect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Facts) != 1 || result.Statuses[0].WarningCount != 1 || result.Statuses[0].FactCount != 1 {
+	if len(result.Facts) != 2 || result.Statuses[0].WarningCount != 1 || result.Statuses[0].FactCount != 2 {
 		t.Fatalf("result = %+v", result)
 	}
 }
@@ -204,8 +204,8 @@ func TestAppendLiveWarningsGuardsAndBudgets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(defaulted.Facts) != 1 {
-		t.Fatalf("zero-limits append facts = %d, want 1 via defaults", len(defaulted.Facts))
+	if len(defaulted.Facts) != 2 {
+		t.Fatalf("zero-limits append facts = %d, want 2 (aws_warning + cloud.warning) via defaults", len(defaulted.Facts))
 	}
 
 	if _, err := AppendLiveWarnings(partial(), []WarningObservation{base}, "https://example.com/collector?token=opaque", DefaultResourceUse()); err == nil {

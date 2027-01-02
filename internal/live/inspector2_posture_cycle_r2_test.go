@@ -113,7 +113,7 @@ func TestPostureCycleDeniedOrCappedFindingsAdvanceWatermark(t *testing.T) {
 			t.Parallel()
 			fleet := newCycleFleet()
 			fleet.set("us-east-1", "AWS_EC2_INSTANCE", ec2IDs("i-", 9)...)
-			limits := roomLimits(cycleBaseFacts(t, fleet, nil), 1, 3)
+			limits := roomLimits(cycleBaseFacts(t, fleet, nil), 1, 4)
 			findings := defaultInspector2FindingsConfig()
 			if mode == "capped" {
 				findings.MaxFindingPages = 1

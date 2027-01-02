@@ -208,7 +208,7 @@ func TestPostureCycleOversizedRowDoesNotWedge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	limits := roomLimits(probe.factsWithoutPosture(), 1, 2)
+	limits := roomLimits(probe.factsWithoutPosture(), 1, 3)
 	limits.MaxPayloadBytes = size + 512
 	dir := t.TempDir()
 

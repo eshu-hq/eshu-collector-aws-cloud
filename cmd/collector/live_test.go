@@ -240,4 +240,7 @@ func TestLiveOptionsIgnoreLegacyPlaceholderDigest(t *testing.T) {
 	if opts.PreviousDigest != "" {
 		t.Fatalf("live previous digest = %q, want disabled until typed digest covers resources and failures", opts.PreviousDigest)
 	}
+	if !opts.TypedOnly {
+		t.Fatal("liveCollectOptions().TypedOnly = false, want true so scaffold kinds are suppressed on live claims")
+	}
 }

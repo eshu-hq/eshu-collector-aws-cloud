@@ -247,7 +247,7 @@ func TestPostureCycleDeniedRegionDoesNotBlockHealthyAdvance(t *testing.T) {
 		{awsType: "AWS_EC2_INSTANCE", json: postureFindingJSON(t, "folded", "HIGH", "i-0folded")},
 	}
 	regions := []string{"us-east-1", "us-west-2"}
-	limits := roomLimits(cycleBaseFacts(t, fleet, regions), 2, 3)
+	limits := roomLimits(cycleBaseFacts(t, fleet, regions), 2, 4)
 	dir := t.TempDir()
 	run := func(work string) Outcome {
 		return runWithStub(t, tailClaim{

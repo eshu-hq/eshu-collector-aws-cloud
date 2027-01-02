@@ -266,7 +266,7 @@ func TestNewIAMTrustPolicyFactRejectsIncompleteObservations(t *testing.T) {
 
 func TestAppendLiveIAMPostureBindsClaimDeduplicatesAndValidates(t *testing.T) {
 	claim := testClaim()
-	base := mustCollect(t, "complete.json", claim, testObservedAt(), "")
+	base := mustCollectTypedOnly(t, claim, testObservedAt())
 	principal := IAMPrincipalObservation{
 		Boundary:      Boundary{AccountID: "123456789012", Region: "aws-global", ServiceKind: "iam"},
 		PrincipalARN:  iamPostureRoleARN,

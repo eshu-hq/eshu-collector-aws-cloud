@@ -195,7 +195,7 @@ func (t *claimTelemetry) recordClaim(ctx context.Context, plan stdioPlan, result
 	var warnings int64
 	for _, fact := range result.Facts {
 		byKind[fact.Kind]++
-		if fact.Kind == collector.AWSKindWarning || fact.Kind == collector.FactKindWarning {
+		if fact.Kind == collector.AWSKindWarning || fact.Kind == collector.CloudKindWarning || fact.Kind == collector.FactKindWarning {
 			warnings++
 		}
 	}

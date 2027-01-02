@@ -35,6 +35,10 @@ var wave1CoreKinds = []string{
 	collector.AWSKindS3BucketPosture,
 	collector.AWSKindRDSInstancePosture,
 	collector.AWSKindS3ExternalPrincipalGrant,
+	collector.CloudKindResource,
+	collector.CloudKindRelationship,
+	collector.CloudKindDNSRecord,
+	collector.CloudKindWarning,
 	collector.CloudKindSecurityFinding,
 	collector.CloudKindResourceVulnerabilityPosture,
 	collector.CloudKindTrustedAdvisorCheck,
@@ -89,8 +93,10 @@ func wave1ConformanceRequest(t *testing.T, results []sdk.Result) conformance.Req
 
 func wave1ReducerPhasesForKind(kind string) []string {
 	switch kind {
-	case collector.AWSKindDNSRecord:
+	case collector.AWSKindDNSRecord, collector.CloudKindDNSRecord:
 		return []string{"dns_record_materialization"}
+	case collector.CloudKindResource, collector.CloudKindRelationship, collector.CloudKindWarning:
+		return []string{"multi_cloud_runtime_drift"}
 	case collector.AWSKindIAMPrincipal, collector.AWSKindIAMTrustPolicy:
 		return []string{"secrets_iam_trust_chain"}
 	case collector.AWSKindEC2InstancePosture:

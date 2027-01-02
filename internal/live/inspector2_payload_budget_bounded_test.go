@@ -82,7 +82,12 @@ func TestTokenNamedResourceDoesNotWithholdReason(t *testing.T) {
 		t.Fatalf("dropped = %d, want 1", dropped)
 	}
 	outcome.Warnings = append(outcome.Warnings, "ec2/us-east-1: loader failed (read_error)")
-	result := budgetClaim(t, outcome, limits)
+	result, err := collector.CollectPartial(testLiveClaim(payloadTestAccountID), outcome.Report,
+		collector.CollectOptions{ObservedAt: time.Now().UTC(), SourceURI: "aws://" + payloadTestAccountID, Limits: limits},
+		strings.Join(outcome.Warnings, "; "))
+	if err != nil {
+		t.Fatalf("CollectPartial error = %v", err)
+	}
 	for _, fact := range result.Facts {
 		if fact.Kind != collector.FactKindWarning {
 			continue
@@ -148,11 +153,11 @@ func TestTurnedPartialHeadroom(t *testing.T) {
 	}
 	limits := collector.DefaultResourceUse()
 	limits.MaxPayloadBytes = posturePayloadSize(t, payloadPosture("i-small")) + 512
-	limits.MaxRecordsPerClaim = 3 // snapshot + 3 resources = budget + 1
+	limits.MaxRecordsPerClaim = 5 // 3 dual-emitted resources = 6 facts = budget + 1
 	if got := budgetClaim(t, makeOutcome(), limits); got.State != sdk.ResultTerminal {
 		t.Errorf("state = %s, want terminal when other facts pass the budget", got.State)
 	}
-	limits.MaxRecordsPerClaim = 4
+	limits.MaxRecordsPerClaim = 6
 	if got := budgetClaim(t, makeOutcome(), limits); got.State != sdk.ResultPartial {
 		t.Errorf("state = %s, want partial when other facts fit exactly", got.State)
 	}
@@ -194,7 +199,7 @@ func TestPayloadDropWithRecordBudgetCut(t *testing.T) {
 	if dropped := outcome.boundPosturePayloadRows(limits.MaxPayloadBytes, ""); dropped != 1 {
 		t.Fatalf("payload dropped = %d, want 1", dropped)
 	}
-	if dropped := outcome.boundPostureRows(payloadTestAccountID, 6); dropped == 0 {
+	if dropped := outcome.boundPostureRows(payloadTestAccountID, 7); dropped == 0 {
 		t.Fatal("record bound dropped nothing, want a cut")
 	}
 	_ = outcome.boundPosturePayloadRows(limits.MaxPayloadBytes, "")
@@ -287,9 +292,9 @@ func TestGuardCompactsSingleDropWarningWithoutEmptyFields(t *testing.T) {
 }
 
 // TestSuppressedTypedWarningReservesTransitionalSignalFact proves that when
-// MaxPayloadBytes suppresses the typed aws_warning (postureWarnings==0,
-// postureWarningLines==1), postureSignalFacts still reserves 1 slot for the
-// transitional partial warning.
+// MaxPayloadBytes suppresses the typed warning pair (postureWarnings==0,
+// postureWarningLines==1), postureSignalFacts reserves 0 live signal facts
+// because live claims run TypedOnly and emit no transitional partial warning.
 func TestSuppressedTypedWarningReservesTransitionalSignalFact(t *testing.T) {
 	t.Parallel()
 	outcome := payloadOutcome(payloadPosture("i-big", oversizedTags(50)...))
@@ -300,8 +305,8 @@ func TestSuppressedTypedWarningReservesTransitionalSignalFact(t *testing.T) {
 	if outcome.postureWarnings != 0 || outcome.postureWarningLines != 1 {
 		t.Fatalf("counters = (pw=%d pl=%d), want (0, 1)", outcome.postureWarnings, outcome.postureWarningLines)
 	}
-	if got := outcome.postureSignalFacts(); got != 1 {
-		t.Fatalf("postureSignalFacts() = %d, want 1", got)
+	if got := outcome.postureSignalFacts(); got != 0 {
+		t.Fatalf("postureSignalFacts() = %d, want 0", got)
 	}
 	// Snapshot before a second pass drops another oversized row in the same
 	// region: verify the plain line accumulates to 2 and the snapshot is not mutated.

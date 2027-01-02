@@ -164,14 +164,16 @@ func resolveLiveRedactionKey(config live.Config, lookup func(string) (string, bo
 	return key, nil
 }
 
-// liveCollectOptions drops the placeholder previous digest: live freshness
-// compares the typed-evidence digest at the plan level instead (see
-// unchangedOutcome), so the report-digest short-circuit in Collect never
-// fires on the live path. File mode keeps its existing unchanged behavior.
+// liveCollectOptions drops the placeholder previous digest and suppresses
+// transitional placeholder facts: live freshness compares the typed-evidence
+// digest at the plan level instead (see unchangedOutcome), and live claims
+// emit only registered typed and canonical fact kinds. File mode keeps its
+// existing unchanged behavior.
 func liveCollectOptions(plan stdioPlan) collector.CollectOptions {
 	return collector.CollectOptions{
 		ObservedAt: time.Now().UTC(),
 		SourceURI:  plan.live.SourceURI,
+		TypedOnly:  true,
 		Limits:     plan.live.Limits,
 	}
 }
