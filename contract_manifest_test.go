@@ -10,9 +10,10 @@ import (
 // TestWave0ContractManifestParity locks reconciliation between manifest.yaml
 // and Contract() so both declare the exact same emitted fact families.
 //
-// The core-owned AWS kinds below are the live emission contract.
-// aws_tag_observation stays undeclared because it has no checked-in SDK
-// schema. The three local file-mode kinds ride alongside for fixture runs.
+// The core-owned AWS and canonical multi-cloud kinds below are the live
+// emission contract. aws_tag_observation stays undeclared because it has no
+// checked-in SDK schema, and local file-mode scaffold kinds are excluded from
+// the manifest and Contract().
 var wave0CoreKinds = []string{
 	AWSKindResource,
 	AWSKindRelationship,
@@ -29,6 +30,10 @@ var wave0CoreKinds = []string{
 	AWSKindS3BucketPosture,
 	AWSKindRDSInstancePosture,
 	AWSKindS3ExternalPrincipalGrant,
+	CloudKindResource,
+	CloudKindRelationship,
+	CloudKindDNSRecord,
+	CloudKindWarning,
 	CloudKindSecurityFinding,
 	CloudKindResourceVulnerabilityPosture,
 	CloudKindTrustedAdvisorCheck,
@@ -36,12 +41,6 @@ var wave0CoreKinds = []string{
 	AWSKindCloudTrailActivitySummary,
 	AWSKindSSMHostApplication,
 	AWSKindSSMHostPlatform,
-}
-
-var wave0TransitionalKinds = []string{
-	FactKindSnapshot,
-	FactKindRecord,
-	FactKindWarning,
 }
 
 func TestWave0ContractManifestParity(t *testing.T) {
@@ -74,13 +73,22 @@ func TestWave0ContractManifestParity(t *testing.T) {
 		manifestSchemaRef[family.Kind] = family.PayloadSchemaRef
 	}
 
+	for _, kind := range []string{FactKindSnapshot, FactKindRecord, FactKindWarning} {
+		if _, present := contractVersions[kind]; present {
+			t.Errorf("Contract() must not declare scaffold kind %q", kind)
+		}
+		if _, present := manifestVersions[kind]; present {
+			t.Errorf("manifest must not declare scaffold kind %q", kind)
+		}
+	}
+
 	for _, kind := range wave0CoreKinds {
 		if got := manifestSchemaRef[kind]; got != kind {
 			t.Errorf("manifest %q payloadSchemaRef = %q, want %q", kind, got, kind)
 		}
 	}
 
-	for _, kind := range append(append([]string(nil), wave0CoreKinds...), wave0TransitionalKinds...) {
+	for _, kind := range wave0CoreKinds {
 		versions, ok := contractVersions[kind]
 		if !ok {
 			t.Errorf("Contract() does not declare %q", kind)
@@ -103,12 +111,12 @@ func TestWave0ContractManifestParity(t *testing.T) {
 				kind, contractConfidence[kind], manifestConfidence[kind])
 		}
 	}
-	if len(contractVersions) != len(wave0CoreKinds)+len(wave0TransitionalKinds) {
+	if len(contractVersions) != len(wave0CoreKinds) {
 		t.Errorf("Contract() declares %d kinds, want %d (no unlisted families)",
-			len(contractVersions), len(wave0CoreKinds)+len(wave0TransitionalKinds))
+			len(contractVersions), len(wave0CoreKinds))
 	}
-	if len(manifestVersions) != len(wave0CoreKinds)+len(wave0TransitionalKinds) {
+	if len(manifestVersions) != len(wave0CoreKinds) {
 		t.Errorf("manifest declares %d kinds, want %d (no unlisted families)",
-			len(manifestVersions), len(wave0CoreKinds)+len(wave0TransitionalKinds))
+			len(manifestVersions), len(wave0CoreKinds))
 	}
 }

@@ -36,16 +36,16 @@ the combined series count stays strictly below the SDK telemetry cap
 (`MaxTelemetrySeries` = 256) even in a worst-case mixed-outcome claim.
 
 Across all 30 supported services, any number of regions, every read and
-posture outcome, every SDK retry error class, and all 22 declared live
+posture outcome, every SDK retry error class, and all 26 declared live
 fact kinds simultaneously, the proven mathematical worst-case series
-count for one live claim is **133 series** (`133 < 256`):
+count for one live claim is **137 series** (`137 < 256`):
 
 - `claims_total`: 1 (one `mode` and final claim `outcome` per invocation)
 - `aws_api_calls_total`: <= 60 (30 services x 2 bounded call outcomes: `ok`, `error`)
 - `aws_api_throttles_total`: <= 30 (30 services)
 - `aws_sdk_retries_total`: <= 7 (7 closed-set retry `error_class` values; per-service and per-region counts stay on the stderr `aws sdk retries` log lines)
 - `pages_total`: <= 2 (`inspector2` x `coverage`, `findings`)
-- `facts_emitted_total`: <= 22 live fact kinds declared in `manifest.yaml` (file mode emits at most 3 file-mode kinds instead)
+- `facts_emitted_total`: <= 26 live fact kinds declared in `manifest.yaml` (file mode emits at most 3 local fixture kinds instead)
 - `warnings_total`: <= 1 (one `mode` per invocation)
 - `read_duration_seconds`: <= 9 (7 service-read outcomes plus 2 posture-only outcomes `truncated` and `canceled`)
 - `collect_duration_seconds`: 1 (one `mode` and final claim `outcome` per invocation)

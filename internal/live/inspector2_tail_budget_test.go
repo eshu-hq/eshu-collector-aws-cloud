@@ -24,7 +24,7 @@ func budgetClaim(t *testing.T, outcome Outcome, limits collector.ResourceUse) sd
 	t.Helper()
 	const accountID = "123456789012"
 	sourceURI := "aws://" + accountID
-	opts := collector.CollectOptions{ObservedAt: time.Now().UTC(), SourceURI: sourceURI, Limits: limits}
+	opts := collector.CollectOptions{ObservedAt: time.Now().UTC(), SourceURI: sourceURI, TypedOnly: true, Limits: limits}
 	var result sdk.Result
 	var err error
 	if len(outcome.Warnings) == 0 {
@@ -70,12 +70,12 @@ func coverageOfThree(t *testing.T) *tailStub {
 func TestInspector2PostureNeverExceedsTheRecordBudget(t *testing.T) {
 	t.Parallel()
 
-	// Facts without posture: two records, the snapshot, the account row, and
-	// the emitted finding. Cutting rows adds the transitional partial warning
-	// and the region's truncation warning, so a budget of eight, one short of
-	// everything, leaves one of the four posture rows.
+	// Facts without posture: dual-emitted account row (aws_resource +
+	// cloud.resource) and the emitted finding (3 total). Cutting rows adds the
+	// region's dual-emitted truncation warning pair (2 facts), so a budget of
+	// six, one short of everything (7), leaves one of the four posture rows.
 	limits := collector.DefaultResourceUse()
-	limits.MaxRecordsPerClaim = 8
+	limits.MaxRecordsPerClaim = 6
 	outcome, err := tailClaim{limits: limits}.run(context.Background(), t, coverageOfThree(t))
 	if err != nil {
 		t.Fatalf("CollectReport error = %v", err)
@@ -111,7 +111,7 @@ func TestInspector2PostureRowsThatFitAreNotCut(t *testing.T) {
 	t.Parallel()
 
 	limits := collector.DefaultResourceUse()
-	limits.MaxRecordsPerClaim = 9
+	limits.MaxRecordsPerClaim = 7
 	outcome, err := tailClaim{limits: limits}.run(context.Background(), t, coverageOfThree(t))
 	if err != nil {
 		t.Fatalf("CollectReport error = %v", err)
@@ -120,9 +120,9 @@ func TestInspector2PostureRowsThatFitAreNotCut(t *testing.T) {
 	if result.State != sdk.ResultComplete || len(outcome.WarningObservations) != 0 {
 		t.Fatalf("result state = %s warnings = %+v, want complete with none", result.State, outcome.WarningObservations)
 	}
-	if len(result.Facts) != 12 || factsOfKind(result, collector.CloudKindResourceVulnerabilityPosture) != 4 ||
+	if len(result.Facts) != 10 || factsOfKind(result, collector.CloudKindResourceVulnerabilityPosture) != 4 ||
 		factsOfKind(result, collector.AWSKindServiceAttempt) != 3 {
-		t.Errorf("facts = %d (postures %d, attempts %d), want 12 (9 budgeted + 3 attempts) with 4 postures",
+		t.Errorf("facts = %d (postures %d, attempts %d), want 10 (7 budgeted + 3 attempts) with 4 postures",
 			len(result.Facts), factsOfKind(result, collector.CloudKindResourceVulnerabilityPosture),
 			factsOfKind(result, collector.AWSKindServiceAttempt))
 	}
@@ -134,9 +134,9 @@ func TestInspector2PostureRowsThatFitAreNotCut(t *testing.T) {
 func TestInspector2PostureWarningNeverMakesAFullClaimTerminal(t *testing.T) {
 	t.Parallel()
 
-	// Two records, the snapshot, the account row, and the emitted finding.
+	// Dual-emitted account row (2) and the emitted finding (1).
 	limits := collector.DefaultResourceUse()
-	limits.MaxRecordsPerClaim = 5
+	limits.MaxRecordsPerClaim = 3
 	outcome, err := tailClaim{limits: limits}.run(context.Background(), t, coverageOfThree(t))
 	if err != nil {
 		t.Fatalf("CollectReport error = %v", err)
@@ -148,11 +148,11 @@ func TestInspector2PostureWarningNeverMakesAFullClaimTerminal(t *testing.T) {
 	if result.State != sdk.ResultPartial {
 		t.Fatalf("result state = %s (%+v), want partial, never a terminal budget failure", result.State, result.Statuses)
 	}
-	// The transitional partial warning, the posture warning, and the
+	// The dual-emitted posture warning (aws_warning + cloud.warning) and the
 	// three service attempts are the facts above the budget.
-	if len(result.Facts) != 10 || factsOfKind(result, collector.AWSKindWarning) != 1 {
-		t.Errorf("facts = %d typed warnings = %d, want 10 facts with one posture warning",
-			len(result.Facts), factsOfKind(result, collector.AWSKindWarning))
+	if len(result.Facts) != 8 || factsOfKind(result, collector.AWSKindWarning) != 1 || factsOfKind(result, collector.CloudKindWarning) != 1 {
+		t.Errorf("facts = %d aws_warning = %d cloud.warning = %d, want 8 facts with one dual-emitted posture warning",
+			len(result.Facts), factsOfKind(result, collector.AWSKindWarning), factsOfKind(result, collector.CloudKindWarning))
 	}
 }
 
@@ -209,14 +209,13 @@ func TestPostureReadDenialNeverMakesAFittingClaimTerminal(t *testing.T) {
 		// including the three service attempts above the budget.
 		others, facts int
 	}{
-		// The others: two records, the snapshot, the account row, and the
-		// emitted finding.
-		{name: "findings page limit", findings: onePage, more: []string{"posture"}, others: 5, facts: 11},
-		{name: "findings token cycle", more: []string{"posture"}, others: 5, facts: 11},
-		{name: "findings denied", denied: []string{"posture"}, others: 5, facts: 11},
-		{name: "coverage and findings denied", denied: []string{"coverage", "posture"}, others: 5, facts: 11},
-		// A truncated emission stream adds its warning and the partial one.
-		{name: "beside an emission warning", findings: onePage, more: []string{"posture", "emission:HIGH"}, others: 7, facts: 12},
+		// The others: dual-emitted account row (2) and the emitted finding (1).
+		{name: "findings page limit", findings: onePage, more: []string{"posture"}, others: 3, facts: 10},
+		{name: "findings token cycle", more: []string{"posture"}, others: 3, facts: 10},
+		{name: "findings denied", denied: []string{"posture"}, others: 3, facts: 10},
+		{name: "coverage and findings denied", denied: []string{"coverage", "posture"}, others: 3, facts: 10},
+		// A truncated emission stream adds its dual-emitted warning pair (2).
+		{name: "beside an emission warning", findings: onePage, more: []string{"posture", "emission:HIGH"}, others: 5, facts: 12},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -278,10 +277,10 @@ func TestInspector2PostureDeadlineAndRecordBudgetInOneRegion(t *testing.T) {
 		}
 		return true
 	})
-	// Five other facts, the partial warning, the posture warning, and two of the
-	// four rows fill a budget of nine.
+	// Three other facts, the dual-emitted posture warning (2), and two of the
+	// four rows fill a budget of seven.
 	limits := collector.DefaultResourceUse()
-	limits.MaxRecordsPerClaim = 9
+	limits.MaxRecordsPerClaim = 7
 	outcome, err := tailClaim{limits: limits}.run(ctx, t, stub)
 	if err != nil {
 		t.Fatalf("CollectReport error = %v", err)
@@ -332,8 +331,13 @@ func TestPostureBudgetCountsEveryObservationFamily(t *testing.T) {
 		}
 		var outcome Outcome
 		reflect.ValueOf(&outcome).Elem().Field(i).Set(reflect.MakeSlice(field.Type, 1, 1))
-		if got := outcome.factsWithoutPosture() - base; got != 1 {
-			t.Errorf("one %s observation counts %d facts, want 1", field.Name, got)
+		want := 1
+		switch field.Name {
+		case "Resources", "Relationships", "DNSRecords", "WarningObservations":
+			want = 2
+		}
+		if got := outcome.factsWithoutPosture() - base; got != want {
+			t.Errorf("one %s observation counts %d facts, want %d", field.Name, got, want)
 		}
 	}
 }

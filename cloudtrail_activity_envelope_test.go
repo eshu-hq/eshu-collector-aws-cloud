@@ -78,7 +78,7 @@ func TestCloudTrailActivitySummaryFactRoundTrip(t *testing.T) {
 func TestAppendLiveCloudTrailActivitySummariesBindsClaim(t *testing.T) {
 	t.Parallel()
 	claim := testClaim()
-	base := mustCollect(t, "complete.json", claim, testObservedAt(), "")
+	base := mustCollectTypedOnly(t, claim, testObservedAt())
 	obs := cloudTrailTestObservation()
 	result, err := AppendLiveCloudTrailActivitySummaries(base, []CloudTrailActivitySummaryObservation{obs, obs}, "aws://123456789012", ResourceUse{})
 	if err != nil {

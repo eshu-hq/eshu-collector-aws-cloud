@@ -27,12 +27,13 @@ func TestPostureCycleR4DeniedFallbackTrimmedByLeftoverRoomGetsFullRoomNextClaim(
 		})
 	}
 	regions := []string{"us-east-1", "us-west-2"}
-	limits := roomLimits(cycleBaseFacts(t, fleet, regions), 2, 4)
+	limits := roomLimits(cycleBaseFacts(t, fleet, regions), 2, 5)
 	dir := t.TempDir()
 
-	// Claim 1: east emits 2 covered rows (leaving room=2 out of 4); west has
-	// denied coverage (1 denial) + 3 finding-only rows (> remaining room 1),
-	// so west must halt cleanly without partial rows or stepping past.
+	// Claim 1: east emits 2 covered rows (leaving room=3 out of 5); west has
+	// denied coverage (1 dual-emitted denial = 2 facts) + 3 finding-only rows
+	// (> remaining room 1), so west must halt cleanly without partial rows or
+	// stepping past.
 	logs1 := &syncBuffer{}
 	first := runWithStub(t, tailClaim{
 		regions: regions, limits: limits, logs: logs1,
@@ -78,7 +79,7 @@ func TestPostureCycleR3FallbackRoomAndTightDenialRoom(t *testing.T) {
 			})
 		}
 		regions := []string{"us-east-1", "us-west-2"}
-		limits := roomLimits(cycleBaseFacts(t, fleet, regions), 2, 3)
+		limits := roomLimits(cycleBaseFacts(t, fleet, regions), 2, 4)
 		dir := t.TempDir()
 		rot1 := cycleRotation(dir, "work-1")
 		rot1.Seed = seedForShardOffset(t, 4, 8) // start at us-west-2 EC2, wrap to us-east-1

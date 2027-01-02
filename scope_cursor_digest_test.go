@@ -164,6 +164,7 @@ func TestScopeCursorClean(t *testing.T) {
 		{"partial flag", sdk.ResultComplete, []sdk.Status{{Class: sdk.StatusComplete, Partial: true}}, nil, false},
 		{"warning count", sdk.ResultComplete, []sdk.Status{{Class: sdk.StatusComplete, WarningCount: 1}}, nil, false},
 		{"aws_warning fact", sdk.ResultComplete, complete, []sdk.Fact{{Kind: AWSKindWarning, StableKey: "w"}}, false},
+		{"cloud.warning fact", sdk.ResultComplete, complete, []sdk.Fact{{Kind: CloudKindWarning, StableKey: "cw"}}, false},
 		{"placeholder warning fact", sdk.ResultComplete, complete, []sdk.Fact{{Kind: FactKindWarning, StableKey: "w"}}, false},
 		{"degraded attempt", sdk.ResultComplete, complete, []sdk.Fact{attempt(t, "degraded")}, false},
 		{"failed attempt", sdk.ResultComplete, complete, []sdk.Fact{attempt(t, "failed")}, false},

@@ -208,7 +208,7 @@ func TestLambdaGetFunctionEnrichesSafeMetadataWithoutSecrets(t *testing.T) {
 	}
 	uri := "aws://123456789012/us-east-1"
 	limits := collector.ResourceUse{MaxRecordsPerClaim: 4, MaxPayloadBytes: 65536}
-	base, err := collector.Collect(claim, outcome.Report, collector.CollectOptions{SourceURI: uri, ObservedAt: time.Now().UTC(), Limits: limits})
+	base, err := collector.Collect(claim, outcome.Report, collector.CollectOptions{SourceURI: uri, ObservedAt: time.Now().UTC(), TypedOnly: true, Limits: limits})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,8 @@ func TestLambdaGetFunctionEnrichesSafeMetadataWithoutSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	complete, err := collector.AppendLiveRelationships(withResource, outcome.Relationships, uri, limits)
-	if err != nil || complete.State != sdk.ResultComplete || len(complete.Facts) != 4 || complete.Facts[3].Kind != collector.AWSKindRelationship {
+	if err != nil || complete.State != sdk.ResultComplete || len(complete.Facts) != 4 ||
+		complete.Facts[2].Kind != collector.AWSKindRelationship || complete.Facts[3].Kind != collector.CloudKindRelationship {
 		t.Fatalf("Lambda image fact=%#v err=%v", complete, err)
 	}
 	limits.MaxRecordsPerClaim = 3

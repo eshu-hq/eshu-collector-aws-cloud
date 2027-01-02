@@ -37,7 +37,7 @@ func TestS3PostureFactContainsOnlyReportedReplication(t *testing.T) {
 }
 
 func TestAppendLiveS3PostureBindsClaimAndValidates(t *testing.T) {
-	base := mustCollect(t, "complete.json", testClaim(), testObservedAt(), "")
+	base := mustCollectTypedOnly(t, testClaim(), testObservedAt())
 	enabled := true
 	observation := S3BucketPostureObservation{
 		Boundary:  Boundary{AccountID: "123456789012", Region: "us-east-1", ServiceKind: "s3"},
@@ -54,7 +54,10 @@ func TestAppendLiveS3PostureBindsClaimAndValidates(t *testing.T) {
 	if _, err := sdk.NewValidator(Contract()).ValidateResult(result); err != nil {
 		t.Fatalf("SDK rejected typed posture: %v", err)
 	}
-	bounded, err := AppendLiveS3BucketPostures(base, []S3BucketPostureObservation{observation}, "aws://123456789012", ResourceUse{MaxRecordsPerClaim: len(base.Facts), MaxPayloadBytes: 65536})
+	other := observation
+	other.BucketARN = "arn:aws:s3:::assets-other"
+	other.BucketName = "assets-other"
+	bounded, err := AppendLiveS3BucketPostures(result, []S3BucketPostureObservation{other}, "aws://123456789012", ResourceUse{MaxRecordsPerClaim: len(result.Facts), MaxPayloadBytes: 65536})
 	if err != nil || bounded.State != sdk.ResultTerminal {
 		t.Fatalf("budget: state=%s err=%v", bounded.State, err)
 	}

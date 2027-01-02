@@ -18,6 +18,7 @@ import (
 	"github.com/eshu-hq/eshu-collector-aws-cloud/internal/live"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
 	"github.com/eshu-hq/eshu-sdk/collector/conformance"
+	"github.com/eshu-hq/eshu-sdk/factschema"
 	"github.com/eshu-hq/eshu-sdk/factschema/fixturepack"
 	securityfindingv1 "github.com/eshu-hq/eshu-sdk/factschema/securityfinding/v1"
 	"gopkg.in/yaml.v3"
@@ -47,6 +48,10 @@ var producerFixtureCoreKinds = []string{
 	collector.AWSKindS3BucketPosture,
 	collector.AWSKindRDSInstancePosture,
 	collector.AWSKindS3ExternalPrincipalGrant,
+	collector.CloudKindResource,
+	collector.CloudKindRelationship,
+	collector.CloudKindDNSRecord,
+	collector.CloudKindWarning,
 	collector.CloudKindSecurityFinding,
 	collector.CloudKindResourceVulnerabilityPosture,
 	collector.CloudKindTrustedAdvisorCheck,
@@ -134,6 +139,7 @@ func TestProducerFixtureConformance(t *testing.T) {
 		opts := collector.CollectOptions{
 			ObservedAt: observedAt,
 			SourceURI:  sourceURI,
+			TypedOnly:  true,
 			Limits:     liveCfg.Limits,
 		}
 		var result sdk.Result
@@ -155,12 +161,7 @@ func TestProducerFixtureConformance(t *testing.T) {
 	coreFacts := producerFixtureCoreContext(manifest)
 
 	baseOpts := conformance.ProducerFixtureOptions{
-		PayloadSchemas: schemas,
-		AllowUnschematizedKinds: []string{
-			collector.FactKindSnapshot,
-			collector.FactKindRecord,
-			collector.FactKindWarning,
-		},
+		PayloadSchemas:          schemas,
 		Contract:                &contract,
 		Manifest:                &manifest,
 		CoreFacts:               coreFacts,
@@ -229,10 +230,14 @@ func TestProducerFixtureConformance(t *testing.T) {
 		collector.AWSKindSecurityGroupRule,
 		collector.AWSKindServiceAttempt,
 		collector.AWSKindWarning,
+		collector.CloudKindDNSRecord,
+		collector.CloudKindRelationship,
+		collector.CloudKindResource,
 		collector.CloudKindResourceVulnerabilityPosture,
 		collector.CloudKindSecurityFinding,
 		collector.CloudKindTrustedAdvisorCheck,
 		collector.CloudKindTrustedAdvisorResource,
+		collector.CloudKindWarning,
 		collector.AWSKindEC2InstancePosture,
 		collector.AWSKindRDSInstancePosture,
 		collector.AWSKindS3BucketPosture,
@@ -241,6 +246,77 @@ func TestProducerFixtureConformance(t *testing.T) {
 	for _, kind := range wantKinds {
 		if !slices.Contains(artifact.FactKinds, kind) {
 			t.Errorf("emitted fact kinds %v missing expected kind %q", artifact.FactKinds, kind)
+		}
+	}
+	for _, forbidden := range []string{collector.FactKindSnapshot, collector.FactKindRecord, collector.FactKindWarning} {
+		if slices.Contains(artifact.FactKinds, forbidden) {
+			t.Errorf("emitted fact kinds %v must not contain scaffold kind %q", artifact.FactKinds, forbidden)
+		}
+	}
+
+	var decodedResult sdk.Result
+	if err := json.Unmarshal(artifact.CanonicalJSON, &decodedResult); err != nil {
+		t.Fatalf("unmarshal canonical fixture JSON: %v", err)
+	}
+	verifyCanonicalCloudPayloads(t, decodedResult.Facts)
+}
+
+func verifyCanonicalCloudPayloads(t *testing.T, facts []sdk.Fact) {
+	t.Helper()
+	counts := map[string]int{}
+	for _, fact := range facts {
+		env := factschema.Envelope{
+			FactKind:      fact.Kind,
+			SchemaVersion: fact.SchemaVersion,
+			Payload:       fact.Payload,
+		}
+		switch fact.Kind {
+		case collector.CloudKindResource:
+			decoded, err := factschema.DecodeCloudResource(env)
+			if err != nil {
+				t.Fatalf("DecodeCloudResource(%s) error = %v", fact.StableKey, err)
+			}
+			if decoded.Provider != "aws" {
+				t.Fatalf("cloud.resource %s provider = %q, want aws", fact.StableKey, decoded.Provider)
+			}
+			counts[fact.Kind]++
+		case collector.CloudKindRelationship:
+			decoded, err := factschema.DecodeCloudRelationship(env)
+			if err != nil {
+				t.Fatalf("DecodeCloudRelationship(%s) error = %v", fact.StableKey, err)
+			}
+			if decoded.Provider != "aws" {
+				t.Fatalf("cloud.relationship %s provider = %q, want aws", fact.StableKey, decoded.Provider)
+			}
+			counts[fact.Kind]++
+		case collector.CloudKindDNSRecord:
+			decoded, err := factschema.DecodeCloudDNSRecord(env)
+			if err != nil {
+				t.Fatalf("DecodeCloudDNSRecord(%s) error = %v", fact.StableKey, err)
+			}
+			if decoded.Provider != "aws" {
+				t.Fatalf("cloud.dns_record %s provider = %q, want aws", fact.StableKey, decoded.Provider)
+			}
+			counts[fact.Kind]++
+		case collector.CloudKindWarning:
+			decoded, err := factschema.DecodeCloudWarning(env)
+			if err != nil {
+				t.Fatalf("DecodeCloudWarning(%s) error = %v", fact.StableKey, err)
+			}
+			if decoded.Provider != "aws" {
+				t.Fatalf("cloud.warning %s provider = %q, want aws", fact.StableKey, decoded.Provider)
+			}
+			counts[fact.Kind]++
+		}
+	}
+	for _, kind := range []string{
+		collector.CloudKindResource,
+		collector.CloudKindRelationship,
+		collector.CloudKindDNSRecord,
+		collector.CloudKindWarning,
+	} {
+		if counts[kind] == 0 {
+			t.Errorf("fixture emitted 0 decoded %q facts", kind)
 		}
 	}
 }
@@ -282,8 +358,10 @@ func producerFixtureCoreContext(manifest conformance.Manifest) *conformance.Core
 
 func producerFixtureReducerPhasesForKind(kind string) []string {
 	switch kind {
-	case collector.AWSKindDNSRecord:
+	case collector.AWSKindDNSRecord, collector.CloudKindDNSRecord:
 		return []string{"dns_record_materialization"}
+	case collector.CloudKindResource, collector.CloudKindRelationship, collector.CloudKindWarning:
+		return []string{"multi_cloud_runtime_drift"}
 	case collector.AWSKindIAMPrincipal, collector.AWSKindIAMTrustPolicy:
 		return []string{"secrets_iam_trust_chain"}
 	case collector.AWSKindEC2InstancePosture:

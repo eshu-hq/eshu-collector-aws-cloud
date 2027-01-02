@@ -105,7 +105,7 @@ func ScopeCursorClean(state sdk.ResultState, statuses []sdk.Status, facts []sdk.
 	}
 	for _, fact := range facts {
 		switch fact.Kind {
-		case AWSKindWarning, FactKindWarning:
+		case AWSKindWarning, CloudKindWarning, FactKindWarning:
 			return false
 		case AWSKindServiceAttempt:
 			decoded, err := factschema.DecodeAWSServiceAttempt(factschema.Envelope{

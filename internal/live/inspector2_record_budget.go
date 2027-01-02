@@ -27,54 +27,39 @@ type postureRegion struct {
 	warned bool
 }
 
-// factsWithoutPosture is an upper bound of the facts the claim emits besides
-// its posture: every record, the snapshot, every other typed observation, every
-// warning the posture read did not raise, and the transitional partial warning
-// when something besides the posture is degraded. Service attempts are
-// excluded: AppendOutcomeFacts gives them room above the record budget
-// like the posture signals, so they never reserve posture room.
+// factsWithoutPosture is an upper bound of the live typed facts the claim
+// emits besides its posture: every dual-emitted resource, relationship, DNS
+// record, and non-posture warning observation (2 facts each: legacy aws_* plus
+// canonical cloud.*), plus every single-emitted typed observation. Service
+// attempts are excluded: AppendOutcomeFacts gives them room above the record
+// budget like the posture signals, so they never reserve posture room.
 func (o Outcome) factsWithoutPosture() int {
-	n := len(o.Report.Records) + 1 +
-		len(o.Resources) + len(o.Relationships) + len(o.ImageReferences) +
+	return 2*len(o.Resources) + 2*len(o.Relationships) + len(o.ImageReferences) +
 		len(o.S3Postures) + len(o.S3Grants) + len(o.ResourcePolicyPermissions) +
 		len(o.IAMPermissions) + len(o.IAMPrincipals) + len(o.IAMTrustPolicies) + len(o.SGPostures) + len(o.EC2Postures) + len(o.RDSPostures) +
-		len(o.DNSRecords) + len(o.SecurityFindings) + len(o.CloudTrailActivitySummaries) +
+		2*len(o.DNSRecords) + len(o.SecurityFindings) + len(o.CloudTrailActivitySummaries) +
 		len(o.TrustedAdvisorChecks) + len(o.TrustedAdvisorResources) +
 		len(o.SSMHostApplications) + len(o.SSMHostPlatforms) +
-		len(o.WarningObservations) - o.postureWarnings
-	if len(o.Warnings) > o.postureWarningLines {
-		n++
-	}
-	return n
+		2*(len(o.WarningObservations)-o.postureWarnings)
 }
 
 // postureSignalFacts counts the facts that exist only because of the posture
-// read: its denial and truncation warnings and, when nothing else is degraded,
-// the transitional partial warning.
+// read: its denial and truncation warnings (2 facts per warning observation:
+// aws_warning and cloud.warning).
 func (o Outcome) postureSignalFacts() int {
-	n := o.postureWarnings
-	if o.postureWarningLines > 0 && len(o.Warnings) == o.postureWarningLines {
-		n++
-	}
-	return n
+	return 2 * o.postureWarnings
 }
 
 // postureRowRoom is the number of posture rows that fit in limit facts
-// beside the rest of the claim, holding back one warning fact per region
-// that will warn (warnRegions) and, when the claim is not already partial
-// for another reason, the transitional partial warning. The posture cycle
-// slices to it before the tail reads, and boundPostureRows cuts to it as
-// the safety net after. It can go negative when the other facts alone fill
-// the budget.
+// beside the rest of the claim, holding back one dual-emitted warning pair
+// per region that will warn (warnRegions). The posture cycle slices to it
+// before the tail reads, and boundPostureRows cuts to it as the safety net
+// after. It can go negative when the other facts alone fill the budget.
 func (o Outcome) postureRowRoom(limit, warnRegions int) int {
 	if limit <= 0 {
 		limit = collector.DefaultResourceUse().MaxRecordsPerClaim
 	}
-	room := limit - o.factsWithoutPosture() - o.postureWarnings - warnRegions
-	if len(o.Warnings) == o.postureWarningLines {
-		room--
-	}
-	return room
+	return limit - o.factsWithoutPosture() - 2*o.postureWarnings - 2*warnRegions
 }
 
 // boundPostureRows drops the posture rows that do not fit in limit facts beside

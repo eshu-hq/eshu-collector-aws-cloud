@@ -149,8 +149,8 @@ func TestRDSPostureClaimBoundCountsEveryFact(t *testing.T) {
 		t.Fatalf("RDS report = %#v", outcome)
 	}
 	claim := sdk.Claim{ComponentID: collector.ComponentID, InstanceID: "collector", CollectorKind: collector.CollectorKind, SourceSystem: collector.SourceSystem, Scope: sdk.Scope{ID: "scope", Kind: "component"}, GenerationID: "generation", FencingToken: "fence"}
-	limits := collector.ResourceUse{MaxRecordsPerClaim: 9, MaxPayloadBytes: 65536}
-	base, err := collector.Collect(claim, outcome.Report, collector.CollectOptions{SourceURI: "aws://123456789012", ObservedAt: time.Now().UTC(), Limits: limits})
+	limits := collector.ResourceUse{MaxRecordsPerClaim: 8, MaxPayloadBytes: 65536}
+	base, err := collector.Collect(claim, outcome.Report, collector.CollectOptions{SourceURI: "aws://123456789012", ObservedAt: time.Now().UTC(), TypedOnly: true, Limits: limits})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,12 +159,12 @@ func TestRDSPostureClaimBoundCountsEveryFact(t *testing.T) {
 		t.Fatal(err)
 	}
 	complete, err := collector.AppendLiveRDSPostures(resources, outcome.RDSPostures, "aws://123456789012", limits)
-	if err != nil || complete.State != sdk.ResultComplete || len(complete.Facts) != 9 || complete.Statuses[0].FactCount != 9 {
-		t.Fatalf("nine-fact RDS result = %#v, err %v", complete, err)
+	if err != nil || complete.State != sdk.ResultComplete || len(complete.Facts) != 8 || complete.Statuses[0].FactCount != 8 {
+		t.Fatalf("eight-fact RDS result = %#v, err %v", complete, err)
 	}
-	limits.MaxRecordsPerClaim = 8
+	limits.MaxRecordsPerClaim = 7
 	limited, err := collector.AppendLiveRDSPostures(resources, outcome.RDSPostures, "aws://123456789012", limits)
 	if err != nil || limited.State != sdk.ResultTerminal || len(limited.Facts) != 0 {
-		t.Fatalf("eight-fact limit truncated RDS: %#v, err %v", limited, err)
+		t.Fatalf("seven-fact limit truncated RDS: %#v, err %v", limited, err)
 	}
 }

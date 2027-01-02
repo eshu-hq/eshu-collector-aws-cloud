@@ -29,7 +29,7 @@ func iamPermissionTestObservation() IAMPermissionObservation {
 // batch cannot double-emit the same statement fact.
 func TestAppendLiveIAMPermissionsBindsClaimAndDeduplicates(t *testing.T) {
 	claim := testClaim()
-	base := mustCollect(t, "complete.json", claim, testObservedAt(), "")
+	base := mustCollectTypedOnly(t, claim, testObservedAt())
 	observation := iamPermissionTestObservation()
 	result, err := AppendLiveIAMPermissions(base, []IAMPermissionObservation{observation, observation}, "aws://123456789012", ResourceUse{})
 	if err != nil {

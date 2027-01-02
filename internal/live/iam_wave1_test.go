@@ -224,8 +224,8 @@ func TestIAMRoleRecordMatchesFrozenEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(stamped.Facts) != 4 {
-		t.Fatalf("facts = %d, want 1 role + 2 trust + 1 policy", len(stamped.Facts))
+	if len(stamped.Facts) != 8 {
+		t.Fatalf("facts = %d, want 8 (1 role + 2 trust + 1 policy, each dual-emitted as aws_* + cloud.*)", len(stamped.Facts))
 	}
 	byKey := make(map[string]sdk.Fact, len(stamped.Facts))
 	for _, fact := range stamped.Facts {

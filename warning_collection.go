@@ -30,7 +30,7 @@ func AppendLiveWarnings(result sdk.Result, warnings []WarningObservation, source
 	if err := checkSourceURI(sourceURI); err != nil {
 		return sdk.Result{}, err
 	}
-	seen := make(map[string]struct{}, len(result.Facts)+len(warnings))
+	seen := make(map[string]struct{}, len(result.Facts)+2*len(warnings))
 	for _, fact := range result.Facts {
 		seen[fact.Kind+"\x00"+fact.StableKey] = struct{}{}
 	}
@@ -45,26 +45,36 @@ func AppendLiveWarnings(result sdk.Result, warnings []WarningObservation, source
 		if err != nil {
 			return sdk.Result{}, err
 		}
-		identity := fact.Kind + "\x00" + fact.StableKey
-		if _, exists := seen[identity]; exists {
-			continue
-		}
-		seen[identity] = struct{}{}
-		if len(result.Facts) >= limits.MaxRecordsPerClaim {
-			return terminalResult(result.Claim, result.Generation.ObservedAt, "record-budget-exceeded"), nil
-		}
-		encoded, err := json.Marshal(fact.Payload)
+		cloudFact, err := NewCloudWarningFact(warning)
 		if err != nil {
-			return sdk.Result{}, fmt.Errorf("encode aws warning payload: %w", err)
+			return sdk.Result{}, err
 		}
-		if len(encoded) > limits.MaxPayloadBytes {
-			return terminalResult(result.Claim, result.Generation.ObservedAt, "payload-budget-exceeded"), nil
+		var appended bool
+		for _, candidate := range []sdk.Fact{fact, cloudFact} {
+			identity := candidate.Kind + "\x00" + candidate.StableKey
+			if _, exists := seen[identity]; exists {
+				continue
+			}
+			seen[identity] = struct{}{}
+			if len(result.Facts) >= limits.MaxRecordsPerClaim {
+				return terminalResult(result.Claim, result.Generation.ObservedAt, "record-budget-exceeded"), nil
+			}
+			encoded, err := json.Marshal(candidate.Payload)
+			if err != nil {
+				return sdk.Result{}, fmt.Errorf("encode aws warning payload: %w", err)
+			}
+			if len(encoded) > limits.MaxPayloadBytes {
+				return terminalResult(result.Claim, result.Generation.ObservedAt, "payload-budget-exceeded"), nil
+			}
+			result.Facts = append(result.Facts, candidate)
+			appended = true
 		}
-		result.Facts = append(result.Facts, fact)
-		for i := range result.Statuses {
-			result.Statuses[i].FactCount = len(result.Facts)
-			if result.Statuses[i].Class == sdk.StatusWarning {
-				result.Statuses[i].WarningCount++
+		if appended {
+			for i := range result.Statuses {
+				result.Statuses[i].FactCount = len(result.Facts)
+				if result.Statuses[i].Class == sdk.StatusWarning {
+					result.Statuses[i].WarningCount++
+				}
 			}
 		}
 	}
@@ -95,7 +105,11 @@ func WarningPayloadBytes(w WarningObservation, collectorInstanceID string) (int,
 	if err != nil {
 		return 0, fmt.Errorf("encode aws warning payload: %w", err)
 	}
-	return len(encoded), nil
+	cloudSize, err := cloudWarningPayloadBytes(w)
+	if err != nil {
+		return 0, err
+	}
+	return max(len(encoded), cloudSize), nil
 }
 
 // NewWarningFact creates a bounded aws_warning fact with operation, resource

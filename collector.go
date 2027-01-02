@@ -58,6 +58,10 @@ const (
 	AWSKindS3BucketPosture                = "s3_bucket_posture"
 	AWSKindRDSInstancePosture             = "rds_instance_posture"
 	AWSKindS3ExternalPrincipalGrant       = "s3_external_principal_grant"
+	CloudKindResource                     = factschema.FactKindCloudResource
+	CloudKindRelationship                 = factschema.FactKindCloudRelationship
+	CloudKindDNSRecord                    = factschema.FactKindCloudDNSRecord
+	CloudKindWarning                      = factschema.FactKindCloudWarning
 	CloudKindSecurityFinding              = factschema.FactKindCloudSecurityFinding
 	CloudKindResourceVulnerabilityPosture = factschema.FactKindCloudResourceVulnerabilityPosture
 	CloudKindTrustedAdvisorCheck          = factschema.FactKindCloudTrustedAdvisorCheck
@@ -83,6 +87,10 @@ var AWSKinds = []string{
 	AWSKindS3BucketPosture,
 	AWSKindRDSInstancePosture,
 	AWSKindS3ExternalPrincipalGrant,
+	CloudKindResource,
+	CloudKindRelationship,
+	CloudKindDNSRecord,
+	CloudKindWarning,
 	CloudKindSecurityFinding,
 	CloudKindResourceVulnerabilityPosture,
 	CloudKindTrustedAdvisorCheck,
@@ -92,31 +100,16 @@ var AWSKinds = []string{
 	AWSKindSSMHostPlatform,
 }
 
-// Contract returns the emission contract: typed AWS resource,
-// relationship, image-reference, warning, and specialty kinds (DNS record,
-// security-group rule, IAM and resource-policy permissions, EC2/RDS/S3
-// posture, S3 external-principal grant) alongside transitional families still
-// emitted by the scaffold. The host must authorize each core-owned kind with
-// a live grant; synthetic fixture context does not authorize production.
+// Contract returns the emission contract: typed AWS and canonical multi-cloud
+// resource, relationship, DNS, warning, image-reference, and specialty kinds
+// (security-group rule, IAM and resource-policy permissions, EC2/RDS/S3
+// posture, S3 external-principal grant). The host must authorize each
+// core-owned kind with a live grant; synthetic fixture context does not
+// authorize production.
 func Contract() sdk.Contract {
 	return sdk.Contract{
 		ProtocolVersion: sdk.ProtocolVersionV1Alpha1,
 		Facts: append([]sdk.FactDeclaration{
-			{
-				Kind:             FactKindSnapshot,
-				SchemaVersions:   []string{"1.0.0"},
-				SourceConfidence: []sdk.SourceConfidence{sdk.SourceConfidenceReported},
-			},
-			{
-				Kind:             FactKindRecord,
-				SchemaVersions:   []string{"1.0.0"},
-				SourceConfidence: []sdk.SourceConfidence{sdk.SourceConfidenceObserved},
-			},
-			{
-				Kind:             FactKindWarning,
-				SchemaVersions:   []string{"1.0.0"},
-				SourceConfidence: []sdk.SourceConfidence{sdk.SourceConfidenceReported},
-			},
 			{
 				Kind:             AWSKindResource,
 				SchemaVersions:   []string{"1.0.0"},
@@ -139,6 +132,26 @@ func Contract() sdk.Contract {
 			},
 			{
 				Kind:             AWSKindServiceAttempt,
+				SchemaVersions:   []string{"1.0.0"},
+				SourceConfidence: []sdk.SourceConfidence{sdk.SourceConfidenceReported},
+			},
+			{
+				Kind:             CloudKindResource,
+				SchemaVersions:   []string{"1.0.0"},
+				SourceConfidence: []sdk.SourceConfidence{sdk.SourceConfidenceReported},
+			},
+			{
+				Kind:             CloudKindRelationship,
+				SchemaVersions:   []string{"1.0.0"},
+				SourceConfidence: []sdk.SourceConfidence{sdk.SourceConfidenceReported},
+			},
+			{
+				Kind:             CloudKindDNSRecord,
+				SchemaVersions:   []string{"1.0.0"},
+				SourceConfidence: []sdk.SourceConfidence{sdk.SourceConfidenceReported},
+			},
+			{
+				Kind:             CloudKindWarning,
 				SchemaVersions:   []string{"1.0.0"},
 				SourceConfidence: []sdk.SourceConfidence{sdk.SourceConfidenceReported},
 			},

@@ -159,20 +159,27 @@ spec:
         - 1.0.0
       sourceConfidence:
         - reported
-    # File-mode local fixture fact families emitted when running against a
-    # recorded JSON report (source.input / --input). Live AWS claims emit the
-    # core-owned AWS fact kinds declared above.
-    - kind: dev.eshu.collector.aws-cloud.snapshot
+    # Canonical multi-cloud fact families emitted alongside legacy aws_* kinds.
+    - kind: cloud.resource
+      payloadSchemaRef: cloud.resource
       schemaVersions:
         - 1.0.0
       sourceConfidence:
         - reported
-    - kind: dev.eshu.collector.aws-cloud.record
+    - kind: cloud.relationship
+      payloadSchemaRef: cloud.relationship
       schemaVersions:
         - 1.0.0
       sourceConfidence:
-        - observed
-    - kind: dev.eshu.collector.aws-cloud.warning
+        - reported
+    - kind: cloud.dns_record
+      payloadSchemaRef: cloud.dns_record
+      schemaVersions:
+        - 1.0.0
+      sourceConfidence:
+        - reported
+    - kind: cloud.warning
+      payloadSchemaRef: cloud.warning
       schemaVersions:
         - 1.0.0
       sourceConfidence:
@@ -185,12 +192,16 @@ spec:
       # aws_image_reference, aws_security_group_rule, aws_iam_permission,
       # aws_resource_policy_permission, aws_cloudtrail_activity_summary,
       # aws_warning, aws_service_attempt) maps to aws_cloud_runtime_drift
-      # (with aws_dns_record overridden to dns_record_materialization).
+      # (with aws_dns_record overridden to dns_record_materialization), and
+      # family "cloud" (cloud.resource, cloud.relationship, cloud.warning) maps
+      # to multi_cloud_runtime_drift (with cloud.dns_record overridden to
+      # dns_record_materialization).
       phases:
         - aws_cloud_runtime_drift
         - cloud_security_finding_materialization
         - dns_record_materialization
         - ec2_instance_node_materialization
+        - multi_cloud_runtime_drift
         - rds_posture_materialization
         - s3_external_principal_grant_materialization
         - s3_internet_exposure_materialization

@@ -12,7 +12,7 @@ import (
 
 func TestAppendLiveImageReferencesBindsClaimAndDeduplicatesTags(t *testing.T) {
 	claim := testClaim()
-	base := mustCollect(t, "complete.json", claim, testObservedAt(), "")
+	base := mustCollectTypedOnly(t, claim, testObservedAt())
 	observation := ImageReferenceObservation{
 		Boundary:       Boundary{AccountID: "123456789012", Region: "us-east-1", ServiceKind: "ecr"},
 		RepositoryARN:  "arn:aws:ecr:us-east-1:123456789012:repository/team/api",

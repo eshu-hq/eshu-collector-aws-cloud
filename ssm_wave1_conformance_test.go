@@ -24,7 +24,7 @@ func TestWave1SSMConformance(t *testing.T) {
 
 	claim := testClaim()
 	observedAt := testObservedAt()
-	base := mustCollect(t, "complete.json", claim, observedAt, "")
+	base := mustCollectTypedOnly(t, claim, observedAt)
 	sourceURI := "aws://123456789012"
 
 	resources := []ResourceObservation{

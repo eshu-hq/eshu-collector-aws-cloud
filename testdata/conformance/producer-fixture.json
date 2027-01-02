@@ -1351,6 +1351,771 @@
       "stable_key": "3d7a986e315676897585532d50f51f748cbd549a8d4c5ff7252a0338fb1a11c4"
     },
     {
+      "kind": "cloud.dns_record",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "123456789012",
+        "collector_instance_id": "aws-cloud-primary",
+        "correlation_anchors": [
+          "api.example.test.",
+          "api.example.test",
+          "192.0.2.10"
+        ],
+        "has_alias_target": false,
+        "normalized_record_name": "api.example.test",
+        "provider": "aws",
+        "record_name": "api.example.test.",
+        "record_type": "A",
+        "region": "us-east-1",
+        "target_count": 1,
+        "targets": [
+          "192.0.2.10"
+        ],
+        "ttl_seconds": 300,
+        "zone_id": "/hostedzone/ZEXAMPLE1",
+        "zone_name": "example.test.",
+        "zone_private": false
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloud.dns_record:105033c1995215444f80a8a39eb977fe3441972629671111266519152dd6e2fc",
+        "generation_id": "canonical-generation-f1b3362e25fcf30a",
+        "record_id": "/hostedzone/ZEXAMPLE1#A#api.example.test",
+        "scope_id": "component:aws-cloud-primary",
+        "source_system": "aws",
+        "uri": "aws://123456789012"
+      },
+      "stable_key": "cloud.dns_record:105033c1995215444f80a8a39eb977fe3441972629671111266519152dd6e2fc"
+    },
+    {
+      "kind": "cloud.relationship",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "123456789012",
+        "collector_instance_id": "aws-cloud-primary",
+        "provider": "aws",
+        "region": "us-east-1",
+        "relationship_type": "cloudtrail_trail_logs_to_s3_bucket",
+        "service_kind": "cloudtrail",
+        "source_normalized_resource_id": "arn:aws:cloudtrail:us-east-1:123456789012:trail/org-audit",
+        "source_resource_id": "arn:aws:cloudtrail:us-east-1:123456789012:trail/org-audit",
+        "target_normalized_resource_id": "arn:aws:s3:::audit-logs-bucket",
+        "target_resource_id": "arn:aws:s3:::audit-logs-bucket",
+        "target_resource_type": "aws_s3_bucket"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloud.relationship:2ff3f0112469628bddacd29a3bfbda2ad74dc978beb20388682df10540bdb1ab",
+        "generation_id": "canonical-generation-f1b3362e25fcf30a",
+        "record_id": "arn:aws:cloudtrail:us-east-1:123456789012:trail/org-audit#s3#audit-logs-bucket",
+        "scope_id": "component:aws-cloud-primary",
+        "source_system": "aws",
+        "uri": "aws://123456789012"
+      },
+      "stable_key": "cloud.relationship:2ff3f0112469628bddacd29a3bfbda2ad74dc978beb20388682df10540bdb1ab"
+    },
+    {
+      "kind": "cloud.relationship",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "123456789012",
+        "attributes": {
+          "principal_type": "Service"
+        },
+        "collector_instance_id": "aws-cloud-primary",
+        "provider": "aws",
+        "region": "aws-global",
+        "relationship_type": "iam_role_trusts_principal",
+        "service_kind": "iam",
+        "source_normalized_resource_id": "arn:aws:iam::123456789012:role/app-reader",
+        "source_resource_id": "arn:aws:iam::123456789012:role/app-reader",
+        "target_resource_id": "Service:ec2.amazonaws.com",
+        "target_resource_type": "aws_iam_principal"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloud.relationship:5d4438b15b75da68ad1875be154057325ed5b68f5177ccaa003be35f8fd6f790",
+        "generation_id": "canonical-generation-f1b3362e25fcf30a",
+        "record_id": "arn:aws:iam::123456789012:role/app-reader#trust#Service:ec2.amazonaws.com",
+        "scope_id": "component:aws-cloud-primary",
+        "source_system": "aws",
+        "uri": "aws://123456789012"
+      },
+      "stable_key": "cloud.relationship:5d4438b15b75da68ad1875be154057325ed5b68f5177ccaa003be35f8fd6f790"
+    },
+    {
+      "kind": "cloud.relationship",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "123456789012",
+        "collector_instance_id": "aws-cloud-primary",
+        "provider": "aws",
+        "region": "us-east-1",
+        "relationship_type": "ec2_security_group_in_vpc",
+        "service_kind": "ec2",
+        "source_resource_id": "sg-0123456789abcdef0",
+        "target_resource_id": "vpc-0123456789abcdef0",
+        "target_resource_type": "aws_ec2_vpc"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloud.relationship:5dddf1b22bb85121f1d456db7c50d10c74e7260eb3ae7f625c7eeee6f60d5300",
+        "generation_id": "canonical-generation-f1b3362e25fcf30a",
+        "record_id": "sg-0123456789abcdef0#vpc#vpc-0123456789abcdef0",
+        "scope_id": "component:aws-cloud-primary",
+        "source_system": "aws",
+        "uri": "aws://123456789012"
+      },
+      "stable_key": "cloud.relationship:5dddf1b22bb85121f1d456db7c50d10c74e7260eb3ae7f625c7eeee6f60d5300"
+    },
+    {
+      "kind": "cloud.relationship",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "123456789012",
+        "collector_instance_id": "aws-cloud-primary",
+        "provider": "aws",
+        "region": "aws-global",
+        "relationship_type": "iam_role_attached_policy",
+        "service_kind": "iam",
+        "source_normalized_resource_id": "arn:aws:iam::123456789012:role/app-reader",
+        "source_resource_id": "arn:aws:iam::123456789012:role/app-reader",
+        "target_normalized_resource_id": "arn:aws:iam::aws:policy/ReadOnlyAccess",
+        "target_resource_id": "arn:aws:iam::aws:policy/ReadOnlyAccess",
+        "target_resource_type": "aws_iam_policy"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloud.relationship:944beb2aadd6a3919e86cda8812e733f0aab4784ff79f5a0d383994eb28ab9fb",
+        "generation_id": "canonical-generation-f1b3362e25fcf30a",
+        "record_id": "arn:aws:iam::123456789012:role/app-reader#policy#arn:aws:iam::aws:policy/ReadOnlyAccess",
+        "scope_id": "component:aws-cloud-primary",
+        "source_system": "aws",
+        "uri": "aws://123456789012"
+      },
+      "stable_key": "cloud.relationship:944beb2aadd6a3919e86cda8812e733f0aab4784ff79f5a0d383994eb28ab9fb"
+    },
+    {
+      "kind": "cloud.relationship",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "123456789012",
+        "attributes": {
+          "direction": "ingress"
+        },
+        "collector_instance_id": "aws-cloud-primary",
+        "provider": "aws",
+        "region": "us-east-1",
+        "relationship_type": "ec2_security_group_has_rule",
+        "service_kind": "ec2",
+        "source_resource_id": "sg-0123456789abcdef0",
+        "target_resource_id": "sgr-0123456789abcdef0",
+        "target_resource_type": "aws_ec2_security_group_rule"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloud.relationship:c5f7a0058960aa70c31c1ff9c1c57483f406b07014b601341356587e3f6dffe6",
+        "generation_id": "canonical-generation-f1b3362e25fcf30a",
+        "record_id": "sg-0123456789abcdef0#rule#sgr-0123456789abcdef0",
+        "scope_id": "component:aws-cloud-primary",
+        "source_system": "aws",
+        "uri": "aws://123456789012"
+      },
+      "stable_key": "cloud.relationship:c5f7a0058960aa70c31c1ff9c1c57483f406b07014b601341356587e3f6dffe6"
+    },
+    {
+      "kind": "cloud.resource",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "123456789012",
+        "arn": "arn:aws:cloudtrail:us-east-1:123456789012:trail/org-audit",
+        "attributes": {
+          "cloudwatch_logs_log_group_arn": "",
+          "home_region": "us-east-1",
+          "is_multi_region_trail": true,
+          "is_organization_trail": true,
+          "logging_enabled": true,
+          "s3_bucket_name": "audit-logs-bucket",
+          "s3_key_prefix": "org-prefix"
+        },
+        "collector_instance_id": "aws-cloud-primary",
+        "correlation_anchors": [
+          "arn:aws:cloudtrail:us-east-1:123456789012:trail/org-audit",
+          "org-audit"
+        ],
+        "name": "org-audit",
+        "normalized_resource_id": "arn:aws:cloudtrail:us-east-1:123456789012:trail/org-audit",
+        "provider": "aws",
+        "region": "us-east-1",
+        "resource_id": "arn:aws:cloudtrail:us-east-1:123456789012:trail/org-audit",
+        "resource_type": "aws_cloudtrail_trail",
+        "service_kind": "cloudtrail"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloud.resource:0cf8cdcf4aa1cbf8722ded71b9f499172947e646af1f5fadb619d14915c4c665",
+        "generation_id": "canonical-generation-f1b3362e25fcf30a",
+        "record_id": "arn:aws:cloudtrail:us-east-1:123456789012:trail/org-audit",
+        "scope_id": "component:aws-cloud-primary",
+        "source_system": "aws",
+        "uri": "aws://123456789012"
+      },
+      "stable_key": "cloud.resource:0cf8cdcf4aa1cbf8722ded71b9f499172947e646af1f5fadb619d14915c4c665"
+    },
+    {
+      "kind": "cloud.resource",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "123456789012",
+        "arn": "arn:aws:rds:us-east-1:123456789012:db:orders-db",
+        "collector_instance_id": "aws-cloud-primary",
+        "correlation_anchors": [
+          "arn:aws:rds:us-east-1:123456789012:db:orders-db",
+          "orders-db",
+          "orders-db.example.test"
+        ],
+        "name": "orders-db",
+        "normalized_resource_id": "arn:aws:rds:us-east-1:123456789012:db:orders-db",
+        "provider": "aws",
+        "region": "us-east-1",
+        "resource_id": "arn:aws:rds:us-east-1:123456789012:db:orders-db",
+        "resource_type": "aws_rds_db_instance",
+        "service_kind": "rds",
+        "state": "available"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloud.resource:0d6fe63aec2391f7e542dcad24cb86997cba0f1bb823e466eb555408326a781d",
+        "generation_id": "canonical-generation-f1b3362e25fcf30a",
+        "record_id": "arn:aws:rds:us-east-1:123456789012:db:orders-db",
+        "scope_id": "component:aws-cloud-primary",
+        "source_system": "aws",
+        "uri": "aws://123456789012"
+      },
+      "stable_key": "cloud.resource:0d6fe63aec2391f7e542dcad24cb86997cba0f1bb823e466eb555408326a781d"
+    },
+    {
+      "kind": "cloud.resource",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "123456789012",
+        "arn": "arn:aws:guardduty:us-east-1:123456789012:detector/det-1",
+        "attributes": {
+          "archived_finding_count": 0,
+          "finding_publishing_frequency": "FIFTEEN_MINUTES",
+          "status": "ENABLED"
+        },
+        "collector_instance_id": "aws-cloud-primary",
+        "correlation_anchors": [
+          "det-1",
+          "arn:aws:guardduty:us-east-1:123456789012:detector/det-1"
+        ],
+        "name": "det-1",
+        "normalized_resource_id": "arn:aws:guardduty:us-east-1:123456789012:detector/det-1",
+        "provider": "aws",
+        "region": "us-east-1",
+        "resource_id": "det-1",
+        "resource_type": "aws_guardduty_detector",
+        "service_kind": "guardduty",
+        "state": "ENABLED"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloud.resource:0e7c860a072e9b5a8ac20388c830d96aefcf8e3ee9337e713f00061af6439cfb",
+        "generation_id": "canonical-generation-f1b3362e25fcf30a",
+        "record_id": "det-1",
+        "scope_id": "component:aws-cloud-primary",
+        "source_system": "aws",
+        "uri": "aws://123456789012"
+      },
+      "stable_key": "cloud.resource:0e7c860a072e9b5a8ac20388c830d96aefcf8e3ee9337e713f00061af6439cfb"
+    },
+    {
+      "kind": "cloud.resource",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "123456789012",
+        "attributes": {
+          "description": "",
+          "owner_id": "",
+          "vpc_id": "vpc-0123456789abcdef0"
+        },
+        "collector_instance_id": "aws-cloud-primary",
+        "correlation_anchors": [
+          "sg-0123456789abcdef0",
+          "app-sg"
+        ],
+        "name": "app-sg",
+        "normalized_resource_id": "sg-0123456789abcdef0",
+        "provider": "aws",
+        "region": "us-east-1",
+        "resource_id": "sg-0123456789abcdef0",
+        "resource_type": "aws_ec2_security_group",
+        "service_kind": "ec2"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloud.resource:111ebcd9fb9c11ed9ec1a012515e837c2c7b0d570035d33192aeca7e29a94915",
+        "generation_id": "canonical-generation-f1b3362e25fcf30a",
+        "record_id": "sg-0123456789abcdef0",
+        "scope_id": "component:aws-cloud-primary",
+        "source_system": "aws",
+        "uri": "aws://123456789012"
+      },
+      "stable_key": "cloud.resource:111ebcd9fb9c11ed9ec1a012515e837c2c7b0d570035d33192aeca7e29a94915"
+    },
+    {
+      "kind": "cloud.resource",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "123456789012",
+        "attributes": {
+          "cidr_block": "10.0.0.0/16",
+          "dhcp_options_id": "",
+          "instance_tenancy": "",
+          "ipv4_cidr_block_associations": null,
+          "ipv6_cidr_block_associations": null,
+          "is_default": false,
+          "owner_id": ""
+        },
+        "collector_instance_id": "aws-cloud-primary",
+        "correlation_anchors": [
+          "vpc-0123456789abcdef0"
+        ],
+        "name": "vpc-0123456789abcdef0",
+        "normalized_resource_id": "vpc-0123456789abcdef0",
+        "provider": "aws",
+        "region": "us-east-1",
+        "resource_id": "vpc-0123456789abcdef0",
+        "resource_type": "aws_ec2_vpc",
+        "service_kind": "ec2",
+        "state": "available"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloud.resource:1b558fc4a52a03aaf9b22d317ccce75fa64e559bdbf389ad811267e7c92d216f",
+        "generation_id": "canonical-generation-f1b3362e25fcf30a",
+        "record_id": "vpc-0123456789abcdef0",
+        "scope_id": "component:aws-cloud-primary",
+        "source_system": "aws",
+        "uri": "aws://123456789012"
+      },
+      "stable_key": "cloud.resource:1b558fc4a52a03aaf9b22d317ccce75fa64e559bdbf389ad811267e7c92d216f"
+    },
+    {
+      "kind": "cloud.resource",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "123456789012",
+        "attributes": {
+          "last_evaluated_at": null,
+          "parent_repository_arn": "arn:aws:ecr:us-east-1:123456789012:repository/orders",
+          "parent_repository_name": "orders",
+          "registry_id": "123456789012"
+        },
+        "collector_instance_id": "aws-cloud-primary",
+        "correlation_anchors": [
+          "arn:aws:ecr:us-east-1:123456789012:repository/orders#lifecycle-policy",
+          "arn:aws:ecr:us-east-1:123456789012:repository/orders",
+          "orders"
+        ],
+        "name": "orders:lifecycle-policy",
+        "normalized_resource_id": "arn:aws:ecr:us-east-1:123456789012:repository/orders#lifecycle-policy",
+        "provider": "aws",
+        "region": "us-east-1",
+        "resource_id": "arn:aws:ecr:us-east-1:123456789012:repository/orders#lifecycle-policy",
+        "resource_type": "aws_ecr_lifecycle_policy",
+        "service_kind": "ecr"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloud.resource:2dc4e88af1752df17864f0550d6c08808eea116b622abfb69c62b528bc2167f2",
+        "generation_id": "canonical-generation-f1b3362e25fcf30a",
+        "record_id": "arn:aws:ecr:us-east-1:123456789012:repository/orders#lifecycle-policy",
+        "scope_id": "component:aws-cloud-primary",
+        "source_system": "aws",
+        "uri": "aws://123456789012"
+      },
+      "stable_key": "cloud.resource:2dc4e88af1752df17864f0550d6c08808eea116b622abfb69c62b528bc2167f2"
+    },
+    {
+      "kind": "cloud.resource",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "123456789012",
+        "attributes": {
+          "caller_reference": "",
+          "comment": "",
+          "linked_service": null,
+          "normalized_name": "example.test",
+          "private_zone": false,
+          "record_set_count": 1,
+          "route53_hosted_zone_id": "/hostedzone/ZEXAMPLE1",
+          "source_identity_family": "route53_hosted_zone",
+          "source_identity_version": "1.0.0",
+          "zone_visibility_evidence": "public",
+          "zone_visibility_is_direct": true
+        },
+        "collector_instance_id": "aws-cloud-primary",
+        "correlation_anchors": [
+          "/hostedzone/ZEXAMPLE1",
+          "example.test.",
+          "example.test"
+        ],
+        "name": "example.test",
+        "normalized_resource_id": "/hostedzone/ZEXAMPLE1",
+        "provider": "aws",
+        "region": "us-east-1",
+        "resource_id": "/hostedzone/ZEXAMPLE1",
+        "resource_type": "aws_route53_hosted_zone",
+        "service_kind": "route53"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloud.resource:4cc28e5c78cff2d0162f5efa42c7f3829a8fbac1315129605d7640e4ba56a6d0",
+        "generation_id": "canonical-generation-f1b3362e25fcf30a",
+        "record_id": "/hostedzone/ZEXAMPLE1",
+        "scope_id": "component:aws-cloud-primary",
+        "source_system": "aws",
+        "uri": "aws://123456789012"
+      },
+      "stable_key": "cloud.resource:4cc28e5c78cff2d0162f5efa42c7f3829a8fbac1315129605d7640e4ba56a6d0"
+    },
+    {
+      "kind": "cloud.resource",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "123456789012",
+        "arn": "arn:aws:s3:::audit-logs-bucket",
+        "attributes": {
+          "block_public_acls": true,
+          "block_public_policy": true,
+          "bucket_key_enabled": true,
+          "bucket_region": "us-east-1",
+          "creation_time": "2026-01-01T00:00:00Z",
+          "default_encryption_algorithms": [
+            "AES256"
+          ],
+          "ignore_public_acls": true,
+          "kms_master_key_ids": null,
+          "logging_enabled": false,
+          "logging_target_bucket": "",
+          "logging_target_prefix": "",
+          "mfa_delete": "",
+          "ownership_controls": [
+            "BucketOwnerEnforced"
+          ],
+          "policy_is_public": false,
+          "restrict_public_buckets": true,
+          "versioning_status": "Enabled",
+          "website_enabled": false,
+          "website_has_error_document": false,
+          "website_has_index_document": false,
+          "website_redirect_host_name": "",
+          "website_routing_rule_count": 0
+        },
+        "collector_instance_id": "aws-cloud-primary",
+        "correlation_anchors": [
+          "arn:aws:s3:::audit-logs-bucket",
+          "audit-logs-bucket",
+          "s3://audit-logs-bucket"
+        ],
+        "name": "audit-logs-bucket",
+        "normalized_resource_id": "arn:aws:s3:::audit-logs-bucket",
+        "provider": "aws",
+        "region": "us-east-1",
+        "resource_id": "arn:aws:s3:::audit-logs-bucket",
+        "resource_type": "aws_s3_bucket",
+        "service_kind": "s3",
+        "tags": {
+          "env": "prod"
+        }
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloud.resource:71ac010e68947ce23219c25cb9ef0a10ea21caf54941a2cbb14fafc522802c4c",
+        "generation_id": "canonical-generation-f1b3362e25fcf30a",
+        "record_id": "arn:aws:s3:::audit-logs-bucket",
+        "scope_id": "component:aws-cloud-primary",
+        "source_system": "aws",
+        "uri": "aws://123456789012"
+      },
+      "stable_key": "cloud.resource:71ac010e68947ce23219c25cb9ef0a10ea21caf54941a2cbb14fafc522802c4c"
+    },
+    {
+      "kind": "cloud.resource",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "123456789012",
+        "arn": "arn:aws:ec2:us-east-1:123456789012:instance/i-0123456789abcdef0",
+        "attributes": {
+          "ami_id": ""
+        },
+        "collector_instance_id": "aws-cloud-primary",
+        "correlation_anchors": [
+          "i-0123456789abcdef0",
+          "arn:aws:ec2:us-east-1:123456789012:instance/i-0123456789abcdef0"
+        ],
+        "name": "i-0123456789abcdef0",
+        "normalized_resource_id": "arn:aws:ec2:us-east-1:123456789012:instance/i-0123456789abcdef0",
+        "provider": "aws",
+        "region": "us-east-1",
+        "resource_id": "i-0123456789abcdef0",
+        "resource_type": "aws_ec2_instance",
+        "service_kind": "ec2",
+        "state": "running"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloud.resource:a6b5be627771c94b2514c5f173de2d64aa33f21f7907e7644c9043da82c5215f",
+        "generation_id": "canonical-generation-f1b3362e25fcf30a",
+        "record_id": "i-0123456789abcdef0",
+        "scope_id": "component:aws-cloud-primary",
+        "source_system": "aws",
+        "uri": "aws://123456789012"
+      },
+      "stable_key": "cloud.resource:a6b5be627771c94b2514c5f173de2d64aa33f21f7907e7644c9043da82c5215f"
+    },
+    {
+      "kind": "cloud.resource",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "123456789012",
+        "arn": "arn:aws:ecr:us-east-1:123456789012:repository/orders",
+        "attributes": {
+          "created_at": null,
+          "encryption_type": "",
+          "image_tag_mutability": "",
+          "kms_key": "",
+          "repository_uri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/orders",
+          "scan_on_push": false
+        },
+        "collector_instance_id": "aws-cloud-primary",
+        "correlation_anchors": [
+          "arn:aws:ecr:us-east-1:123456789012:repository/orders",
+          "123456789012.dkr.ecr.us-east-1.amazonaws.com/orders",
+          "orders"
+        ],
+        "name": "orders",
+        "normalized_resource_id": "arn:aws:ecr:us-east-1:123456789012:repository/orders",
+        "provider": "aws",
+        "region": "us-east-1",
+        "resource_id": "arn:aws:ecr:us-east-1:123456789012:repository/orders",
+        "resource_type": "aws_ecr_repository",
+        "service_kind": "ecr",
+        "tags": {
+          "team": "checkout"
+        }
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloud.resource:bf56d874840caec829eeb297f20abed480103ca8b74daaf9455ea59d5b542285",
+        "generation_id": "canonical-generation-f1b3362e25fcf30a",
+        "record_id": "arn:aws:ecr:us-east-1:123456789012:repository/orders",
+        "scope_id": "component:aws-cloud-primary",
+        "source_system": "aws",
+        "uri": "aws://123456789012"
+      },
+      "stable_key": "cloud.resource:bf56d874840caec829eeb297f20abed480103ca8b74daaf9455ea59d5b542285"
+    },
+    {
+      "kind": "cloud.resource",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "123456789012",
+        "attributes": {
+          "account_id": "123456789012",
+          "enabled_features": [
+            "ec2",
+            "ecr",
+            "lambda"
+          ],
+          "finding_counts_all": 1,
+          "finding_counts_critical": 1,
+          "finding_counts_high": 0,
+          "finding_counts_informational": 0,
+          "finding_counts_low": 0,
+          "finding_counts_medium": 0,
+          "scan_features": {
+            "ec2": "ENABLED",
+            "ecr": "ENABLED",
+            "lambda": "ENABLED"
+          },
+          "status": "ENABLED"
+        },
+        "collector_instance_id": "aws-cloud-primary",
+        "correlation_anchors": [
+          "inspector2/us-east-1/123456789012",
+          "123456789012"
+        ],
+        "name": "123456789012",
+        "normalized_resource_id": "inspector2/us-east-1/123456789012",
+        "provider": "aws",
+        "region": "us-east-1",
+        "resource_id": "inspector2/us-east-1/123456789012",
+        "resource_type": "aws_inspector2_account",
+        "service_kind": "inspector2",
+        "state": "ENABLED"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloud.resource:c5add9afca95bb640cf967257e8742975b90016dd2fded0cd6c110fd9716ca8b",
+        "generation_id": "canonical-generation-f1b3362e25fcf30a",
+        "record_id": "inspector2/us-east-1/123456789012",
+        "scope_id": "component:aws-cloud-primary",
+        "source_system": "aws",
+        "uri": "aws://123456789012"
+      },
+      "stable_key": "cloud.resource:c5add9afca95bb640cf967257e8742975b90016dd2fded0cd6c110fd9716ca8b"
+    },
+    {
+      "kind": "cloud.resource",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "123456789012",
+        "arn": "arn:aws:iam::123456789012:role/app-reader",
+        "attributes": {
+          "attached_policy_arns": [
+            "arn:aws:iam::aws:policy/ReadOnlyAccess"
+          ],
+          "inline_policy_names": [
+            "inline-s3-read"
+          ],
+          "path": "/",
+          "permission_boundary_arn": "",
+          "permission_boundary_type": "",
+          "trust_policy_present": true,
+          "trust_principal_count": 1,
+          "trust_principals": [
+            {
+              "identifier": "ec2.amazonaws.com",
+              "type": "Service"
+            }
+          ]
+        },
+        "collector_instance_id": "aws-cloud-primary",
+        "correlation_anchors": [
+          "arn:aws:iam::123456789012:role/app-reader",
+          "app-reader"
+        ],
+        "name": "app-reader",
+        "normalized_resource_id": "arn:aws:iam::123456789012:role/app-reader",
+        "provider": "aws",
+        "region": "aws-global",
+        "resource_id": "arn:aws:iam::123456789012:role/app-reader",
+        "resource_type": "aws_iam_role",
+        "service_kind": "iam"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloud.resource:cc4e95332aa8508708db8759297941da0d5d297b328729ee32bbf9391f4ab7e6",
+        "generation_id": "canonical-generation-f1b3362e25fcf30a",
+        "record_id": "arn:aws:iam::123456789012:role/app-reader",
+        "scope_id": "component:aws-cloud-primary",
+        "source_system": "aws",
+        "uri": "aws://123456789012"
+      },
+      "stable_key": "cloud.resource:cc4e95332aa8508708db8759297941da0d5d297b328729ee32bbf9391f4ab7e6"
+    },
+    {
+      "kind": "cloud.resource",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "123456789012",
+        "attributes": {
+          "cidr_ipv4": "10.0.0.0/8",
+          "cidr_ipv6": "",
+          "description": "",
+          "direction": "ingress",
+          "from_port": 443,
+          "group_id": "sg-0123456789abcdef0",
+          "group_owner_id": "",
+          "ip_protocol": "tcp",
+          "is_egress": false,
+          "prefix_list_id": "",
+          "referenced_group": null,
+          "to_port": 443
+        },
+        "collector_instance_id": "aws-cloud-primary",
+        "correlation_anchors": [
+          "sgr-0123456789abcdef0",
+          "sg-0123456789abcdef0"
+        ],
+        "name": "sgr-0123456789abcdef0",
+        "normalized_resource_id": "sgr-0123456789abcdef0",
+        "provider": "aws",
+        "region": "us-east-1",
+        "resource_id": "sgr-0123456789abcdef0",
+        "resource_type": "aws_ec2_security_group_rule",
+        "service_kind": "ec2"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloud.resource:ebf452af9bdd69cb37d2be15810be6307cc31b15ae727d778f99831678f3aa35",
+        "generation_id": "canonical-generation-f1b3362e25fcf30a",
+        "record_id": "sgr-0123456789abcdef0",
+        "scope_id": "component:aws-cloud-primary",
+        "source_system": "aws",
+        "uri": "aws://123456789012"
+      },
+      "stable_key": "cloud.resource:ebf452af9bdd69cb37d2be15810be6307cc31b15ae727d778f99831678f3aa35"
+    },
+    {
+      "kind": "cloud.warning",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "123456789012",
+        "attributes": {
+          "claim_regions": [
+            "us-east-1"
+          ],
+          "effect": "loader-failed",
+          "error_code": "AccessDenied",
+          "operation": "Load",
+          "resource": "region:us-east-1"
+        },
+        "collector_instance_id": "aws-cloud-primary",
+        "endpoint": "Load",
+        "error_class": "access_denied",
+        "message": "autoscaling/us-east-1 loader failed (access_denied)",
+        "outcome": "partial",
+        "provider": "aws",
+        "region": "us-east-1",
+        "service_kind": "autoscaling",
+        "warning_kind": "loader_failed"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloud.warning:639443a945a6fc1f84db6c9e49d6de24df3702710ca465afe94f8c7bb9d57e84",
+        "generation_id": "canonical-generation-f1b3362e25fcf30a",
+        "record_id": "autoscaling:us-east-1",
+        "scope_id": "component:aws-cloud-primary",
+        "source_system": "aws",
+        "uri": "aws://123456789012"
+      },
+      "stable_key": "cloud.warning:639443a945a6fc1f84db6c9e49d6de24df3702710ca465afe94f8c7bb9d57e84"
+    },
+    {
       "kind": "cloud_resource_vulnerability_posture",
       "observed_at": "2000-01-01T00:00:00Z",
       "payload": {
@@ -1566,243 +2331,6 @@
       "stable_key": "ac9aaa5cdbdac31525222d80efd2b7f5f44a26392f63d1084140ef82579c9ea2"
     },
     {
-      "kind": "dev.eshu.collector.aws-cloud.record",
-      "observed_at": "2000-01-01T00:00:00Z",
-      "payload": {
-        "detail": "service=route53 region=us-east-1 kind=record-set",
-        "id": "/hostedzone/ZEXAMPLE1/api.example.test./A",
-        "name": "api.example.test"
-      },
-      "schema_version": "1.0.0",
-      "source_confidence": "observed",
-      "source_ref": {
-        "fact_key": "record:/hostedzone/ZEXAMPLE1/api.example.test./A",
-        "generation_id": "canonical-generation-f1b3362e25fcf30a",
-        "record_id": "/hostedzone/ZEXAMPLE1/api.example.test./A",
-        "scope_id": "component:aws-cloud-primary",
-        "source_system": "aws",
-        "uri": "aws://123456789012#/hostedzone/ZEXAMPLE1/api.example.test./A"
-      },
-      "stable_key": "record:/hostedzone/ZEXAMPLE1/api.example.test./A"
-    },
-    {
-      "kind": "dev.eshu.collector.aws-cloud.record",
-      "observed_at": "2000-01-01T00:00:00Z",
-      "payload": {
-        "detail": "service=ecr region=us-east-1 kind=repository",
-        "id": "arn:aws:ecr:us-east-1:123456789012:repository/orders",
-        "name": "orders"
-      },
-      "schema_version": "1.0.0",
-      "source_confidence": "observed",
-      "source_ref": {
-        "fact_key": "record:arn:aws:ecr:us-east-1:123456789012:repository/orders",
-        "generation_id": "canonical-generation-f1b3362e25fcf30a",
-        "record_id": "arn:aws:ecr:us-east-1:123456789012:repository/orders",
-        "scope_id": "component:aws-cloud-primary",
-        "source_system": "aws",
-        "uri": "aws://123456789012#arn:aws:ecr:us-east-1:123456789012:repository/orders"
-      },
-      "stable_key": "record:arn:aws:ecr:us-east-1:123456789012:repository/orders"
-    },
-    {
-      "kind": "dev.eshu.collector.aws-cloud.record",
-      "observed_at": "2000-01-01T00:00:00Z",
-      "payload": {
-        "detail": "service=ecr region=us-east-1 kind=image",
-        "id": "arn:aws:ecr:us-east-1:123456789012:repository/orders@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-        "name": "orders:v1.0.0"
-      },
-      "schema_version": "1.0.0",
-      "source_confidence": "observed",
-      "source_ref": {
-        "fact_key": "record:arn:aws:ecr:us-east-1:123456789012:repository/orders@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-        "generation_id": "canonical-generation-f1b3362e25fcf30a",
-        "record_id": "arn:aws:ecr:us-east-1:123456789012:repository/orders@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-        "scope_id": "component:aws-cloud-primary",
-        "source_system": "aws",
-        "uri": "aws://123456789012#arn:aws:ecr:us-east-1:123456789012:repository/orders@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-      },
-      "stable_key": "record:arn:aws:ecr:us-east-1:123456789012:repository/orders@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-    },
-    {
-      "kind": "dev.eshu.collector.aws-cloud.record",
-      "observed_at": "2000-01-01T00:00:00Z",
-      "payload": {
-        "detail": "service=iam region=us-east-1 kind=role",
-        "id": "arn:aws:iam::123456789012:role/app-reader",
-        "name": "app-reader"
-      },
-      "schema_version": "1.0.0",
-      "source_confidence": "observed",
-      "source_ref": {
-        "fact_key": "record:arn:aws:iam::123456789012:role/app-reader",
-        "generation_id": "canonical-generation-f1b3362e25fcf30a",
-        "record_id": "arn:aws:iam::123456789012:role/app-reader",
-        "scope_id": "component:aws-cloud-primary",
-        "source_system": "aws",
-        "uri": "aws://123456789012#arn:aws:iam::123456789012:role/app-reader"
-      },
-      "stable_key": "record:arn:aws:iam::123456789012:role/app-reader"
-    },
-    {
-      "kind": "dev.eshu.collector.aws-cloud.record",
-      "observed_at": "2000-01-01T00:00:00Z",
-      "payload": {
-        "detail": "service=rds region=us-east-1 kind=db-instance",
-        "id": "arn:aws:rds:us-east-1:123456789012:db:orders-db",
-        "name": "orders-db"
-      },
-      "schema_version": "1.0.0",
-      "source_confidence": "observed",
-      "source_ref": {
-        "fact_key": "record:arn:aws:rds:us-east-1:123456789012:db:orders-db",
-        "generation_id": "canonical-generation-f1b3362e25fcf30a",
-        "record_id": "arn:aws:rds:us-east-1:123456789012:db:orders-db",
-        "scope_id": "component:aws-cloud-primary",
-        "source_system": "aws",
-        "uri": "aws://123456789012#arn:aws:rds:us-east-1:123456789012:db:orders-db"
-      },
-      "stable_key": "record:arn:aws:rds:us-east-1:123456789012:db:orders-db"
-    },
-    {
-      "kind": "dev.eshu.collector.aws-cloud.record",
-      "observed_at": "2000-01-01T00:00:00Z",
-      "payload": {
-        "detail": "service=s3 region=us-east-1 kind=bucket",
-        "id": "arn:aws:s3:::audit-logs-bucket",
-        "name": "audit-logs-bucket"
-      },
-      "schema_version": "1.0.0",
-      "source_confidence": "observed",
-      "source_ref": {
-        "fact_key": "record:arn:aws:s3:::audit-logs-bucket",
-        "generation_id": "canonical-generation-f1b3362e25fcf30a",
-        "record_id": "arn:aws:s3:::audit-logs-bucket",
-        "scope_id": "component:aws-cloud-primary",
-        "source_system": "aws",
-        "uri": "aws://123456789012#arn:aws:s3:::audit-logs-bucket"
-      },
-      "stable_key": "record:arn:aws:s3:::audit-logs-bucket"
-    },
-    {
-      "kind": "dev.eshu.collector.aws-cloud.record",
-      "observed_at": "2000-01-01T00:00:00Z",
-      "payload": {
-        "detail": "service=ec2 region=us-east-1 kind=instance",
-        "id": "i-0123456789abcdef0",
-        "name": "i-0123456789abcdef0"
-      },
-      "schema_version": "1.0.0",
-      "source_confidence": "observed",
-      "source_ref": {
-        "fact_key": "record:i-0123456789abcdef0",
-        "generation_id": "canonical-generation-f1b3362e25fcf30a",
-        "record_id": "i-0123456789abcdef0",
-        "scope_id": "component:aws-cloud-primary",
-        "source_system": "aws",
-        "uri": "aws://123456789012#i-0123456789abcdef0"
-      },
-      "stable_key": "record:i-0123456789abcdef0"
-    },
-    {
-      "kind": "dev.eshu.collector.aws-cloud.record",
-      "observed_at": "2000-01-01T00:00:00Z",
-      "payload": {
-        "detail": "service=ec2 region=us-east-1 kind=security-group",
-        "id": "sg-0123456789abcdef0",
-        "name": "app-sg"
-      },
-      "schema_version": "1.0.0",
-      "source_confidence": "observed",
-      "source_ref": {
-        "fact_key": "record:sg-0123456789abcdef0",
-        "generation_id": "canonical-generation-f1b3362e25fcf30a",
-        "record_id": "sg-0123456789abcdef0",
-        "scope_id": "component:aws-cloud-primary",
-        "source_system": "aws",
-        "uri": "aws://123456789012#sg-0123456789abcdef0"
-      },
-      "stable_key": "record:sg-0123456789abcdef0"
-    },
-    {
-      "kind": "dev.eshu.collector.aws-cloud.record",
-      "observed_at": "2000-01-01T00:00:00Z",
-      "payload": {
-        "detail": "service=ec2 region=us-east-1 kind=security-group-rule",
-        "id": "sgr-0123456789abcdef0",
-        "name": "sgr-0123456789abcdef0"
-      },
-      "schema_version": "1.0.0",
-      "source_confidence": "observed",
-      "source_ref": {
-        "fact_key": "record:sgr-0123456789abcdef0",
-        "generation_id": "canonical-generation-f1b3362e25fcf30a",
-        "record_id": "sgr-0123456789abcdef0",
-        "scope_id": "component:aws-cloud-primary",
-        "source_system": "aws",
-        "uri": "aws://123456789012#sgr-0123456789abcdef0"
-      },
-      "stable_key": "record:sgr-0123456789abcdef0"
-    },
-    {
-      "kind": "dev.eshu.collector.aws-cloud.record",
-      "observed_at": "2000-01-01T00:00:00Z",
-      "payload": {
-        "detail": "service=ec2 region=us-east-1 kind=vpc",
-        "id": "vpc-0123456789abcdef0",
-        "name": "vpc-0123456789abcdef0"
-      },
-      "schema_version": "1.0.0",
-      "source_confidence": "observed",
-      "source_ref": {
-        "fact_key": "record:vpc-0123456789abcdef0",
-        "generation_id": "canonical-generation-f1b3362e25fcf30a",
-        "record_id": "vpc-0123456789abcdef0",
-        "scope_id": "component:aws-cloud-primary",
-        "source_system": "aws",
-        "uri": "aws://123456789012#vpc-0123456789abcdef0"
-      },
-      "stable_key": "record:vpc-0123456789abcdef0"
-    },
-    {
-      "kind": "dev.eshu.collector.aws-cloud.snapshot",
-      "observed_at": "2000-01-01T00:00:00Z",
-      "payload": {
-        "record_count": 10,
-        "source": "aws-live:123456789012/us-east-1"
-      },
-      "schema_version": "1.0.0",
-      "source_confidence": "reported",
-      "source_ref": {
-        "fact_key": "snapshot:246f2755b2fe8c6c844f411dffe784d80f68feda1de265fbea86a5f4e93d18ec",
-        "generation_id": "canonical-generation-f1b3362e25fcf30a",
-        "record_id": "snapshot",
-        "scope_id": "component:aws-cloud-primary",
-        "source_system": "aws",
-        "uri": "aws://123456789012"
-      },
-      "stable_key": "snapshot:246f2755b2fe8c6c844f411dffe784d80f68feda1de265fbea86a5f4e93d18ec"
-    },
-    {
-      "kind": "dev.eshu.collector.aws-cloud.warning",
-      "observed_at": "2000-01-01T00:00:00Z",
-      "payload": {
-        "reason": "autoscaling/us-east-1: autoscaling describe groups: operation error Auto Scaling: DescribeAutoScalingGroups, https response error StatusCode: 403, RequestID: req-asg-denied, api error AccessDenied: denied"
-      },
-      "schema_version": "1.0.0",
-      "source_confidence": "reported",
-      "source_ref": {
-        "fact_key": "warning:partial:generation-conformance-1",
-        "generation_id": "canonical-generation-f1b3362e25fcf30a",
-        "record_id": "partial",
-        "scope_id": "component:aws-cloud-primary",
-        "source_system": "aws",
-        "uri": "aws://123456789012#partial"
-      },
-      "stable_key": "warning:partial:generation-conformance-1"
-    },
-    {
       "kind": "ec2_instance_posture",
       "observed_at": "2000-01-01T00:00:00Z",
       "payload": {
@@ -1981,11 +2509,11 @@
   "statuses": [
     {
       "class": "complete",
-      "fact_count": 60
+      "fact_count": 68
     },
     {
       "class": "warning",
-      "fact_count": 60,
+      "fact_count": 68,
       "partial": true,
       "warning_count": 2
     }

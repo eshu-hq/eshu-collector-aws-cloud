@@ -332,23 +332,28 @@ func normalizeVersion(version string) string {
 	return strings.TrimPrefix(strings.TrimSpace(version), "v")
 }
 
-// namespacedManifest limits namespace boundary tests to their intended kinds.
+// namespacedManifest limits namespace boundary tests to synthetic own-namespace
+// kinds so the exemption checks remain exercised even after scaffold kinds are
+// removed from the shipped manifest.
 func namespacedManifest(t *testing.T) conformance.Manifest {
 	t.Helper()
 	manifest := loadManifest(t)
-	// Drop every Wave 0 core kind (each carries an example grant in
-	// grant.example.json), keeping the template's own namespaced families
-	// plus anything unexpected the exemption tests then catch.
-	granted := make(map[string]bool, len(wave0CoreKinds))
-	for _, kind := range wave0CoreKinds {
-		granted[kind] = true
+	manifest.Spec.EmittedFacts = []conformance.FactFamily{
+		{
+			Kind:             FactKindSnapshot,
+			SchemaVersions:   []string{"1.0.0"},
+			SourceConfidence: []string{"reported"},
+		},
+		{
+			Kind:             FactKindRecord,
+			SchemaVersions:   []string{"1.0.0"},
+			SourceConfidence: []string{"observed"},
+		},
+		{
+			Kind:             FactKindWarning,
+			SchemaVersions:   []string{"1.0.0"},
+			SourceConfidence: []string{"reported"},
+		},
 	}
-	families := manifest.Spec.EmittedFacts[:0:0]
-	for _, family := range manifest.Spec.EmittedFacts {
-		if !granted[family.Kind] {
-			families = append(families, family)
-		}
-	}
-	manifest.Spec.EmittedFacts = families
 	return manifest
 }
